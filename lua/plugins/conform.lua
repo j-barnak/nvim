@@ -1,32 +1,41 @@
--- Formatting, on save and on demand (conform.nvim).
+-- Formatting, on demand only (conform.nvim).
 --
--- One mechanism does both jobs. A filetype with a real formatter gets that
--- formatter, and it takes care of trailing whitespace as part of its output.
--- Every other filetype falls through to the "_" entry, conform's built-in
--- trim_whitespace + trim_newlines, so trailing spaces and blank lines at the
--- end of the file never survive a save anywhere, Markdown included (a hard
--- line break there is a trailing backslash, not two trailing spaces).
--- mini.trailspace stays for the highlight only; a second BufWritePre trimmer
--- would fight the formatters.
+-- Nothing formats on save: <leader>fk (or ==) formats the buffer or the
+-- visual selection, asynchronously, and gq uses the same formatters through
+-- 'formatexpr'.
 --
--- Format-on-save follows the conform recipe: a function so that
--- :FormatDisable (global) / :FormatDisable! (this buffer) / :FormatEnable can
--- switch it off for a file that must be saved as-is. The timeout is generous
--- because ormolu and `raco fmt` take a moment to start.
+-- A filetype with a real formatter gets that formatter. One with none but an
+-- attached language server that can format gets the server (lsp_format =
+-- "fallback"; "prefer" where the server is the better formatter). Everything
+-- else falls through to the "_" entry, conform's built-in trim_whitespace +
+-- trim_newlines. Rocq has no usable formatter anywhere, so `coq` gets only
+-- that trim.
 --
 -- Tools (this machine, Ubuntu 26.04): clang-format, ormolu, ocamlformat,
 -- racket (+ `raco pkg install fmt`) from apt; ruff is the static release binary and
 -- prettier + prettierd come from npm, both in ~/.local/bin; rustfmt from rustup.
+-- fourmolu from cabal, mbake from pipx, google-java-format from its GitHub
+-- release; nixfmt needs Nix. Install.sh records all of them.
 -- :ConformInfo shows what is found.
-local prettier = { "prettierd", "prettier", stop_after_first = true }
+
+-- biome-check only runs where the project has a biome.json (require_cwd
+-- below), so a Biome project is formatted by Biome and everything else by
+-- prettier.
+local web = { "biome-check", "prettierd", "prettier", stop_after_first = true }
 
 return {
 	"stevearc/conform.nvim",
-	-- Loaded by the first write (lazy.nvim replays the event, so that save is
-	-- formatted too), by its commands, or by the mapping.
-	event = { "BufWritePre" },
-	cmd = { "ConformInfo", "FormatDisable", "FormatEnable" },
+	-- Loaded by its command or by a mapping.
+	cmd = { "ConformInfo" },
 	keys = {
+		{
+			"<leader>fk",
+			function()
+				require("conform").format({ async = true })
+			end,
+			mode = { "n", "x" },
+			desc = "Format buffer / selection",
+		},
 		{
 			"==",
 			function()
@@ -44,45 +53,37 @@ return {
 	opts = {
 		notify_no_formatters = false,
 		default_format_opts = { lsp_format = "fallback" },
+		formatters = {
+			["biome-check"] = { require_cwd = true },
+		},
 		formatters_by_ft = {
 			c = { "clang-format" },
 			cpp = { "clang-format" },
+			cmake = { lsp_format = "prefer" }, -- neocmakelsp
 			rust = { "rustfmt" },
-			python = { "ruff_format" },
-			haskell = { "ormolu" },
-			javascript = prettier,
-			javascriptreact = prettier,
-			typescript = prettier,
-			typescriptreact = prettier,
-			json = prettier,
+			python = { "ruff_organize_imports", "ruff_format" },
+			-- fourmolu when it is installed, else the ormolu from apt.
+			haskell = { "fourmolu", "ormolu", stop_after_first = true },
+			-- conform has no cabal-gild entry; HLS runs it.
+			cabal = { lsp_format = "prefer" },
+			javascript = web,
+			javascriptreact = web,
+			typescript = web,
+			typescriptreact = web,
+			json = web,
+			java = { "google-java-format" },
 			-- --enable-outside-detected-project is in conform's definition, so a
 			-- file with no .ocamlformat nearby still formats.
 			ocaml = { "ocamlformat" },
+			dune = { "format-dune-file" },
 			racket = { "racketfmt" }, -- `raco fmt` (the fmt package)
+			sml = { "smlfmt" },
+			nix = { "nixfmt" },
+			make = { "bake" }, -- mbake; conform's name for it is "bake"
 			sh = { "shfmt" },
 			bash = { "shfmt" },
 			zsh = { "shfmt" }, -- close enough for zsh; shfmt has no zsh dialect
 			["_"] = { "trim_whitespace", "trim_newlines" },
 		},
-		format_on_save = function(bufnr)
-			if vim.g.disable_autoformat or vim.b[bufnr].disable_autoformat then
-				return
-			end
-			return { timeout_ms = 1000, lsp_format = "fallback" }
-		end,
 	},
-	config = function(_, opts)
-		require("conform").setup(opts)
-		vim.api.nvim_create_user_command("FormatDisable", function(args)
-			if args.bang then
-				vim.b.disable_autoformat = true
-			else
-				vim.g.disable_autoformat = true
-			end
-		end, { desc = "Disable format-on-save (! = this buffer only)", bang = true })
-		vim.api.nvim_create_user_command("FormatEnable", function()
-			vim.b.disable_autoformat = false
-			vim.g.disable_autoformat = false
-		end, { desc = "Re-enable format-on-save" })
-	end,
 }
