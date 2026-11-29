@@ -57,7 +57,11 @@ return {
 		"saghen/blink.lib", -- main-branch dependency
 		"rafamadriz/friendly-snippets", -- snippets for the `snippets` source
 	},
-	event = { "InsertEnter", "CmdlineEnter" },
+	-- BufReadPre / BufNewFile as well as the two typing events: loading runs
+	-- blink's plugin/ file, which adds its completion capabilities (snippets,
+	-- resolve, ...) to every server config. A language server started before
+	-- that would have been told the client supports none of it.
+	event = { "BufReadPre", "BufNewFile", "InsertEnter", "CmdlineEnter" },
 	-- Latest = the `main` branch, so build the Rust SIMD fuzzy matcher (the
 	-- frizbee-family matcher). Needs a Rust toolchain; `gb` in :Lazy rebuilds it.
 	build = function()
@@ -83,13 +87,25 @@ return {
 			list = { selection = { preselect = false, auto_insert = false } },
 			documentation = { auto_show = true, auto_show_delay_ms = 200 },
 		},
-		-- No LSP source. path + snippets, plus buffer as the ONE word source
-		-- (words from open buffers, in-memory so no external process). In strings,
-		-- only `path` may fire, and only when the string follows
-		-- include/require/import or is path-like (so prose strings stay quiet).
+		-- lsp first (the language server, where one is attached), then path +
+		-- snippets, plus buffer as the ONE word source (words from open buffers,
+		-- in-memory so no external process). In strings, only `path` may fire,
+		-- and only when the string follows include/require/import or is
+		-- path-like (so prose strings stay quiet).
 		sources = {
-			default = { "path", "snippets", "buffer" },
+			default = { "lsp", "path", "snippets", "buffer" },
 			providers = {
+				-- Buffer words are blink's stock fallback for lsp (shown only
+				-- when the server returns nothing); here buffer is a source in
+				-- its own right, so the fallback is dropped.
+				-- In a string the server is asked only in an include / import
+				-- context (module names), like path.
+				lsp = {
+					fallbacks = {},
+					enabled = function()
+						return not_in_string() or in_include_string()
+					end,
+				},
 				-- path: on everywhere in code; inside a string only in an
 				-- include/require/import context. Buffer fallback dropped so a
 				-- non-path string never pulls buffer words in.
@@ -103,6 +119,9 @@ return {
 				buffer = { enabled = not_in_string },
 			},
 		},
+		-- The signature of the call under the cursor, shown while its arguments
+		-- are typed (from the language server).
+		signature = { enabled = true },
 		-- Command-line completion for `:` commands and `/` `?` search: menu opens
 		-- automatically, nothing preselected, C-n/C-p choose, Enter runs the line.
 		cmdline = {
