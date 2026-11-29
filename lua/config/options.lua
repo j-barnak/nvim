@@ -47,6 +47,9 @@ vim.opt.confirm = true
 -- own parser and still honours a project's .editorconfig ahead of its
 -- heuristics, so a project file can set shiftwidth over the values above.
 vim.g.editorconfig = false
+-- A .v file is Rocq (Coq) here, never Verilog or V: Neovim's own detection
+-- guesses from the first lines and lands on verilog for any that end in `;`.
+vim.g.filetype_v = "coq"
 
 vim.api.nvim_create_autocmd("ColorScheme", {
 	group = vim.api.nvim_create_augroup("jb.colorscheme", { clear = true }),

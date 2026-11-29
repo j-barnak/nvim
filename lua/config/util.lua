@@ -1,6 +1,6 @@
 -- Small helpers shared by the docs browser, the source explorer, the health
--- check and the rust ftplugin, so the quoting function in particular exists
--- exactly once.
+-- check and the language-server setup, so the quoting function in particular
+-- exists exactly once.
 local M = {}
 
 function M.have(bin)
@@ -59,6 +59,72 @@ function M.find_cmd(dir, args)
 		cmd = cmd .. " \\( " .. table.concat(names, " -o ") .. " \\)"
 	end
 	return "cd " .. M.shq(dir) .. " && " .. cmd .. " -print | sed 's|^\\./||'"
+end
+
+-- apt.llvm.org's llvm.sh installs clangd as `clangd-<major>` with no plain
+-- `clangd`, so take the unversioned name when there is one and the newest
+-- versioned one otherwise.
+function M.clangd_bin()
+	if M.have("clangd") then
+		return "clangd"
+	end
+	for v = 40, 14, -1 do
+		if M.have("clangd-" .. v) then
+			return "clangd-" .. v
+		end
+	end
+end
+
+-- TypeScript has two servers and a project gets exactly one of them:
+--   tsc    the native compiler's own server (`tsc --lsp`), TypeScript 7+
+--   vtsls  the tsserver wrapper, for projects still on TypeScript 6 or older
+--          (and Vue / Svelte / tsserver-plugin setups, which 7.0 cannot do)
+-- after/lsp/tsc.lua and after/lsp/vtsls.lua both ask the two functions below,
+-- so the choice is made in one place (the server list is lua/config/lsp.lua).
+
+-- The project root both servers start from: the nearest package-manager
+-- lockfile, else .git, else the cwd. Deno projects return nil (neither
+-- server is right for them). Same rule as the stock tsc / vtsls configs.
+function M.ts_root(bufnr)
+	local project = vim.fs.root(bufnr, { { "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock" }, { ".git" } })
+	local deno = vim.fs.root(bufnr, { "deno.json", "deno.jsonc" })
+	local deno_lock = vim.fs.root(bufnr, { "deno.lock" })
+	if deno_lock and (not project or #deno_lock > #project) then
+		return nil
+	end
+	if deno and (not project or #deno >= #project) then
+		return nil
+	end
+	return project or vim.fn.getcwd()
+end
+
+local function is_ts7(bin)
+	if not M.have(bin) then
+		return false
+	end
+	local out = vim.system({ bin, "--version" }, { text = true }):wait()
+	local major = out.code == 0 and (out.stdout or ""):match("(%d+)%.%d+")
+	return major ~= nil and tonumber(major) >= 7
+end
+
+-- The `tsc --lsp` capable binary for the project at `root`, or nil when the
+-- project should use vtsls. A TypeScript installed in the project decides:
+-- 7+ means its own tsc, older means vtsls even if a newer tsc is on PATH
+-- (the project pinned that version for a reason). With none installed, a
+-- global tsc 7+ is used. Asked once per root; the answer costs a process.
+local ts_native = {}
+function M.ts_native(root)
+	if ts_native[root] == nil then
+		local bin = false
+		local l_tsc, l_tsgo = root .. "/node_modules/.bin/tsc", root .. "/node_modules/.bin/tsgo"
+		if M.have(l_tsc) or M.have(l_tsgo) then
+			bin = (is_ts7(l_tsc) and l_tsc) or (is_ts7(l_tsgo) and l_tsgo) or false
+		else
+			bin = (is_ts7("tsc") and "tsc") or (is_ts7("tsgo") and "tsgo") or false
+		end
+		ts_native[root] = bin
+	end
+	return ts_native[root] or nil
 end
 
 return M
