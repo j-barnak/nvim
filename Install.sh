@@ -19,12 +19,17 @@
 #   2. installs the three Python libraries the doc builders import
 #   3. links this checkout to ~/.config/nvim (or $XDG_CONFIG_HOME/nvim)
 #   4. bootstraps the plugins (lazy.nvim) headlessly so the first real launch is ready
-#   5. installs the code formatters conform.nvim runs on save (clang-format,
-#      ormolu, ocamlformat, raco fmt, prettier/prettierd, ruff, rustfmt)
+#   5. installs the code formatters conform.nvim runs on <leader>fk
+#      (clang-format, ormolu, ocamlformat, raco fmt, prettier/prettierd, ruff,
+#      rustfmt)
 #   6. installs the everyday shell tools (zoxide, atuin, bat, eza, delta, tldr,
 #      rga, sd, dust/duf/procs/btop, entr, just, direnv, shellcheck/shfmt, glow,
 #      yq, miller, mosh, socat, pv, progress, moreutils, git-absorb, ncdu) and
 #      the two oh-my-zsh plugins (autosuggestions, syntax-highlighting)
+#   7. installs the language servers, and the formatters and linters that came
+#      with them, each from its language's own toolchain at user level; the
+#      ones that need root or a toolchain this script does not install
+#      (clangd, opam for OCaml and Rocq, Nix) are printed as commands instead
 #
 # It is idempotent: re-running it re-checks packages and re-syncs plugins.
 # Usage:  ./Install.sh            (interactive: asks before sudo installs)
@@ -66,7 +71,7 @@ if [ "$(id -u)" -ne 0 ]; then have sudo && SUDO="sudo" || warn "not root and no 
 #   python3            - runs the doc builders
 # Optional (installed if the manager has them, never fatal): cppman,
 # imagemagick(convert)+xdg-utils (Intel SDM figures), tmux.
-# Formatters (conform.nvim, format on save; see lua/plugins/conform.lua):
+# Formatters (conform.nvim, on <leader>fk; see lua/plugins/conform.lua):
 #   clang-format ormolu ocamlformat racket nodejs+npm from the package manager
 #   where it has them; the rest are user-level in install_formatters below.
 detect_pm() {
@@ -169,7 +174,7 @@ PY
   fi
 }
 
-# ── 5. formatters conform.nvim runs on save (user-level, no sudo) ───────────
+# ── 5. formatters conform.nvim runs on demand (user-level, no sudo) ─────────
 # The package manager above supplies what it packages; this step covers the
 # rest the same way on every distro, into ~/.local/bin (already on PATH on
 # Debian/Ubuntu via ~/.profile) or the tool's own user scope. Each part is
@@ -240,6 +245,144 @@ install_formatters() {
   fi
 }
 
+# ── 7. language servers (user-level, no sudo) ───────────────────────────────
+# lua/config/lsp.lua enables a server only when its binary is on PATH, so
+# every part here is optional: a language you skip simply has no server. Each
+# comes from its own toolchain (the config never downloads one itself), into
+# ~/.local/bin or the toolchain's user scope, and is skipped when present.
+# gh_latest prints the newest release tag of a GitHub repo without the API
+# (which rate-limits unauthenticated callers).
+gh_latest() {
+  curl -fsSI "https://github.com/$1/releases/latest" 2>/dev/null | tr -d '\r' \
+    | awk -F/ 'tolower($1) ~ /^location/ {print $NF}'
+}
+
+install_language_servers() {
+  local bin="$HOME/.local/bin" arch tag tmp
+  mkdir -p "$bin"
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) arch="" ;; esac
+
+  # Rust: rust-analyzer as a rustup component, so it matches the toolchain
+  # (rustaceanvim starts it). ~/.cargo/bin/rust-analyzer exists as a rustup
+  # proxy even when the component is missing, hence the --version test.
+  if have rustup; then
+    if rust-analyzer --version >/dev/null 2>&1; then log "rust-analyzer already installed"
+    else rustup component add rust-analyzer rust-src clippy || warn "rustup could not add rust-analyzer"; fi
+  else
+    warn "rustup missing: no Rust language server (https://rustup.rs)"
+  fi
+
+  # JavaScript / TypeScript: vtsls for projects on TypeScript 6 or older, and
+  # the ESLint server. TypeScript 7+ projects use their own `tsc --lsp`, and
+  # Biome its project-local binary; neither is installed globally.
+  if have vtsls && have vscode-eslint-language-server; then
+    log "vtsls and the ESLint language server already installed"
+  elif have npm; then
+    npm install -g --prefix "$HOME/.local" @vtsls/language-server vscode-langservers-extracted \
+      || warn "npm install of vtsls / vscode-langservers-extracted failed"
+  else
+    warn "npm missing: no JavaScript/TypeScript language servers"
+  fi
+
+  # Python: ty (types, navigation, completion; ruff from step 5 lints beside
+  # it), and mbake, the Makefile formatter. ty is 0.0.x and moves fast:
+  # `pipx upgrade ty` now and then.
+  if have pipx; then
+    have ty || pipx install ty || warn "pipx could not install ty"
+    have mbake || pipx install mbake || warn "pipx could not install mbake"
+  else
+    have ty && have mbake || warn "pipx missing: ty (Python) and mbake (Makefile formatter) not installed"
+  fi
+
+  # Racket: the language server package, next to fmt from step 5.
+  if have raco; then
+    if raco pkg show racket-langserver 2>/dev/null | grep -q '^ *racket-langserver '; then
+      log "racket-langserver already installed"
+    else
+      raco pkg install --auto --skip-installed racket-langserver || warn "raco pkg install racket-langserver failed"
+    fi
+  fi
+
+  # Haskell: HLS from ghcup (built for the GHC in use; haskell-tools.nvim
+  # starts it), plus fourmolu and cabal-gild, which are long source builds.
+  if have ghcup; then
+    have haskell-language-server-wrapper || ghcup install hls --set || warn "ghcup could not install hls"
+  else
+    warn "ghcup missing: no Haskell language server (https://www.haskell.org/ghcup/)"
+  fi
+  if have cabal; then
+    if have fourmolu && have cabal-gild; then log "fourmolu and cabal-gild already installed"
+    else
+      log "building fourmolu and cabal-gild (takes a while)"
+      { cabal update && cabal install fourmolu cabal-gild --overwrite-policy=always; } \
+        || warn "cabal could not build fourmolu / cabal-gild"
+    fi
+  fi
+
+  # CMake (neocmakelsp) and Standard ML (Millet) are cargo builds. Millet
+  # needs the nightly toolchain and installs as millet-ls, a name
+  # after/lsp/millet.lua accepts.
+  if have cargo; then
+    have neocmakelsp || cargo install neocmakelsp || warn "cargo could not build neocmakelsp"
+    if have millet || have millet-ls; then log "millet already installed"
+    elif rustup toolchain list 2>/dev/null | grep -q '^nightly'; then
+      cargo +nightly install --git https://github.com/azdavis/millet millet-ls || warn "cargo could not build millet-ls"
+    else
+      warn "millet (Standard ML) needs the nightly toolchain: rustup toolchain install nightly"
+    fi
+  fi
+
+  # Java: eclipse.jdt.ls unpacked into ~/.local/share/jdtls with its launcher
+  # linked onto PATH (it needs python3, and Java 21+ to run), and
+  # google-java-format as its native binary.
+  if have jdtls; then
+    log "jdtls already installed"
+  elif have curl && have python3; then
+    local jd="$HOME/.local/share/jdtls"
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/jdtls.tgz" https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz \
+      && rm -rf "$jd" && mkdir -p "$jd" && tar -xzf "$tmp/jdtls.tgz" -C "$jd"; then
+      ln -sf "$jd/bin/jdtls" "$bin/jdtls"
+    else
+      warn "could not install jdtls; see https://github.com/eclipse-jdtls/eclipse.jdt.ls"
+    fi
+    rm -rf "$tmp"
+  fi
+  if have google-java-format; then
+    log "google-java-format already installed"
+  elif [ "$(uname -s)" = Linux ] && [ -n "$arch" ] && tag="$(gh_latest google/google-java-format)" && [ -n "$tag" ]; then
+    local gjf_arch="x86-64"; [ "$arch" = arm64 ] && gjf_arch="arm64"
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/gjf" "https://github.com/google/google-java-format/releases/download/$tag/google-java-format_linux-$gjf_arch"; then
+      install -m755 "$tmp/gjf" "$bin/google-java-format"
+    else
+      warn "could not download google-java-format $tag"
+    fi
+    rm -rf "$tmp"
+  fi
+
+  # Makefiles have no language server worth running; checkmake lints them
+  # (nvim-lint) and mbake above formats them.
+  if have checkmake; then
+    log "checkmake already installed"
+  elif [ -n "$arch" ] && tag="$(gh_latest checkmake/checkmake)" && [ -n "$tag" ]; then
+    local os; os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/checkmake" "https://github.com/checkmake/checkmake/releases/download/$tag/checkmake-$tag.$os.$arch"; then
+      install -m755 "$tmp/checkmake" "$bin/checkmake"
+    else
+      warn "could not download checkmake $tag"
+    fi
+    rm -rf "$tmp"
+  fi
+
+  # What this step leaves alone, because it needs root or a whole toolchain:
+  have clangd || compgen -c clangd- >/dev/null 2>&1 || warn "clangd (C/C++): wget https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 23   (installs clangd-23, which the config finds by itself)"
+  have ocamllsp || warn "OCaml: install opam, then  opam install ocaml-lsp-server ocamlformat"
+  have vsrocqtop || have coqidetop || warn "Rocq: with opam,  opam install rocq-core vsrocq-language-server rocqide-server"
+  have nixd || warn "Nix: nixd and nixfmt come from Nix itself (nix profile install nixpkgs#nixd nixpkgs#nixfmt)"
+}
+
 # ── 6. everyday shell tools: the oh-my-zsh side ─────────────────────────────
 # The packages come from the manager above. What no manager ships are the two
 # oh-my-zsh plugins, cloned into $ZSH_CUSTOM/plugins when oh-my-zsh is there.
@@ -299,6 +442,7 @@ log "Neovim config installer  (repo: $REPO_DIR)"
 if ask "Install system packages (needs sudo)?"; then install_packages; else warn "skipping system packages"; fi
 install_python_libs
 install_formatters
+install_language_servers
 install_shell_tools
 link_config
 bootstrap_plugins
@@ -323,7 +467,7 @@ for m,label in (("bs4","beautifulsoup4"),("lxml","lxml"),("yaml","pyyaml")):
 PY
 # Formatters are per-language: a missing one only affects that filetype, so
 # they are listed but do not decide the final message.
-log "formatters (conform.nvim, format on save):"
+log "formatters (conform.nvim, <leader>fk):"
 for t in clang-format ormolu ocamlformat raco prettier prettierd ruff rustfmt; do
   if have "$t"; then
     printf '  \033[1;32m✓\033[0m %s\n' "$t"
@@ -336,6 +480,30 @@ if have raco; then
     printf '  \033[1;32m✓\033[0m raco fmt (fmt package)\n'
   else
     printf '  \033[1;31m✗\033[0m raco fmt (fmt package missing)\n'
+  fi
+fi
+# Same for language servers and the tools that came with them: each one only
+# affects its own language (lua/config/lsp.lua skips a missing server).
+log "language servers, formatters and linters (per language):"
+for t in rust-analyzer vtsls vscode-eslint-language-server ty jdtls haskell-language-server-wrapper \
+         neocmakelsp ocamllsp nixd vsrocqtop \
+         fourmolu cabal-gild google-java-format mbake checkmake nixfmt; do
+  if [ "$t" = rust-analyzer ]; then
+    # A rustup proxy of that name exists even without the component.
+    if rust-analyzer --version >/dev/null 2>&1; then printf '  \033[1;32m✓\033[0m %s\n' "$t"; else printf '  \033[1;31m✗\033[0m %s (missing)\n' "$t"; fi
+  elif have "$t"; then
+    printf '  \033[1;32m✓\033[0m %s\n' "$t"
+  else
+    printf '  \033[1;31m✗\033[0m %s (missing)\n' "$t"
+  fi
+done
+if have clangd || compgen -c clangd- >/dev/null 2>&1; then printf '  \033[1;32m✓\033[0m clangd\n'; else printf '  \033[1;31m✗\033[0m clangd (missing)\n'; fi
+if have millet || have millet-ls; then printf '  \033[1;32m✓\033[0m millet\n'; else printf '  \033[1;31m✗\033[0m millet (missing)\n'; fi
+if have raco; then
+  if raco pkg show racket-langserver 2>/dev/null | grep -q '^ *racket-langserver '; then
+    printf '  \033[1;32m✓\033[0m racket-langserver\n'
+  else
+    printf '  \033[1;31m✗\033[0m racket-langserver (package missing)\n'
   fi
 fi
 log "shell tools:"
