@@ -13,6 +13,22 @@ Extracted (kind):
   kconfig         Kconfig symbols that Documentation/ mentions (CONFIG_X)
   dt:compatible   DT compatible strings: from the bindings (documented) and
                   from drivers' of_device_id tables (the rest)
+  syscall         SYSCALL_DEFINEn / COMPAT_SYSCALL_DEFINEn names (documented
+                  when Documentation/ writes name(2) or sys_name; Source API
+                  name sys_<name>)
+  tracepoint      TRACE_EVENT* / DEFINE_EVENT* event names
+  ioctl           #define X _IO/_IOR/_IOW/_IOWR/_IOC(...) in any header
+  uapi:<k>        every macro/struct/union/enum/enumerator/typedef/function
+                  of include/uapi and arch/*/include/uapi (Universal Ctags)
+  bootparam       kernel-parameters.txt entries and __setup/early_param names
+  module_param    module_param*() names: "mod.param" spellings that
+                  kernel-parameters.txt defines, the bare name otherwise
+  decl:<k>        every other public declaration in include/ (ctags:
+                  macro, function, prototype, struct, union, enum,
+                  enumerator, typedef, variable)
+The header-wide kinds (uapi, decl) and the other source-only names go
+through the runner's fast path (FAST_SOURCE_ONLY): Source API membership and
+a batched rg over the set's pages, with real greps on a 1/50 sample.
 
 Classified from the tree at the tag: a kernel-doc comment (anywhere in the
 tree) is a definition (need=def); a name Documentation/ only mentions is
@@ -44,6 +60,7 @@ OPS_STRUCTS = [
     "ftrace_ops", "kprobe", "notifier_block", "work_struct", "timer_list", "hrtimer",
 ]
 OPS_GLOBS = [r"v4l2_\w+_ops", r"snd_soc_\w+_(?:ops|driver)"]
+FAST_SOURCE_ONLY = 50   # real :DocsGrep for 1 in 50 source-only names (crc32)
 EXPORT_RE = r"\bEXPORT_SYMBOL(?:_GPL)?(?:_NS(?:_GPL)?)?(?:_FOR_MODULES|_GPL_FOR_MODULES)?\s*\(\s*([A-Za-z_]\w*)"
 
 
@@ -170,7 +187,207 @@ def extract(tree):
     rows += _abi(tree)
     rows += _kconfig(tree)
     rows += _dt(tree)
+    have = {r["name"] for r in rows}
+    for extra in (_syscalls, _tracepoints, _bootparams, _module_params, _headers):
+        for r in extra(tree):
+            if r["name"] not in have:
+                have.add(r["name"])
+                rows.append(r)
     return rows
+
+
+NOT_KERNEL = ["-g", "!tools/**", "-g", "!samples/**", "-g", "!Documentation/**", "-g", "!scripts/**"]
+
+
+def _doc_text(tree, rel):
+    try:
+        with open(os.path.join(tree, rel), encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+_DOCREFS = {}
+
+
+def _doc_refs(tree):
+    """Names Documentation/ writes as name(2) and as sys_name."""
+    if tree not in _DOCREFS:
+        man2, sysn = set(), set()
+        for ln in C.rg(["-o", "-I", "--no-filename", "--no-line-number", "-g", "!translations/**",
+                        "-e", r"\b[a-z_][a-z0-9_]*\(2\)|\bsys_[a-z0-9_]+", "Documentation"], cwd=tree):
+            if ln.endswith("(2)"):
+                man2.add(ln[:-3])
+            else:
+                sysn.add(ln[4:])
+        _DOCREFS[tree] = (man2, sysn)
+    return _DOCREFS[tree]
+
+
+def _syscalls(tree):
+    man2, sysn = _doc_refs(tree)
+    rx = r"\b(?:COMPAT_)?SYSCALL_DEFINE\d\(\s*(\w+)"
+    out, seen = [], set()
+    for ln in C.rg(["-n", "--no-heading", "-g", "*.c", "-g", "*.h"] + NOT_KERNEL + ["-e", rx, "."], cwd=tree):
+        rel, lnum, text = ln.split(":", 2)
+        m = re.search(rx, text)
+        if not m or m.group(1) in seen:
+            continue
+        n = m.group(1)
+        seen.add(n)
+        w = "%s:%s" % (rel.lstrip("./"), lnum)
+        if n in man2:
+            out.append(dict(name=n, kind="syscall", where=w, cls="documented", need="mention",
+                            evidence="Documentation/ writes %s(2)" % n, api_name="sys_" + n))
+        elif n in sysn:
+            out.append(dict(name="sys_" + n, kind="syscall", where=w, cls="documented", need="mention",
+                            evidence="Documentation/ writes sys_%s" % n))
+        else:
+            out.append(dict(name=n, kind="syscall", where=w, cls="source-only", need="def", api_name="sys_" + n))
+    return out
+
+
+def _tracepoints(tree):
+    rx = r"^\s*(?:TRACE_EVENT\w*|DEFINE_EVENT\w*)\(\s*(\w+)(?:\s*,\s*(\w+))?"
+    out, seen = [], set()
+    for ln in C.rg(["-n", "--no-heading", "-g", "*.h", "-g", "*.c"] + NOT_KERNEL + ["-e", rx, "."], cwd=tree):
+        rel, lnum, text = ln.split(":", 2)
+        m = re.search(rx, text)
+        if not m:
+            continue
+        # DEFINE_EVENT(template, name, ...): the second argument is the event
+        n = m.group(2) if text.lstrip().startswith("DEFINE_EVENT") and m.group(2) else m.group(1)
+        if n in seen or n in ("name", "call", "template", "system"):
+            continue
+        seen.add(n)
+        out.append(dict(name=n, kind="tracepoint", where="%s:%s" % (rel.lstrip("./"), lnum)))
+    return out
+
+
+def _kparams(tree):
+    """{entry: line} of Documentation/admin-guide/kernel-parameters.txt."""
+    rel = "Documentation/admin-guide/kernel-parameters.txt"
+    out = {}
+    for i, ln in enumerate(_doc_text(tree, rel).split("\n"), 1):
+        # "\tname=\t[KNL] ..." / "\tnokaslr\t\t[KNL,EARLY]" (the restriction
+        # legend at the top, "\tAPPARMOR AppArmor support is enabled.", has no [...])
+        m = re.match(r"^\t([A-Za-z0-9_][\w.\-/]*[\w])(?:=\S*)?\s*(?:\[|$)", ln) or \
+            re.match(r"^\t([A-Za-z0-9_][\w.\-/]*[\w])=", ln)
+        if m:
+            out.setdefault(m.group(1), i)
+    return out
+
+
+def _bootparams(tree):
+    kp = _kparams(tree)
+    rel = "Documentation/admin-guide/kernel-parameters.txt"
+    out = []
+    for n, i in sorted(kp.items()):
+        out.append(dict(name=n, kind="bootparam", where="%s:%d" % (rel, i), cls="documented", need="def",
+                        evidence="%s:%d" % (rel, i)))
+    rx = r"\b(?:__setup|early_param|__setup_param)\(\s*\"([^\"=]+)=?\""
+    seen = set(kp)
+    for ln in C.rg(["-n", "--no-heading", "-g", "*.c"] + NOT_KERNEL + ["-e", rx, "."], cwd=tree):
+        rel2, lnum, text = ln.split(":", 2)
+        for m in re.finditer(rx, text):
+            n = m.group(1)
+            if n not in seen:
+                seen.add(n)
+                out.append(dict(name=n, kind="bootparam", where="%s:%s" % (rel2.lstrip("./"), lnum)))
+    return out
+
+
+def _module_params(tree):
+    kp = _kparams(tree)
+    full = {}
+    for e in kp:
+        if "." in e:
+            full.setdefault(e.rsplit(".", 1)[1], []).append(e)
+    rx = r"\b(?:module_param\w*|core_param\w*)\(\s*(\w+)"
+    out, seen = [], set()
+    for ln in C.rg(["-n", "--no-heading", "-g", "*.c", "-g", "*.h"] + NOT_KERNEL + ["-e", rx, "."], cwd=tree):
+        rel, lnum, text = ln.split(":", 2)
+        m = re.search(rx, text)
+        if not m or m.group(1) in ("name", "value", "var"):
+            continue
+        p = m.group(1)
+        w = "%s:%s" % (rel.lstrip("./"), lnum)
+        for e in full.get(p, []):
+            if e not in seen:
+                seen.add(e)
+                out.append(dict(name=e, kind="module_param", where=w, cls="documented", need="def",
+                                evidence="kernel-parameters.txt:%d" % kp[e]))
+        if p not in seen:
+            seen.add(p)
+            out.append(dict(name=p, kind="module_param", where=w))
+    return out
+
+
+CTAGS_KINDS = {"macro": "macro", "function": "function", "prototype": "function", "struct": "struct",
+               "union": "union", "enum": "enum", "enumerator": "enumerator", "typedef": "typedef",
+               "variable": "variable", "externvar": "variable"}
+
+
+def _ctags(tree, paths):
+    import subprocess
+    import tempfile
+    paths = [p for p in paths if os.path.isdir(os.path.join(tree, p))]
+    with tempfile.NamedTemporaryFile("r", suffix=".tags", dir=C.WORK, delete=False) as fh:
+        tags = fh.name
+    try:
+        subprocess.run(["nice", "ctags", "-R", "-f", tags, "--languages=C", "--langmap=C:.h", "--kinds-C=defgpstuvx",
+                        "--fields=+nK", "--extras=-F"] + paths, cwd=tree, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3600)
+        out = []
+        with open(tags, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith("!"):
+                    continue
+                # name<TAB>file<TAB>/pattern/;"<TAB>kind<TAB>line:N (the
+                # pattern itself may hold tabs)
+                head, sep, tail = ln.rstrip("\n").rpartition(';"\t')
+                if not sep:
+                    continue
+                f = head.split("\t", 2) + tail.split("\t")
+                if len(f) < 4 or not re.match(r"^[A-Za-z_]\w*$", f[0]) or f[0].startswith("__UAPI_DEF") \
+                        or re.match(r"^_+[A-Z0-9_]*_H_*$", f[0]):
+                    continue   # (include guards)
+                k = CTAGS_KINDS.get(f[3])
+                ln_ = next((x[5:] for x in f[4:] if x.startswith("line:")), "")
+                if k:
+                    out.append((f[0], k, f[1], ln_, f[2]))
+        return out
+    finally:
+        os.unlink(tags)
+
+
+IOCTL_RX = r"^\s*#\s*define\s+(\w+)\s+_IO(?:R|W|WR|C)?\s*\("
+
+
+def _headers(tree):
+    """ioctl numbers, uapi:<k> and decl:<k> rows (first spelling of each name)."""
+    uapi = ["include/uapi"] + sorted(os.path.join("arch", a, "include", "uapi") for a in os.listdir(os.path.join(tree, "arch"))
+                                     if os.path.isdir(os.path.join(tree, "arch", a, "include", "uapi")))
+    ioctls = set()
+    for ln in C.rg(["-o", "-I", "--no-filename", "--no-line-number", "-g", "*.h", "-e", IOCTL_RX, "include"]
+                   + [os.path.dirname(u) for u in uapi[1:]], cwd=tree):
+        m = re.match(IOCTL_RX, ln)
+        if m:
+            ioctls.add(m.group(1))
+    out, seen = [], set()
+    for group, paths in (("uapi", uapi), ("decl", ["include"])):
+        for n, k, rel, lnum, pat in _ctags(tree, paths):
+            if n in seen or (group == "decl" and rel.startswith("include/uapi/")):
+                continue
+            seen.add(n)
+            w = "%s:%s" % (rel, lnum)
+            if k == "macro" and n in ioctls:
+                out.append(dict(name=n, kind="ioctl", where=w))
+            elif group == "decl" and rel.startswith("include/dt-bindings/"):
+                out.append(dict(name=n, kind="decl:dt-binding", where=w))
+            else:
+                out.append(dict(name=n, kind="%s:%s" % (group, k), where=w))
+    return out
 
 
 def _module_driver_macros(tree):

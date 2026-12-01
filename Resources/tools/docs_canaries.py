@@ -22,13 +22,15 @@ same way). A mutation that turns nothing red is a hole in the suite.
     break_ctrl_g     ctrl-g in a page does nothing
 
 The suite run per copy is docs_verify_all.py --entry KEY --only
-invariants,root,audit --probe into <out>/canaries/<entry>/<mutation>/, plus
+invariants,audit --fresh (the generated invariants: File / Grep / Symbol /
+Menus incl. ctrl-g on every level and previews; the search audit) into <out>/canaries/<entry>/<mutation>/, plus
 the oracle on the removed name for remove_symbol. Killed = the mutant's
 failure ids (checklist.json) include one the baseline does not have.
 Writes <out>/verify/canaries.json, which docs_verify_all.py reads for its
 Canaries column. Children: docs_verify_all.run (own group, run token, all
 killed on exit / SIGINT).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import concurrent.futures as cf
 import csv
@@ -50,7 +52,7 @@ import docs_verify_all as V  # noqa: E402
 CONFIG = V.CONFIG
 DATA_MUTS = ["drop_page", "remove_symbol", "corrupt_anchor"]
 CODE_MUTS = ["shuffle_ranking", "disable_e", "break_preview", "break_ctrl_g"]
-DEFAULT_ENTRIES = ["nasm", "docker"]
+DEFAULT_ENTRIES = ["qemu-qmp", "capstone"]
 
 # (file under lua/config, regex, replacement): must match exactly once
 CODE_PATCH = {
@@ -192,7 +194,7 @@ def suite(e, d, env, args, tag):
     # mutants must not add to the permanent regression cases
     env["DOCS_INV_REGRESSIONS"] = os.path.join(d, "invariants_regressions.jsonl")
     cmd = [sys.executable, os.path.join(HERE, "docs_verify_all.py"), "--entry", e.key, "--only",
-           "invariants,root,audit", "--probe", "--jobs", "3", "--out", out]
+           "invariants,audit", "--fresh", "--jobs", "1", "--out", out]
     rc, tail = V.run(cmd, tag, args.timeout, os.path.join(d, "suite.log"), env=env)
     try:
         js = json.load(open(os.path.join(out, "checklist.json"), encoding="utf-8"))
@@ -238,6 +240,10 @@ def run_entry(e, muts, args, base_dir):
     res["baseline_failures"] = len(base_ids)
 
     def one(mut):
+        try:
+            V._oomguard.wait_for_memory()
+        except Exception:
+            pass
         d = os.path.join(ed, mut)
         os.makedirs(d)
         r = {"mutation": mut}
@@ -279,10 +285,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--entry", action="append", default=[])
     ap.add_argument("--mutation", action="append", default=[], help="(default: all) %s" % ", ".join(DATA_MUTS + CODE_MUTS))
-    ap.add_argument("--jobs", type=int, default=2, help="mutants at once per entry")
+    ap.add_argument("--jobs", type=int, default=1, help="mutants at once per entry")
     ap.add_argument("--seed", type=int, default=int(datetime.date.today().strftime("%Y%m%d")))
     ap.add_argument("--timeout", type=int, default=3600)
-    ap.add_argument("--out", default=os.path.join(V.SCRATCH, "reports"))
+    ap.add_argument("--out", default=V.OUT_DEFAULT)
     args = ap.parse_args(argv)
     try:
         os.nice(10)

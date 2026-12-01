@@ -11,6 +11,11 @@
 
 local M = {}
 
+-- Every :Docs message goes through M.notify (lua/config/docs/msg.lua), never
+-- vim.notify directly: one screen row, given once a typed command's line has
+-- gone, so no message ever stops at "Press ENTER".
+M.notify = require("config.docs.msg").notify
+
 local repo = "https://github.com/torvalds/linux"
 -- ctags skips only non-code dirs for the kernel (keep every arch + driver: the
 -- user does cross-arch and driver work). Declared here, beside `repo`, because
@@ -57,7 +62,7 @@ local function mkdir(path, quiet)
 	end
 	local ok = pcall(vim.fn.mkdir, path, "p")
 	if not ok and not quiet then
-		vim.notify("Docs: cannot create " .. path, vim.log.levels.ERROR)
+		M.notify("Docs: cannot create " .. path, vim.log.levels.ERROR)
 	end
 	return ok
 end
@@ -135,11 +140,117 @@ local function show_figure(png)
 		end)
 		return
 	end
-	if have("xdg-open") then
-		vim.system({ "xdg-open", png }, { detach = true }) -- hand off to the desktop; don't hold the handle
-		return vim.notify("Opened " .. vim.fs.basename(png) .. " externally", vim.log.levels.INFO)
+	-- vim.ui.open (not xdg-open directly): the platform's opener, and the one
+	-- seam test harnesses stub so a test never opens a window on the desktop.
+	if vim.ui.open and pcall(vim.ui.open, png) then
+		return M.notify("Opened " .. vim.fs.basename(png) .. " externally", vim.log.levels.INFO)
 	end
-	vim.notify("Figure image at " .. png, vim.log.levels.INFO)
+	M.notify("Figure image at " .. png, vim.log.levels.INFO)
+end
+
+-- Image destinations lifted out of the page text (M._delink): "i:N" in the
+-- buffer, the real path or URL here. One registry for the session, so a page
+-- and its preview give an image the same token.
+M._imgs = { n = 0, by_dest = {}, by_tok = {} }
+M._img_token = function(dest)
+	local t = M._imgs.by_dest[dest]
+	if not t then
+		M._imgs.n = M._imgs.n + 1
+		t = "i:" .. M._imgs.n
+		M._imgs.by_dest[dest], M._imgs.by_tok[t] = t, dest
+	end
+	return t
+end
+-- The destination an image token stands for (nil for anything else).
+M._img_real = function(tok)
+	return tok and M._imgs.by_tok[vim.trim(tok)]
+end
+-- Where a remote figure is kept once fetched: <data_root>/.img/<sha>/<name>.
+M._img_cache = function(url)
+	local ext = (url:gsub("[?#].*$", ""):match("%.(%w+)$") or "png"):lower()
+	if not ({ png = 1, jpg = 1, jpeg = 1, gif = 1, webp = 1, svg = 1, bmp = 1 })[ext] then
+		ext = "png"
+	end
+	-- (under the image's own file name, which the figure window and the
+	-- external viewer show)
+	local base = (url:gsub("[?#].*$", ""):match("([^/]+)$") or "figure"):gsub("[^%w._-]", "_"):gsub("%.%w+$", "")
+	return data_root .. "/.img/" .. vim.fn.sha256(url):sub(1, 16) .. "/" .. base:sub(1, 80) .. "." .. ext
+end
+-- Show the figure `dest` (an image's destination, or its "i:N" token): a
+-- local file at once; a remote one is fetched once into the cache and then
+-- shown the same way, in the figure float (snacks.image). Only when it cannot
+-- be fetched does the platform opener (vim.ui.open) get the URL.
+M._show_image = function(dest, dir)
+	dest = M._img_real(dest) or dest
+	dest = vim.trim(dest):gsub("^<(.-)>$", "%1"):gsub("%s+[\"'(].*$", "")
+	if dest:match("^//") then
+		dest = "https:" .. dest
+	end
+	if not dest:match("^%a[%w+.-]*://") then
+		local p = dest:sub(1, 1) == "/" and dest or (dir and vim.fs.normalize(dir .. "/" .. dest))
+		if p and vim.fn.filereadable(p) == 1 then
+			show_figure(p)
+			return true
+		end
+		return false
+	end
+	if not dest:match("^https?://") then
+		return false
+	end
+	local cache = M._img_cache(dest)
+	if vim.fn.filereadable(cache) == 1 then
+		show_figure(cache)
+		return true
+	end
+	local function fallback(why)
+		if vim.ui.open and pcall(vim.ui.open, dest) then
+			return M.notify("Figure " .. why .. "; opened " .. dest, vim.log.levels.INFO)
+		end
+		M.notify("Figure " .. why .. ": " .. dest, vim.log.levels.WARN)
+	end
+	if not have("curl") or not mkdir(vim.fs.dirname(cache), true) then
+		fallback("not fetched (no curl)")
+		return true
+	end
+	M.notify("Fetching the figure …")
+	local tmp = cache .. ".part"
+	vim.system({ "curl", "-fsSL", "--max-time", "60", "-A", "Mozilla/5.0", "-o", tmp, dest }, {}, function(res)
+		vim.schedule(function()
+			local size = res.code == 0 and vim.fn.getfsize(tmp) or -1
+			if size > 0 and vim.uv.fs_rename(tmp, cache) then
+				return show_figure(cache)
+			end
+			pcall(os.remove, tmp)
+			fallback("could not be fetched")
+		end)
+	end)
+	return true
+end
+-- snacks.image draws a page's images from the buffer, where the destination
+-- is now a token: resolve it to the real file (or the fetched copy of a
+-- remote one, else the URL, which snacks fetches itself).
+M._hook_snacks = function()
+	if M._snacks_hooked then
+		return
+	end
+	local ok, snacks = pcall(require, "snacks")
+	if not (ok and snacks.image and snacks.image.config) then
+		return
+	end
+	M._snacks_hooked = true
+	local prev = snacks.image.config.resolve
+	snacks.image.config.resolve = function(file, src)
+		local real = M._img_real(src)
+		if real then
+			real = real:gsub("%s+[\"'(].*$", "")
+			if real:match("^https?://") then
+				local c = M._img_cache(real)
+				return vim.fn.filereadable(c) == 1 and c or real
+			end
+			return real
+		end
+		return prev and prev(file, src) or nil
+	end
 end
 
 -- ── table of contents: fuzzy-jump the current doc's headings (<leader>fs) ─
@@ -215,7 +326,7 @@ local function docs_toc()
 		if not prose and pcall(function() fzf().treesitter() end) then
 			return
 		end
-		return vim.notify("No headings or symbols in this document", vim.log.levels.INFO)
+		return M.notify("No headings or symbols in this document", vim.log.levels.INFO)
 	end
 	docs_fzf_exec(entries, {
 		prompt = "TOC> ",
@@ -289,7 +400,7 @@ local function version_repick(dir)
 	if f then
 		return f()
 	end
-	vim.notify("No versioned document here (:V / :Version)", vim.log.levels.INFO)
+	M.notify("No versioned document here (:V / :Version)", vim.log.levels.INFO)
 end
 local last_picker -- re-open the current provider's fuzzy finder (ctrl-g in a doc)
 -- The ROOT of the picker chain the reader is in: the :Docs menu for everything
@@ -532,7 +643,21 @@ M._delink = function(lines)
 				local a, b, dest, dstart = md_link(line, s)
 				if not a then break end
 				local label = line:sub(a + 1, dstart - 3)
-				if line:sub(a, a) == "!" or in_code(a) or label:find("![", 1, true) or label == "" then
+				if line:sub(a, a) == "!" and not in_code(a) and dest ~= "" then
+					-- An image keeps its markup (snacks.image draws it from the
+					-- buffer) but not its destination: a long URL or absolute
+					-- path, concealed, still counted toward the wrapped line's
+					-- height and left a blank screen row under the figure. A
+					-- short token ("i:3", M._img_token) stands in for it, and
+					-- the span maps the whole image to the real destination.
+					local before = line:sub(last, a - 1)
+					local img = "![" .. line:sub(a + 2, dstart - 3) .. "](" .. M._img_token(dest) .. ")"
+					pieces[#pieces + 1] = before
+					pieces[#pieces + 1] = img
+					spans[#spans + 1] = { width + #before + 1, width + #before + #img, dest, img = true }
+					width = width + #before + #img
+					last, s = b + 1, b + 1
+				elseif line:sub(a, a) == "!" or in_code(a) or label:find("![", 1, true) or label == "" then
 					s = (line:sub(a, a) == "!" or label == "") and (b + 1) or (a + 1)
 				else
 					local before = line:sub(last, a - 1)
@@ -670,7 +795,13 @@ jump_to_match = function(j, legacy_lnum)
 	vim.api.nvim_win_call(win, function()
 		local buf = vim.api.nvim_win_get_buf(win)
 		local best = M._match_line(vim.api.nvim_buf_get_lines(buf, 0, -1, false), j)
-		pcall(vim.api.nvim_win_set_cursor, win, { best, 0 })
+		-- (a page returned to by <C-o>/<C-i>: the very column and screen
+		-- position it was left at, as a browser's Back restores them)
+		if j.col and j.topline and best == j.lnum then
+			pcall(vim.fn.winrestview, { lnum = best, col = j.col, topline = j.topline })
+			return
+		end
+		pcall(vim.api.nvim_win_set_cursor, win, { best, j.col or 0 })
 		vim.cmd("normal! zz")
 	end)
 end
@@ -799,8 +930,10 @@ M._page_history = function(win, prev)
 	end
 	local h = M._hist[win] or { back = {}, fwd = {} }
 	M._hist[win] = h
+	local cur = vim.api.nvim_win_get_cursor(win)
 	local e = {
-		src = src, dir = vim.b[prev].docs_dir, line = vim.api.nvim_win_get_cursor(win)[1],
+		src = src, dir = vim.b[prev].docs_dir, line = cur[1], col = cur[2],
+		topline = vim.fn.getwininfo(win)[1].topline,
 		title = (vim.api.nvim_buf_get_name(prev):gsub("^docs://%d+/", "")),
 	}
 	if nav == "back" then
@@ -838,7 +971,7 @@ M._page_jump = function(dir_)
 	end
 	local e = table.remove(list)
 	M._hist_nav = dir_
-	pending_grep_jump = { lnum = e.line, exact = true, path = e.src }
+	pending_grep_jump = { lnum = e.line, col = e.col, topline = e.topline, exact = true, path = e.src }
 	M._expire_jump(pending_grep_jump)
 	if e.src:find("/.webcache/", 1, true) then
 		return M._page(e.src, e.dir, e.title)
@@ -852,7 +985,7 @@ end
 local function render_lines(lines, ft, dir, title, src)
 	render_seq = render_seq + 1
 	if not lines or #lines == 0 then
-		return vim.notify("Nothing to render", vim.log.levels.WARN)
+		return M.notify("Nothing to render", vim.log.levels.WARN)
 	end
 	-- `src`: the stored file these lines came from, when there is one. Its
 	-- anchors (<file>.anc, written at build time) are what #fragment links and
@@ -913,7 +1046,7 @@ local function render_lines(lines, ft, dir, title, src)
 	-- cases up front; this is the backstop for a binary it does not recognise.)
 	if not pcall(vim.api.nvim_buf_set_lines, buf, 0, -1, false, lines) then
 		pcall(vim.api.nvim_buf_delete, buf, { force = true })
-		return vim.notify("Could not render " .. (title or "doc") .. " (unreadable content)", vim.log.levels.WARN)
+		return M.notify("Could not render " .. (title or "doc") .. " (unreadable content)", vim.log.levels.WARN)
 	end
 	-- Wiping the previous doc buffer re-sourced syntax/markdown.vim (the
 	-- TSHighlighter teardown re-runs the syntaxset FileType autocmd), ~14 ms on
@@ -929,12 +1062,18 @@ local function render_lines(lines, ft, dir, title, src)
 		and vim.api.nvim_buf_get_name(prev):match("^docs://")
 		and #vim.fn.win_findbuf(prev) == 1
 	then
+		-- (its b:undo_ftplugin dropped first: the buffer is about to be wiped,
+		-- so nothing needs restoring, and markdown.vim's undo, "sil! nunmap
+		-- <buffer> [[ ...", left "E31: No such mapping" in v:errmsg on every
+		-- page open)
 		pcall(function()
+			vim.b[prev].undo_ftplugin = nil
 			vim.bo[prev].filetype = ""
 		end)
 	end
 	vim.api.nvim_win_set_buf(win, buf)
 	vim.b[buf].docs_src = src
+	M._hook_snacks()
 	if links and next(links) then
 		M._links[buf] = links
 		M._link_ns = M._link_ns or vim.api.nvim_create_namespace("jb.docs.links")
@@ -964,11 +1103,22 @@ local function render_lines(lines, ft, dir, title, src)
 		cursorline = true,
 		wrap = prose,
 		linebreak = prose,
+		-- A code line longer than the pane wraps (one window cannot wrap prose
+		-- and not code), so its continuation rows start at the line's own
+		-- indent rather than at column 0, and the code's shape stays readable;
+		-- a list item's continuation likewise hangs under its text.
+		breakindent = prose,
+		breakindentopt = "list:-1",
 		colorcolumn = "", -- no 72/80-col ruler in the reading pane
 	}
 	for k, v in pairs(wo) do
 		vim.api.nvim_set_option_value(k, v, { scope = "local", win = win })
 	end
+	-- 'breakat' (global-only): a wrapped line breaks at blanks, "-" and "/"
+	-- only. The default also breaks after ":", ".", "!", "?", ";", ",", so a
+	-- smiley ":)" or "e.g." was split across rows. (Every other window here
+	-- is 'nowrap', which ignores it.)
+	vim.o.breakat = " \t-/"
 
 	-- vim-sleuth runs its indent heuristics on FileType for any named buffer;
 	-- pointless on a read-only doc and 5-14 ms a pop. (With the wipe fix above:
@@ -984,7 +1134,9 @@ local function render_lines(lines, ft, dir, title, src)
 		-- (concealcursor) so moving through a page does not make it jump;
 		-- `gd` still reads the link under the cursor from the buffer text.
 		vim.api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
-		vim.api.nvim_set_option_value("concealcursor", "nc", { scope = "local", win = win })
+		-- (and in visual mode: ruling 13, no markdown escape is ever shown,
+		-- the cursor line included)
+		vim.api.nvim_set_option_value("concealcursor", "nvc", { scope = "local", win = win })
 	else
 		vim.api.nvim_set_option_value("conceallevel", 0, { scope = "local", win = win })
 	end
@@ -1040,7 +1192,7 @@ local function render_lines(lines, ft, dir, title, src)
 			vim.system({ "man", "-w", word }, { text = true, timeout = 5000 }, function(res)
 				vim.schedule(function()
 					if res.code ~= 0 then
-						return vim.notify("No man page for " .. word, vim.log.levels.INFO)
+						return M.notify("No man page for " .. word, vim.log.levels.INFO)
 					end
 					vim.cmd.vsplit({ mods = { split = "belowright" } })
 					-- Hand the new split over as the viewer, otherwise
@@ -1101,13 +1253,11 @@ local function render_lines(lines, ft, dir, title, src)
 		-- "!%[[^%]]*%]%(" and so found no image on a line whose caption holds an
 		-- escaped bracket. It recovered by falling through to follow_link, which
 		-- is why nothing looked broken, but the fall-through is not the answer.
+		-- (the image's destination is a token since M._delink; M._show_image
+		-- resolves it, and fetches a remote figure once into the cache)
 		local _, _, dest = md_link(vim.api.nvim_get_current_line(), 1, true)
-		local img = dest and dest:match("^[^%s]+") -- drop a "path \"title\"" suffix
-		if img and dir then
-			local p = img:sub(1, 1) == "/" and img or vim.fs.normalize(dir .. "/" .. img)
-			if vim.fn.filereadable(p) == 1 then
-				return show_figure(p)
-			end
+		if dest and M._show_image(dest, dir) then
+			return
 		end
 		if dir or is_md then
 			return follow_link()
@@ -1124,7 +1274,7 @@ local function render_lines(lines, ft, dir, title, src)
 	if M._pending_anchor then
 		local frag = M._pending_anchor
 		M._pending_anchor = nil
-		vim.schedule(function() M._goto_anchor(frag) end)
+		vim.schedule(function() M._goto_anchor(frag, true) end)
 	end
 end
 
@@ -1420,6 +1570,66 @@ M._preview_hl = function(buf, lnum, needle)
 		end
 	end
 end
+-- The preview of a menu that does not bring its own (docs_fzf_exec asks for
+-- it when `previewer` is nil): every row that opens a page previews that
+-- page, as the viewer shows it, and a row that opens a submenu or runs an
+-- action says what it holds or does. A picker states its rows through
+-- `preview_row(row)` -> info for M._previewer_spec ({ path = ... } for a
+-- page, { fly = true, lines = {...} } for a description, false for none);
+-- without it, a "title<TAB>url" row previews the cached page of that URL
+-- (`preview_dir`: the directory the open passes, for image paths). Nil when
+-- no row of the menu has anything to show, so no empty pane opens.
+M._menu_previewer = function(entries, opts)
+	if type(entries) ~= "table" or #entries == 0 then
+		return nil
+	end
+	local by_row = opts.preview_row
+	if not by_row then
+		local any = false
+		for i = 1, math.min(#entries, 50) do
+			if type(entries[i]) == "string" and entries[i]:find("\t%a[%w+.-]*://") then
+				any = true
+				break
+			end
+		end
+		if not any then
+			return nil
+		end
+	end
+	local pdir = opts.preview_dir
+	return M._previewer_spec(function(row)
+		if type(row) ~= "string" then
+			return nil
+		end
+		if by_row then
+			local info = by_row(row)
+			if info ~= nil then
+				return info or { fly = true, lines = { (row:gsub("\t.*$", "")) } }
+			end
+		end
+		local t, u = row:match("^([^\t]+)\t(%a[%w+.-]*://%S+)")
+		if u then
+			local cf, frag = M._web_cf(u)
+			if not cf then
+				return { missing = true, url = u }
+			end
+			return { path = cf, webcache = true, pdir = pdir, listed = true, lnum = 1, frag = frag, title = t }
+		end
+		return { fly = true, lines = { (row:gsub("\t.*$", "")) } }
+	end)
+end
+-- The preview of a row that opens a submenu: its name and the rows it lists.
+M._submenu_preview = function(label, rows)
+	local lines = { label, "" }
+	for i, r in ipairs(rows or {}) do
+		if i > 400 then
+			lines[#lines + 1] = "  … " .. (#rows - 400) .. " more"
+			break
+		end
+		lines[#lines + 1] = "  " .. (tostring(r):gsub("\t.*$", ""))
+	end
+	return { fly = true, lines = lines }
+end
 -- The preview of a page listed from a provider's own index that has never
 -- been rendered (a man page not opened yet, a pydoc module): no text exists,
 -- so say what opening it does instead of showing nothing.
@@ -1462,7 +1672,12 @@ end
 -- Move to the element `frag` names on the page in the viewer: its line comes
 -- from the page's anchor file, and failing that from a heading whose text
 -- slugifies to the fragment (GitHub-style anchors of the markdown repos).
-M._goto_anchor = function(frag)
+-- `landing`: the page was just opened by a link to `frag` on it. Then the
+-- open itself is the step back (M._page_history keeps the page and line the
+-- link left), and no jumplist mark is set at the new page's line 1: <C-o>
+-- walks a page's own jumplist first, so that mark made the first <C-o> after
+-- a cross-page #anchor link go to the top of the new page, not back.
+M._goto_anchor = function(frag, landing)
 	local win = viewer_win
 	if not (win and vim.api.nvim_win_is_valid(win)) then
 		return false
@@ -1473,7 +1688,9 @@ M._goto_anchor = function(frag)
 		return false
 	end
 	-- m' first: an in-page jump is a jumplist step, so <C-o> returns to the link
-	vim.api.nvim_win_call(win, function() vim.cmd("normal! m'") end)
+	if not landing then
+		vim.api.nvim_win_call(win, function() vim.cmd("normal! m'") end)
+	end
 	pcall(vim.api.nvim_win_set_cursor, win, { math.min(line, vim.api.nvim_buf_line_count(buf)), 0 })
 	vim.api.nvim_win_call(win, function() vim.cmd("normal! zt") end)
 	return true
@@ -2059,7 +2276,7 @@ local function open_file(path)
 	-- Any other binary (a tarball or PDF reached through a link) would throw
 	-- the same way, so refuse it rather than wiping the current doc for it.
 	if is_binary(path) then
-		return vim.notify("Not a text document: " .. vim.fs.basename(path), vim.log.levels.WARN)
+		return M.notify("Not a text document: " .. vim.fs.basename(path), vim.log.levels.WARN)
 	end
 	if not from then
 		return finish(nil, nil) -- markdown / code: raw read is already instant
@@ -2206,6 +2423,18 @@ follow_link = function()
 		end
 		s = b + 1
 	end
+	-- an image (its destination lifted out by M._delink) is shown, not followed
+	if pick or first then
+		for _, sp in ipairs(spans or {}) do
+			if sp.img and sp[3] == (pick or first) and M._show_image(sp[3], dir) then
+				return
+			end
+		end
+		local real = M._img_real(pick or first)
+		if real and M._show_image(real, dir) then
+			return
+		end
+	end
 	local url = pick or first
 	if not url then
 		-- Reference-style link ([text][id], resolved by a "[id]: target" line
@@ -2255,7 +2484,7 @@ follow_link = function()
 		end
 	end
 	if not url then
-		return vim.notify("No link on this line", vim.log.levels.INFO)
+		return M.notify("No link on this line", vim.log.levels.INFO)
 	end
 	-- CommonMark destination forms: <path with spaces>, an optional quoted
 	-- title after whitespace, a #fragment, and %XX escapes (decoded last, so
@@ -2299,7 +2528,7 @@ follow_link = function()
 				return M._page(cf, dir, title)
 			end
 		end
-		return vim.notify("External link: " .. target, vim.log.levels.INFO)
+		return M.notify("External link: " .. target, vim.log.levels.INFO)
 	end
 	if url:match("^//[%w-]+%.[%w.-]+/") then
 		url = "https:" .. url -- protocol-relative
@@ -2324,7 +2553,7 @@ follow_link = function()
 			url = croot .. url
 		elseif mapped then
 			if not within_docs(mapped) then
-				return vim.notify("Link escapes the docs tree: " .. url, vim.log.levels.WARN)
+				return M.notify("Link escapes the docs tree: " .. url, vim.log.levels.WARN)
 			end
 			M._pending_anchor = url:match("#(.+)$")
 			return open_file(mapped)
@@ -2338,7 +2567,7 @@ follow_link = function()
 	local frag = url:match("#(.+)$")
 	if url:sub(1, 1) == "#" then
 		if not (frag and M._goto_anchor(frag)) and not footnote() then
-			vim.notify("No such place on this page: #" .. (frag or ""), vim.log.levels.INFO)
+			M.notify("No such place on this page: #" .. (frag or ""), vim.log.levels.INFO)
 		end
 		return
 	end
@@ -2346,7 +2575,7 @@ follow_link = function()
 		if page_url then
 			return external(M._join_url(page_url, url))
 		end
-		return vim.notify("Relative link with no local copy: " .. url, vim.log.levels.INFO)
+		return M.notify("Relative link with no local copy: " .. url, vim.log.levels.INFO)
 	end
 	local raw_url = url
 	M._pending_anchor = frag
@@ -2357,7 +2586,7 @@ follow_link = function()
 	if url == "" then
 		-- "[Cilium Slack]()": the converter kept the text of a link whose
 		-- target it could not resolve; say so rather than doing nothing
-		return vim.notify("This link has no target (empty in the page's source)", vim.log.levels.INFO)
+		return M.notify("This link has no target (empty in the page's source)", vim.log.levels.INFO)
 	end
 	-- clean_markdown already absolutized image links; don't re-join those to dir.
 	local base = url:sub(1, 1) == "/" and url or vim.fs.normalize(dir .. "/" .. url:gsub("^%./", ""))
@@ -2388,7 +2617,7 @@ follow_link = function()
 		-- stay under the volatile cache (data_root) or the committed frozen
 		-- library (frozen_root); cross-section links within either are fine.
 		if not within_docs(path) then
-			return vim.notify("Link escapes the docs tree: " .. url, vim.log.levels.WARN)
+			return M.notify("Link escapes the docs tree: " .. url, vim.log.levels.WARN)
 		end
 		open_file(path)
 	elseif page_url then
@@ -2399,7 +2628,7 @@ follow_link = function()
 		-- README's LICENSE): it is in the repository, at this very commit
 		return external(M._clone_web(croot, base:sub(#croot + 2)) .. (frag and ("#" .. frag) or ""))
 	else
-		vim.notify("Link target not found: " .. url, vim.log.levels.WARN)
+		M.notify("Link target not found: " .. url, vim.log.levels.WARN)
 	end
 end
 
@@ -2424,7 +2653,7 @@ local function open_api(dir, name, file)
 		vim.schedule(function()
 			local out = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if #out == 0 then
-				return vim.notify("kernel-doc: nothing for " .. name .. "\n" .. (res.stderr or ""), vim.log.levels.WARN)
+				return M.notify("kernel-doc: nothing for " .. name .. "\n" .. (res.stderr or ""), vim.log.levels.WARN)
 			end
 			if myseq ~= render_seq then
 				return -- something newer was opened while kernel-doc ran
@@ -2547,6 +2776,13 @@ require("config.docs.search").setup(M, {
 	providers = function() return M._search_providers() end,
 })
 docs_grep, docs_file = M._docs_grep, M._docs_file
+-- Nyx's guest interface (the hypercalls, the nyx device's properties) is
+-- documented in the kAFL docs ("kAFL/Nyx Hypercall API"): :DocsGrep nyx and
+-- :DocsSymbol nyx search them with the nyx-fuzz docs.
+if M._SCOPE_COMPANIONS then
+	M._SCOPE_COMPANIONS.nyx = M._SCOPE_COMPANIONS.nyx or { "kafl-docs" }
+	M._SCOPE_COMPANIONS["qemu-nyx"] = M._SCOPE_COMPANIONS["qemu-nyx"] or { "kafl-docs" }
+end
 -- :DocsPython, the pydoc entry's package browser: lua/config/docs/pydoc.lua
 require("config.docs.pydoc").setup(M, {
 	data_root = data_root, tools_src = tools_src, shq = shq, have = have, fzf = fzf,
@@ -2617,7 +2853,7 @@ do
 
 	local function open_page(path, title, crate_dir, reopen)
 		if not (have("xmllint") and have("pandoc")) then
-			return vim.notify("xmllint and pandoc are needed to render rustdoc pages", vim.log.levels.WARN)
+			return M.notify("xmllint and pandoc are needed to render rustdoc pages", vim.log.levels.WARN)
 		end
 		render_seq = render_seq + 1
 		local myseq = render_seq -- a later open supersedes this render
@@ -2631,7 +2867,7 @@ do
 					lines[#lines] = nil
 				end
 				if #lines == 0 then
-					return vim.notify("Could not render " .. vim.fs.basename(path), vim.log.levels.WARN)
+					return M.notify("Could not render " .. vim.fs.basename(path), vim.log.levels.WARN)
 				end
 				last_picker = reopen
 				render_lines(lines, "markdown", crate_dir, title)
@@ -2642,7 +2878,7 @@ do
 	local function pick_items(crate, back)
 		local cmd = util.find_cmd(crate.dir, "-e html")
 		if not cmd then
-			return vim.notify("fd/find not found (needed to list rustdoc pages)", vim.log.levels.WARN)
+			return M.notify("fd/find not found (needed to list rustdoc pages)", vim.log.levels.WARN)
 		end
 		local res = vim.system({ "sh", "-c", cmd }, { text = true, timeout = 30000 }):wait()
 		local rels = vim.split(res.stdout or "", "\n", { trimempty = true })
@@ -2732,20 +2968,20 @@ do
 				for _, c in ipairs(crates_in(sys, "(toolchain)")) do crates[#crates + 1] = c end
 			end
 			if #crates == 0 then
-				return vim.notify("No rustdoc found: `rustup component add rust-docs` for std, `cargo doc` in a project", vim.log.levels.WARN)
+				return M.notify("No rustdoc found: `rustup component add rust-docs` for std, `cargo doc` in a project", vim.log.levels.WARN)
 			end
 			pick_crates(crates)
 		end
 		if root and #vim.fn.glob(root .. "/target/doc/*/all.html", false, true) == 0 then
 			if not have("cargo") then
-				vim.notify("cargo not found: showing the toolchain crates only", vim.log.levels.WARN)
+				M.notify("cargo not found: showing the toolchain crates only", vim.log.levels.WARN)
 				return go()
 			end
-			vim.notify("Building rustdoc for " .. vim.fs.basename(root) .. " (cargo doc) …")
+			M.notify("Building rustdoc for " .. vim.fs.basename(root) .. " (cargo doc) …")
 			vim.system({ "cargo", "doc" }, { cwd = root, text = true, timeout = 900000 }, function(res)
 				vim.schedule(function()
 					if res.code ~= 0 then
-						vim.notify("cargo doc failed:\n" .. (res.stderr or ""):sub(-600), vim.log.levels.ERROR)
+						M.notify("cargo doc failed:\n" .. (res.stderr or ""):sub(-600), vim.log.levels.ERROR)
 					end
 					go()
 				end)
@@ -2753,7 +2989,7 @@ do
 			return
 		end
 		if not root then
-			vim.notify("Not inside a Cargo project: toolchain crates only", vim.log.levels.INFO)
+			M.notify("Not inside a Cargo project: toolchain crates only", vim.log.levels.INFO)
 		end
 		go()
 	end
@@ -2764,7 +3000,7 @@ local function pick_files(dir, fd_args, prompt)
 	-- fd, fdfind, or a find translation of the same arguments (util.find_cmd).
 	local cmd = util.find_cmd(dir, fd_args)
 	if not cmd then
-		return vim.notify("fd not found (needed to browse docs: install fd-find)", vim.log.levels.WARN)
+		return M.notify("fd not found (needed to browse docs: install fd-find)", vim.log.levels.WARN)
 	end
 	prewarm_convcache(dir)
 	-- remember this picker so ctrl-g in an opened doc reopens the same fuzzy finder
@@ -2822,7 +3058,7 @@ local function ensure_docs(version, cb)
 	if not mkdir(cache_root) then
 		return
 	end
-	vim.notify("Cloning kernel Documentation @ " .. version .. " … (first time only)")
+	M.notify("Cloning kernel Documentation @ " .. version .. " … (first time only)")
 	local tmp = dir .. ".tmp"
 	local script = table.concat({
 		"rm -rf " .. shq(tmp) .. " " .. shq(dir),
@@ -2837,7 +3073,7 @@ local function ensure_docs(version, cb)
 			if res.code == 0 and vim.fn.isdirectory(docdir) == 1 then
 				cb(dir, docdir)
 			else
-				vim.notify("Clone failed:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				M.notify("Clone failed:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 		end)
 	end)
@@ -2851,7 +3087,7 @@ local function ensure_api(version, cb)
 		if vim.fn.filereadable(index) == 1 then
 			return cb(dir)
 		end
-		vim.notify("Fetching kernel API sources @ " .. version .. " … (first time, ~1-2 min)")
+		M.notify("Fetching kernel API sources @ " .. version .. " … (first time, ~1-2 min)")
 		vim.system(
 			{ "sh", "-c", tool_script("api_build.sh"), "api", dir }, -- argv, not string.format (a % in the script would corrupt it)
 			{ text = true, timeout = 600000 },
@@ -2860,7 +3096,7 @@ local function ensure_api(version, cb)
 					if res.code == 0 and vim.fn.filereadable(index) == 1 then
 						cb(dir)
 					else
-						vim.notify("API index build failed:\n" .. (res.stderr or ""):sub(1, 400), vim.log.levels.ERROR)
+						M.notify("API index build failed:\n" .. (res.stderr or ""):sub(1, 400), vim.log.levels.ERROR)
 					end
 				end)
 			end
@@ -2890,7 +3126,7 @@ local function with_versions(cb)
 	if not mkdir(cache_root) then
 		return
 	end
-	vim.notify("Fetching kernel versions …")
+	M.notify("Fetching kernel versions …")
 	-- Every release tag from v4.0 on, newest first. -rc tags drop out because the
 	-- pattern anchors at end of line. Older majors (v2.6.x, v3.x) are cut: they
 	-- predate the docs layout this provider browses and would add ~400 entries
@@ -2904,7 +3140,7 @@ local function with_versions(cb)
 		local list = vim.split(res.stdout or "", "\n", { trimempty = true })
 		vim.schedule(function()
 			if #list == 0 then
-				return vim.notify("Could not list kernel versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				return M.notify("Could not list kernel versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 			vim.fn.writefile(list, tags_cache)
 			vim.fn.writefile({ cmd }, (tags_cache:gsub("%.txt$", ".cmd"))) -- :DocsUpdate re-runs it (refresh_tags)
@@ -2952,13 +3188,13 @@ M._dt_bindings = function(dir, version)
 	if vim.fn.filereadable(idx) == 1 then
 		return pick()
 	end
-	vim.notify("Rendering the devicetree bindings @ " .. version .. " … (first time)")
+	M.notify("Rendering the devicetree bindings @ " .. version .. " … (first time)")
 	vim.system({ "python3", tools_src .. "/dt_bindings_build.py", dir }, { text = true, timeout = 300000 }, function(res)
 		vim.schedule(function()
 			if res.code == 0 and vim.fn.filereadable(idx) == 1 then
 				pick()
 			else
-				vim.notify("DT bindings render failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				M.notify("DT bindings render failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			end
 		end)
 	end)
@@ -3045,7 +3281,7 @@ end
 
 local function pick_kernel_version()
 	if not have("git") then
-		return vim.notify("git not found (needed to fetch kernel docs)", vim.log.levels.WARN)
+		return M.notify("git not found (needed to fetch kernel docs)", vim.log.levels.WARN)
 	end
 	with_versions(function(list)
 		docs_fzf_exec(list, {
@@ -3087,7 +3323,7 @@ local function ensure_repo(dir, url, sparse, marker, cb, ref)
 	elseif label:match("^v?%d") then
 		label = vim.fs.basename(vim.fs.dirname(dir)) .. " " .. label
 	end
-	vim.notify("Cloning " .. label .. " docs … (first time only)")
+	M.notify("Cloning " .. label .. " docs … (first time only)")
 	-- Kill-atomic: build into <dir>.tmp then rename, so a clone/checkout killed
 	-- midway never leaves a partial tree that the marker check treats as done.
 	local tmp = dir .. ".tmp"
@@ -3105,7 +3341,7 @@ local function ensure_repo(dir, url, sparse, marker, cb, ref)
 			if res.code == 0 and M._have_marker(dir, marker) then
 				cb(dir)
 			else
-				vim.notify("Clone failed:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				M.notify("Clone failed:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 		end)
 	end)
@@ -3686,7 +3922,7 @@ local function make_simple(name, spec)
 		end
 		local dir = data_root .. "/" .. name .. "/master" -- fetches go to the cache
 		if not have("git") then
-			return vim.notify("git not found (needed to fetch " .. name .. " docs)", vim.log.levels.WARN)
+			return M.notify("git not found (needed to fetch " .. name .. " docs)", vim.log.levels.WARN)
 		end
 		ensure_repo(dir, spec.url, spec.sparse, spec.marker, function(d)
 			M._clone_symbols(spec, d)
@@ -3773,6 +4009,12 @@ local function versioned_tags(name, url, spec, cb)
 		end
 		return list
 	end
+	-- spec.tags == false: the repo's tags are not the project's (a fork that
+	-- carries upstream QEMU's v* tags, none of them with the fork code): only
+	-- spec.heads (and what is on disk under them) is offered.
+	if spec.tags == false then
+		return done(withdisk({}))
+	end
 	if vim.fn.filereadable(idx) == 1 then
 		return done(withdisk(vim.fn.readfile(idx)))
 	end
@@ -3784,12 +4026,12 @@ local function versioned_tags(name, url, spec, cb)
 		return done(ondisk)
 	end
 	if not have("git") then
-		return vim.notify("git not found (needed to list " .. name .. " versions)", vim.log.levels.WARN)
+		return M.notify("git not found (needed to list " .. name .. " versions)", vim.log.levels.WARN)
 	end
 	if not mkdir(vim.fs.dirname(idx)) then
 		return
 	end
-	vim.notify("Fetching " .. name .. " versions …")
+	M.notify("Fetching " .. name .. " versions …")
 	-- The tag name is everything after "refs/tags/" (a nested name like
 	-- "stable/6.0.10601" stays whole: cutting at the last slash handed back a ref
 	-- that does not exist) and is matched WHOLE against ^(tagre)$, so the printed
@@ -3812,7 +4054,7 @@ local function versioned_tags(name, url, spec, cb)
 		local list = vim.split(res.stdout or "", "\n", { trimempty = true })
 		vim.schedule(function()
 			if #list == 0 then
-				return vim.notify("Could not list " .. name .. " versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				return M.notify("Could not list " .. name .. " versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 			vim.fn.writefile(list, idx)
 			vim.fn.writefile({ cmd }, (idx:gsub("%.txt$", ".cmd"))) -- :DocsUpdate re-runs it (refresh_tags)
@@ -3936,9 +4178,6 @@ local function make_versioned(name, spec)
 					if spec.docs_mode == "latest" and spec.docs_fn then
 						return spec.docs_fn()
 					end
-					if spec.docs_mode == "doxygen" then
-						return pick_doxygen_at(name, version, spec)
-					end
 					local dir = data_root .. "/" .. name .. "/" .. ver_dir(version)
 					-- spec.book_tree: list the tree as M._pick_book_tree does (an
 					-- mdBook in SUMMARY order, then the other docs), not by path.
@@ -3969,7 +4208,7 @@ local function make_versioned(name, spec)
 						-- built: a search must never start a build.
 						if s == "Search this version" and vim.fn.filereadable(M._site_dir(name, version) .. "/index.tsv") ~= 1 then
 							if vim.fn.isdirectory(dir) ~= 1 then
-								return vim.notify("Docs: nothing of " .. (spec.label or name) .. " " .. version
+								return M.notify("Docs: nothing of " .. (spec.label or name) .. " " .. version
 									.. " is on disk to search; Browse documentation builds it", vim.log.levels.INFO)
 							end
 							return docs_grep({ scope = dir })
@@ -3983,7 +4222,7 @@ local function make_versioned(name, spec)
 								if s == "Search this version" then
 									return docs_grep({ scope = dir })
 								elseif s:match("^API index") then
-									return vim.notify("Docs: no published " .. name .. " " .. version .. " build, so no API index; Browse documentation reads the docs at the tag", vim.log.levels.WARN)
+									return M.notify("Docs: no published " .. name .. " " .. version .. " build, so no API index; Browse documentation reads the docs at the tag", vim.log.levels.WARN)
 								end
 								return from_source()
 							end
@@ -4108,7 +4347,7 @@ end
 local function make_wiki(name, url, prompt)
 	return function()
 		if not (have("git") and have("fd")) then
-			return vim.notify("git and fd are needed for " .. name, vim.log.levels.WARN)
+			return M.notify("git and fd are needed for " .. name, vim.log.levels.WARN)
 		end
 		local dir = data_root .. "/" .. name .. "/wiki"
 		local function browse()
@@ -4120,7 +4359,7 @@ local function make_wiki(name, url, prompt)
 			return browse()
 		end
 		mkdir(vim.fs.dirname(dir))
-		vim.notify("Cloning " .. name .. " wiki … (first time)")
+		M.notify("Cloning " .. name .. " wiki … (first time)")
 		-- Clone into <dir>.tmp and rename, so an interrupted clone never leaves
 		-- a partial dir that makes every retry fail with "already exists".
 		local tmp = dir .. ".tmp"
@@ -4135,7 +4374,7 @@ local function make_wiki(name, url, prompt)
 				if #vim.fn.glob(dir .. "/*.md", false, true) > 0 then
 					browse()
 				else
-					vim.notify(name .. " wiki clone failed:\n" .. (res.stderr or ""):sub(1, 200), vim.log.levels.ERROR)
+					M.notify(name .. " wiki clone failed:\n" .. (res.stderr or ""):sub(1, 200), vim.log.levels.ERROR)
 				end
 			end)
 		end)
@@ -4265,7 +4504,7 @@ gs_source = function(dir)
 	-- providers live at <name>/master, others at <name>/… or <name>/<ver>).
 	local name = dir:match("/docs/([^/]+)")
 	if name and SRC_WARN[name] then
-		return vim.notify(
+		return M.notify(
 			"Source for " .. name .. " is versioned; open it with :V then \"Explore source\".",
 			vim.log.levels.INFO)
 	end
@@ -4298,7 +4537,7 @@ gs_source = function(dir)
 		srcname, url = name, SRC_URLS[name]
 	end
 	if not url then
-		return vim.notify("Source explorer: no git source for this doc set", vim.log.levels.INFO)
+		return M.notify("Source explorer: no git source for this doc set", vim.log.levels.INFO)
 	end
 	local buf = vim.api.nvim_get_current_buf()
 	local restore = {
@@ -4337,10 +4576,10 @@ local tools_dir = data_root .. "/.tools"
 
 local function pick_doxygen(name, url, sparse, input, patterns)
 	if not have("git") then
-		return vim.notify("git not found", vim.log.levels.WARN)
+		return M.notify("git not found", vim.log.levels.WARN)
 	end
 	if vim.fn.executable("moxygen") == 0 then
-		return vim.notify("moxygen not found (run: npm install -g moxygen)", vim.log.levels.WARN)
+		return M.notify("moxygen not found (run: npm install -g moxygen)", vim.log.levels.WARN)
 	end
 	local marker = sparse:gsub("^/", ""):gsub(" .*", "")
 	ensure_repo(data_root .. "/" .. name .. "/master", url, sparse, marker, function(dir)
@@ -4351,7 +4590,7 @@ local function pick_doxygen(name, url, sparse, input, patterns)
 		if #vim.fn.glob(md .. "/*.md", false, true) > 0 then
 			return browse()
 		end
-		vim.notify("Building " .. name .. " API (doxygen + moxygen) … first time, ~1-2 min")
+		M.notify("Building " .. name .. " API (doxygen + moxygen) … first time, ~1-2 min")
 		vim.system(
 			{ "sh", "-c", tool_script("dox_pipeline.sh"), "dox", dir .. input, md, tools_dir, patterns },
 			-- cwd on the clone (never the nvim repo), so any stray relative
@@ -4362,7 +4601,7 @@ local function pick_doxygen(name, url, sparse, input, patterns)
 					if #vim.fn.glob(md .. "/*.md", false, true) > 0 then
 						browse()
 					else
-						vim.notify("Doxygen build failed:\n" .. (res.stderr or ""):sub(1, 400), vim.log.levels.ERROR)
+						M.notify("Doxygen build failed:\n" .. (res.stderr or ""):sub(1, 400), vim.log.levels.ERROR)
 					end
 				end)
 			end
@@ -4410,7 +4649,7 @@ render_shell = function(cmd, title, ft, cache_key, set, secs)
 			end
 			if #out == 0 then
 				local err = res.stderr ~= "" and res.stderr or ("Nothing for " .. title)
-				return vim.notify(err, vim.log.levels.WARN)
+				return M.notify(err, vim.log.levels.WARN)
 			end
 			-- Only cache a clean exit: a `timeout` kill (124) or a failing tool
 			-- can still have written a partial page, and caching that would
@@ -4520,7 +4759,7 @@ end
 -- Open one index row { title, key, ft, cmd, set }: render_shell does the rest.
 M._fly_open = function(row)
 	-- a name of pydoc's name index: its module's page, at the name
-	if row.key and row.key:match("^pydoc:@") and M._pydoc_fly_open and M._pydoc_fly_open(row) then
+	if row.key and row.key:match("^pydoc:[@.]") and M._pydoc_fly_open and M._pydoc_fly_open(row) then
 		return
 	end
 	-- the recipe converter (M._web_render_cmd) gets the time a big page needs
@@ -4800,7 +5039,7 @@ local function pick_man(section)
 		return
 	end
 	if not have("man") then
-		return vim.notify("man not found", vim.log.levels.WARN)
+		return M.notify("man not found", vim.log.levels.WARN)
 	end
 	-- Streamed straight into fzf as a shell command (like the fd browsers), not
 	-- collected with systemlist first: apropos over a full manpath blocked the
@@ -4833,7 +5072,7 @@ end
 -- source tree and render the mdoc with the local man(1) (groff handles mdoc).
 local function pick_nbsd(section)
 	if not (have("git") and have("fd") and have("man")) then
-		return vim.notify("git, fd and man are needed for NetBSD docs", vim.log.levels.WARN)
+		return M.notify("git, fd and man are needed for NetBSD docs", vim.log.levels.WARN)
 	end
 	local dir = data_root .. "/netbsd"
 	ensure_repo(dir, "https://github.com/NetBSD/src", "/share/man/man9 /share/man/man4", "share/man/man9", function(d)
@@ -4868,7 +5107,7 @@ end
 
 local function pick_haskell()
 	if not have("curl") then
-		return vim.notify("curl needed for Hoogle", vim.log.levels.WARN)
+		return M.notify("curl needed for Hoogle", vim.log.levels.WARN)
 	end
 	vim.ui.input({ prompt = "Hoogle search: " }, function(q)
 		if not q or q == "" then
@@ -4881,7 +5120,7 @@ local function pick_haskell()
 			vim.schedule(function()
 				local ok, data = pcall(vim.json.decode, res.stdout or "")
 				if not ok or type(data) ~= "table" or #data == 0 then
-					return vim.notify("Hoogle: no results for " .. q, vim.log.levels.WARN)
+					return M.notify("Hoogle: no results for " .. q, vim.log.levels.WARN)
 				end
 				local entries, by_idx = {}, {}
 				for i, r in ipairs(data) do
@@ -4931,7 +5170,7 @@ local OCAML_IDX = [[curl -fsSL https://ocaml.org/api/index_modules.html | grep -
 
 local function pick_ocaml()
 	if not (have("curl") and have("pandoc")) then
-		return vim.notify("curl and pandoc are needed for OCaml docs", vim.log.levels.WARN)
+		return M.notify("curl and pandoc are needed for OCaml docs", vim.log.levels.WARN)
 	end
 	local dir = data_root .. "/ocaml"
 	local idxfile = dir .. "/modules.txt"
@@ -4967,7 +5206,7 @@ local function pick_ocaml()
 		vim.schedule(function()
 			local mods = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if #mods == 0 then
-				return vim.notify("OCaml: could not fetch the module index", vim.log.levels.WARN)
+				return M.notify("OCaml: could not fetch the module index", vim.log.levels.WARN)
 			end
 			vim.fn.writefile(mods, idxfile)
 			browse()
@@ -4984,7 +5223,7 @@ local AYA_API = "https://docs.rs/aya/latest/aya/"
 
 local function pick_aya_api()
 	if not (have("curl") and have("pandoc")) then
-		return vim.notify("curl and pandoc are needed for the Aya API docs", vim.log.levels.WARN)
+		return M.notify("curl and pandoc are needed for the Aya API docs", vim.log.levels.WARN)
 	end
 	local dir = data_root .. "/aya-api"
 	local idxfile = dir .. "/items.tsv"
@@ -5067,12 +5306,12 @@ local function pick_aya_api()
 	if not mkdir(dir) then
 		return
 	end
-	vim.notify("Fetching the Aya API index (docs.rs) … (first time)")
+	M.notify("Fetching the Aya API index (docs.rs) … (first time)")
 	vim.system({ "sh", "-c", tool_script("aya_api_idx.sh") }, { text = true, timeout = 30000 }, function(res)
 		vim.schedule(function()
 			local items = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if #items == 0 then
-				return vim.notify("Aya API: could not fetch the item index from docs.rs", vim.log.levels.WARN)
+				return M.notify("Aya API: could not fetch the item index from docs.rs", vim.log.levels.WARN)
 			end
 			vim.fn.writefile(items, idxfile)
 			modules_menu(items)
@@ -5106,7 +5345,7 @@ local function pick_crate(crate, opts)
 		if have("curl") and have("pandoc") and have("python3") then
 			return true
 		end
-		vim.notify("curl, pandoc and python3 are needed for crate docs", vim.log.levels.WARN)
+		M.notify("curl, pandoc and python3 are needed for crate docs", vim.log.levels.WARN)
 		return false
 	end
 	local set = "crate " .. crate
@@ -5164,7 +5403,7 @@ local function pick_crate(crate, opts)
 		if vim.fn.filereadable(cf) == 1 then
 			return present(vim.fn.readfile(cf))
 		end
-		vim.notify("Fetching the " .. crate .. " crate overview (docs.rs) …")
+		M.notify("Fetching the " .. crate .. " crate overview (docs.rs) …")
 		vim.system({ "sh", "-c", M._web_render_cmd(rooturl, "div.docblock", "rustdoc,abs") }, { text = true, timeout = 300000 }, function(res)
 			vim.schedule(function()
 				local lines = vim.split(res.stdout or "", "\n")
@@ -5172,7 +5411,7 @@ local function pick_crate(crate, opts)
 					lines[#lines] = nil
 				end
 				if res.code ~= 0 or #lines == 0 then
-					return vim.notify(crate .. ": could not fetch the crate overview", vim.log.levels.WARN)
+					return M.notify(crate .. ": could not fetch the crate overview", vim.log.levels.WARN)
 				end
 				pcall(function()
 					mkdir(webcache_dir, true)
@@ -5278,14 +5517,14 @@ local function pick_crate(crate, opts)
 		if not (need_tools() and mkdir(dir)) then
 			return
 		end
-		vim.notify("Fetching the " .. crate .. " API index (docs.rs) … (first time)")
+		M.notify("Fetching the " .. crate .. " API index (docs.rs) … (first time)")
 		-- sh -c '<script>' name <crate>  sets $1=crate for crate_api_idx.sh
 		vim.system({ "sh", "-c", tool_script("crate_api_idx.sh"), "crate_api_idx.sh", crate },
 			{ text = true, timeout = 30000 }, function(res)
 			vim.schedule(function()
 				local items = vim.split(res.stdout or "", "\n", { trimempty = true })
 				if #items == 0 then
-					return vim.notify(crate .. " API: could not fetch the item index from docs.rs", vim.log.levels.WARN)
+					return M.notify(crate .. " API: could not fetch the item index from docs.rs", vim.log.levels.WARN)
 				end
 				vim.fn.writefile(items, idxfile)
 				cb(items)
@@ -5423,10 +5662,6 @@ do
 			local ok = pcall(vim.ui.open, url)
 			if ok then return true end
 		end
-		if have("xdg-open") then
-			vim.system({ "xdg-open", url }, { detach = true })
-			return true
-		end
 		return false
 	end
 	hybrid_fetch = function(url, title, cf, on_done)
@@ -5438,7 +5673,7 @@ do
 		end
 		if browser_only then
 			if open_in_browser(url) then
-				vim.notify("Opened in browser: " .. title)
+				M.notify("Opened in browser: " .. title)
 				return on_done(nil, nil, true)
 			end
 			return on_done(nil, "no browser opener (install xdg-open)")
@@ -5454,7 +5689,7 @@ do
 		if is_pdf then
 			if not have("pdftotext") then
 				if open_in_browser(url) then
-					vim.notify("Opened PDF in browser: " .. title)
+					M.notify("Opened PDF in browser: " .. title)
 					return on_done(nil, nil, true)
 				end
 				return on_done(nil, "pdftotext is needed to render PDFs")
@@ -5492,7 +5727,7 @@ do
 				local body = vim.trim(res.stdout or "")
 				if res.code ~= 0 or #body < 200 then
 					if open_in_browser(url) then
-						vim.notify(title .. ": couldn't render in-editor, opened in browser")
+						M.notify(title .. ": couldn't render in-editor, opened in browser")
 						return on_done(nil, nil, true)
 					end
 					return on_done(nil, "couldn't fetch/render")
@@ -5603,7 +5838,7 @@ local function frozen_web_provider(name, prompt, live)
 		local idxfile, where = resolve_docs(name .. "/index.tsv")
 		idxfile = idxfile or (frozen_root .. "/" .. name .. "/index.tsv")
 		if vim.fn.filereadable(idxfile) ~= 1 then
-			return vim.notify(name .. ": frozen index missing", vim.log.levels.WARN)
+			return M.notify(name .. ": frozen index missing", vim.log.levels.WARN)
 		end
 		-- Where a page fetched live is written. A committed index's pages go
 		-- into the repo's .webcache (they are candidates to commit); an index
@@ -5669,7 +5904,7 @@ local function frozen_web_provider(name, prompt, live)
 						local r = resolve_row(sel[1])
 						local title, url = (r or ""):match("^([^\t]+)\t(.+)$")
 						if not url then
-							return vim.notify(vim.trim(sel[1]) .. ": no page under this heading", vim.log.levels.INFO)
+							return M.notify(vim.trim(sel[1]) .. ": no page under this heading", vim.log.levels.INFO)
 						end
 						title = vim.trim(title)
 						local hit, frag = M._web_cf(url)
@@ -5688,11 +5923,11 @@ local function frozen_web_provider(name, prompt, live)
 							-- the "[topic]" prefix so the article's own title heads the page.
 							local atitle = title:gsub("^%[.-%]%s*", "")
 							local fetch = live == "hybrid" and hybrid_fetch or lwn_fetch
-							vim.notify("Opening " .. atitle .. " …")
+							M.notify("Opening " .. atitle .. " …")
 							fetch(url, atitle, cf, function(lines, err, browsered)
 								if browsered then return end
 								if not lines then
-									return vim.notify(atitle .. ": " .. (err or "fetch failed"), vim.log.levels.WARN)
+									return M.notify(atitle .. ": " .. (err or "fetch failed"), vim.log.levels.WARN)
 								end
 								-- through the cache file just written, like every later
 								-- open (cleaned, with its anchors) and the preview
@@ -5702,7 +5937,7 @@ local function frozen_web_provider(name, prompt, live)
 								render_lines(lines, "markdown", ddir, title)
 							end)
 						else
-							vim.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
+							M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
 						end
 					end,
 				},
@@ -5813,7 +6048,7 @@ local function frozen_nested_provider(name, top_prompt)
 	local function run()
 		local idxfile = resolve_docs(name .. "/index.tsv") or (frozen_root .. "/" .. name .. "/index.tsv")
 		if vim.fn.filereadable(idxfile) ~= 1 then
-			return vim.notify(name .. ": frozen index missing", vim.log.levels.WARN)
+			return M.notify(name .. ": frozen index missing", vim.log.levels.WARN)
 		end
 		local cats, order = {}, {}
 		for _, l in ipairs(vim.fn.readfile(idxfile)) do
@@ -5831,7 +6066,7 @@ local function frozen_nested_provider(name, top_prompt)
 			if vim.fn.filereadable(cf) == 1 then
 				M._page(cf, ddir, title)
 			else
-				vim.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
+				M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
 		end
 		-- `flat`: the rows carry their category in a second column (the whole
@@ -5892,6 +6127,19 @@ local function frozen_nested_provider(name, top_prompt)
 		docs_fzf_exec(order, {
 			prompt = top_prompt,
 			fzf_opts = { ["--no-multi"] = true },
+			-- a one-page category previews its page, the others their pages' list
+			preview_row = function(cat)
+				local items = cats[cat]
+				if not items then
+					return false
+				end
+				if #items == 1 then
+					local cf, frag = M._web_cf(items[1].url)
+					return cf and { path = cf, webcache = true, pdir = ddir, listed = true, lnum = 1, frag = frag }
+						or { missing = true, url = items[1].url, provider = name }
+				end
+				return M._submenu_preview(cat, vim.tbl_map(function(it) return it.title end, items))
+			end,
 			actions = { ["default"] = function(sel)
 				if not (sel and sel[1]) then return end
 				-- A one-page category (Podman's Introduction) opens its page
@@ -5914,10 +6162,10 @@ M._frozen_api_at = function(set, version, label)
 	local first = vim.fn.filereadable(idx) == 1 and vim.fn.readfile(idx, "", 1)[1] or ""
 	local crate, have = first:match("https://docs%.rs/([^/]+)/([^/]+)/")
 	if not have then
-		return vim.notify(set .. ": frozen index missing", vim.log.levels.WARN)
+		return M.notify(set .. ": frozen index missing", vim.log.levels.WARN)
 	end
 	if have ~= version then
-		return vim.notify(string.format(
+		return M.notify(string.format(
 			"%s: the frozen API reference is %s, not %s.\nOnline: https://docs.rs/%s/%s/%s/\nRebuild: Resources/tools/docsrs_set_idx.py %s %s <crates>, then docsbuild.py set/symbols %s",
 			label, have, version, crate, version, crate, set, version, set), vim.log.levels.WARN)
 	end
@@ -5990,7 +6238,7 @@ local function pick_ns3()
 			return browse(dir)
 		end
 		if not have("git") then
-			return vim.notify("git not found (needed to fetch ns-3 docs)", vim.log.levels.WARN)
+			return M.notify("git not found (needed to fetch ns-3 docs)", vim.log.levels.WARN)
 		end
 		ensure_repo(dir, NS3_URL, "/doc/tutorial /doc/manual /doc/installation /doc/contributing /src/*/doc", "doc/manual", browse, ver)
 	end
@@ -6001,10 +6249,10 @@ local function pick_ns3()
 			return open()
 		end
 		if not have("python3") then
-			return vim.notify("python3 is needed to index the ns-3 API docs", vim.log.levels.WARN)
+			return M.notify("python3 is needed to index the ns-3 API docs", vim.log.levels.WARN)
 		end
 		local site = ver:gsub("^ns%-", "")
-		vim.notify("Fetching the ns-3 " .. site .. " API index …")
+		M.notify("Fetching the ns-3 " .. site .. " API index …")
 		vim.system(
 			{ "python3", tools_src .. "/ns3_api_idx.py", site, data_root .. "/ns3/" .. ver },
 			{ text = true, timeout = 120000 },
@@ -6013,7 +6261,7 @@ local function pick_ns3()
 					if res.code == 0 and resolve_docs(rel .. "/index.tsv") then
 						return open()
 					end
-					vim.notify("ns-3 API index: " .. vim.trim(res.stderr ~= "" and res.stderr or (res.stdout or "failed")), vim.log.levels.WARN)
+					M.notify("ns-3 API index: " .. vim.trim(res.stderr ~= "" and res.stderr or (res.stdout or "failed")), vim.log.levels.WARN)
 				end)
 			end
 		)
@@ -6083,7 +6331,7 @@ local function pick_ansible()
 			return browse(dir)
 		end
 		if not have("git") then
-			return vim.notify("git not found (needed to fetch the Ansible docs)", vim.log.levels.WARN)
+			return M.notify("git not found (needed to fetch the Ansible docs)", vim.log.levels.WARN)
 		end
 		ensure_repo(dir, ANSIBLE_DOCS_URL, "/docs/docsite/rst", "docs/docsite/rst/playbook_guide", browse, br)
 	end
@@ -6093,9 +6341,9 @@ local function pick_ansible()
 			return open()
 		end
 		if not have("python3") then
-			return vim.notify("python3 is needed to index the Ansible collections", vim.log.levels.WARN)
+			return M.notify("python3 is needed to index the Ansible collections", vim.log.levels.WARN)
 		end
-		vim.notify("Fetching the Ansible collections index (via the Wayback Machine) …")
+		M.notify("Fetching the Ansible collections index (via the Wayback Machine) …")
 		vim.system(
 			{ "python3", tools_src .. "/ansible_collections_idx.py", "latest", data_root .. "/ansible-collections" },
 			{ text = true, timeout = 180000 },
@@ -6104,7 +6352,7 @@ local function pick_ansible()
 					if res.code == 0 and resolve_docs("ansible-collections/index.tsv") then
 						return open()
 					end
-					vim.notify("Ansible collections index: " .. vim.trim(res.stderr ~= "" and res.stderr or (res.stdout or "failed")), vim.log.levels.WARN)
+					M.notify("Ansible collections index: " .. vim.trim(res.stderr ~= "" and res.stderr or (res.stdout or "failed")), vim.log.levels.WARN)
 				end)
 			end
 		)
@@ -6171,12 +6419,12 @@ local function pick_ansible()
 	if not have("git") then
 		local ondisk = withdisk({})
 		if #ondisk > 0 then return pick(ondisk) end
-		return vim.notify("git not found (needed to list Ansible releases)", vim.log.levels.WARN)
+		return M.notify("git not found (needed to list Ansible releases)", vim.log.levels.WARN)
 	end
 	if not mkdir(vim.fs.dirname(idx)) then
 		return
 	end
-	vim.notify("Fetching Ansible releases …")
+	M.notify("Fetching Ansible releases …")
 	local cmd = "git ls-remote --heads " .. shq(ANSIBLE_DOCS_URL)
 		.. " | sed 's#.*refs/heads/##' | grep -E '^(devel|stable-2\\.[0-9]+)$' | sort -Vr"
 		-- devel first, then the stable branches newest first (version order:
@@ -6187,7 +6435,7 @@ local function pick_ansible()
 		vim.schedule(function()
 			local list = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if #list == 0 then
-				return vim.notify("Could not list Ansible releases:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				return M.notify("Could not list Ansible releases:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 			vim.fn.writefile(list, idx)
 			vim.fn.writefile({ cmd }, (idx:gsub("%.txt$", ".cmd"))) -- :DocsUpdate re-runs it (refresh_tags)
@@ -6210,7 +6458,7 @@ local function pick_lkl()
 	local function open_article()
 		local idxfile = resolve_docs("lkl/index.tsv") or (frozen_root .. "/lkl/index.tsv")
 		if vim.fn.filereadable(idxfile) ~= 1 then
-			return vim.notify("LKL: article index missing", vim.log.levels.WARN)
+			return M.notify("LKL: article index missing", vim.log.levels.WARN)
 		end
 		local ddir = resolve_docs("lkl") or (frozen_root .. "/lkl")
 		last_picker = open_article
@@ -6226,7 +6474,7 @@ local function pick_lkl()
 				if vim.fn.filereadable(cf) == 1 then
 					M._page(cf, ddir, title)
 				else
-					vim.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
+					M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
 				end
 			end },
 		})
@@ -6248,7 +6496,7 @@ local function pick_lkl()
 		local found = resolve_docs("lkl/master", "tools/lkl/include/lkl.h")
 		if found then return go(found) end
 		if not have("git") then
-			return vim.notify("git is needed to fetch the LKL source", vim.log.levels.WARN)
+			return M.notify("git is needed to fetch the LKL source", vim.log.levels.WARN)
 		end
 		ensure_repo(data_root .. "/lkl/master", LKL_URL, LKL_SPARSE, "tools/lkl/include/lkl.h", go)
 	end
@@ -6349,12 +6597,12 @@ local function glibc_versions(cb)
 		return cb(ondisk)
 	end
 	if not have("git") then
-		return vim.notify("git not found (needed to list glibc versions)", vim.log.levels.WARN)
+		return M.notify("git not found (needed to list glibc versions)", vim.log.levels.WARN)
 	end
 	if not mkdir(vim.fs.dirname(idx)) then
 		return
 	end
-	vim.notify("Fetching glibc versions …")
+	M.notify("Fetching glibc versions …")
 	-- Release tags only, newest first. glibc marks the in-development tree after
 	-- each release with a ".9000" tag (glibc-2.42.9000); those are not releases,
 	-- so drop them and keep real point releases like glibc-2.3.4.
@@ -6366,7 +6614,7 @@ local function glibc_versions(cb)
 		local list = vim.split(res.stdout or "", "\n", { trimempty = true })
 		vim.schedule(function()
 			if #list == 0 then
-				return vim.notify("Could not list glibc versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				return M.notify("Could not list glibc versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 			vim.fn.writefile(list, idx)
 			vim.fn.writefile({ cmd }, (idx:gsub("%.txt$", ".cmd"))) -- :DocsUpdate re-runs it (refresh_tags)
@@ -6476,24 +6724,24 @@ M._ghidra.tags = function(cb, refresh)
 	local local_list = M._ghidra.ondisk_list()
 	if not have("git") then
 		if #local_list == 0 then
-			return vim.notify("git not found (needed to list Ghidra versions)", vim.log.levels.WARN)
+			return M.notify("git not found (needed to list Ghidra versions)", vim.log.levels.WARN)
 		end
 		return cb(local_list)
 	end
 	if not mkdir(data_root .. "/ghidra") then
 		return
 	end
-	vim.notify("Fetching Ghidra versions …")
+	M.notify("Fetching Ghidra versions …")
 	local cmd = M._ghidra.tags_cmd()
 	vim.system({ "sh", "-c", cmd }, { text = true, timeout = 30000 }, function(res)
 		vim.schedule(function()
 			local list = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if res.code ~= 0 or #list == 0 then
 				if #local_list > 0 then
-					vim.notify("Ghidra: could not list versions - showing the " .. #local_list .. " already downloaded", vim.log.levels.INFO)
+					M.notify("Ghidra: could not list versions - showing the " .. #local_list .. " already downloaded", vim.log.levels.INFO)
 					return cb(local_list)
 				end
-				return vim.notify("Could not list Ghidra versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
+				return M.notify("Could not list Ghidra versions:\n" .. (res.stderr or ""), vim.log.levels.ERROR)
 			end
 			vim.fn.writefile(list, idx)
 			vim.fn.writefile({ cmd }, data_root .. "/ghidra/tags.cmd") -- :DocsUpdate re-runs it (refresh_tags)
@@ -6527,11 +6775,11 @@ M._ghidra.fetch_docs = function(tag, cb)
 		return cb(true)
 	end
 	if not have("git") then
-		vim.notify("git is needed to fetch the Ghidra docs", vim.log.levels.WARN)
+		M.notify("git is needed to fetch the Ghidra docs", vim.log.levels.WARN)
 		return cb(false)
 	end
 	mkdir(dir)
-	vim.notify("Cloning Ghidra " .. tag .. " docs … (first time)")
+	M.notify("Cloning Ghidra " .. tag .. " docs … (first time)")
 	local tmp = dir .. ".tmp"
 	local script = table.concat({
 		"rm -rf " .. shq(tmp),
@@ -6548,7 +6796,7 @@ M._ghidra.fetch_docs = function(tag, cb)
 		vim.schedule(function()
 			local ok = vim.fn.isdirectory(dir .. "/GhidraDocs") == 1
 			if not ok then
-				vim.notify("Ghidra clone failed:\n" .. (r.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				M.notify("Ghidra clone failed:\n" .. (r.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			end
 			cb(ok)
 		end)
@@ -6563,22 +6811,22 @@ M._ghidra.ensure_api = function(tag, cb)
 		return cb(api)
 	end
 	if not (have("python3") and have("pandoc")) then
-		vim.notify("python3 and pandoc are needed to build the Ghidra API reference", vim.log.levels.WARN)
+		M.notify("python3 and pandoc are needed to build the Ghidra API reference", vim.log.levels.WARN)
 		return cb(nil)
 	end
 	if M._ghidra.jobs[tag] then
-		return vim.notify("Docs: the Ghidra " .. tag .. " API reference is still being built", vim.log.levels.INFO)
+		return M.notify("Docs: the Ghidra " .. tag .. " API reference is still being built", vim.log.levels.INFO)
 	end
 	M._ghidra.jobs[tag] = true
-	vim.notify("Docs: building the Ghidra " .. tag .. " Java API reference (javadoc of the release; a few minutes) …")
+	M.notify("Docs: building the Ghidra " .. tag .. " Java API reference (javadoc of the release; a few minutes) …")
 	vim.system({ "python3", "-I", tools_src .. "/ghidra_api_build.py", tag }, { text = true }, function(res)
 		vim.schedule(function()
 			M._ghidra.jobs[tag] = nil
 			if vim.fn.filereadable(api .. "/index.tsv") == 1 then
-				vim.notify("Docs: Ghidra " .. tag .. " API reference ready")
+				M.notify("Docs: Ghidra " .. tag .. " API reference ready")
 				return cb(api)
 			end
-			vim.notify("Ghidra API build failed:\n" .. (res.stderr or ""):sub(-400), vim.log.levels.ERROR)
+			M.notify("Ghidra API build failed:\n" .. (res.stderr or ""):sub(-400), vim.log.levels.ERROR)
 			cb(nil)
 		end)
 	end)
@@ -6694,7 +6942,7 @@ M._ghidra.pick = pick_ghidra
 -- ── Multiboot / Multiboot2 boot protocol specs (GNU GRUB, rendered) ───────
 local function pick_multiboot()
 	if not (have("curl") and have("pandoc")) then
-		return vim.notify("curl and pandoc are needed for the Multiboot specs", vim.log.levels.WARN)
+		return M.notify("curl and pandoc are needed for the Multiboot specs", vim.log.levels.WARN)
 	end
 	local specs = {
 		["Multiboot (v1)"] = "https://www.gnu.org/software/grub/manual/multiboot/multiboot.html",
@@ -6727,6 +6975,33 @@ local function pick_pydoc()
 end
 
 -- man-page / web providers rendered inline (no clone).
+-- The preview of a man page row: the page as rendered (and cached) by its
+-- open, rendered now when it never was (the same command the open runs).
+M._man_preview = function(sec, name)
+	local row = M._man_row(sec, name)
+	if not (row and row.key) then
+		return false
+	end
+	local cf = M._render_cache(row.key)
+	if vim.fn.getfsize(cf) <= 0 and row.cmd then
+		-- (as render_shell caches it: trailing blank lines dropped, a clean
+		-- exit only)
+		local res = vim.system({ "sh", "-c", row.cmd }, { text = true, timeout = 10000 }):wait()
+		local out = vim.split(res.stdout or "", "\n")
+		while #out > 0 and out[#out]:match("^%s*$") do
+			out[#out] = nil
+		end
+		if res.code ~= 0 or #out == 0 then
+			return { fly = true, title = row.title, lines = M._fly_placeholder(row) }
+		end
+		pcall(function()
+			mkdir(vim.fs.dirname(cf), true)
+			vim.fn.writefile(out, cf)
+		end)
+		M._rendered_add(cf, "man", row.title, row.key, row.set)
+	end
+	return { path = cf, webcache = true, listed = true, lnum = 1, title = row.title }
+end
 local function man_provider(cmd, title)
 	return function()
 		-- `man ld` is `man 1 ld`: the man 1 row, so one cache file and one
@@ -6749,7 +7024,6 @@ local STD_URLS = {
 	["cpp-draft"] = "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4950.pdf",
 	["dwarf5"] = "https://dwarfstd.org/doc/DWARF5.pdf",
 	["x86-64-abi"] = "https://gitlab.com/x86-psABIs/x86-64-ABI/-/jobs/artifacts/master/raw/x86-64-ABI/abi.pdf?job=build",
-	["gdb-manual"] = "https://sourceware.org/gdb/download/onlinedocs/gdb.pdf",
 	-- Drepper's "ELF Handling For Thread-Local Storage" (7 chapters by outline).
 	["tls"] = "https://www.uclibc.org/docs/tls.pdf",
 	-- SPDM (Security Protocol and Data Model) Specification (DMTF DSP0274,
@@ -6777,17 +7051,17 @@ local function pick_pdf(name, prompt, url)
 	end
 	for _, t in ipairs({ "curl", "mutool", "pdftotext", "pdfinfo" }) do
 		if not have(t) then
-			return vim.notify(t .. " needed to build " .. name, vim.log.levels.WARN)
+			return M.notify(t .. " needed to build " .. name, vim.log.levels.WARN)
 		end
 	end
 	mkdir(out)
-	vim.notify("Fetching + splitting " .. name .. " … (first time)")
+	M.notify("Fetching + splitting " .. name .. " … (first time)")
 	vim.system({ "sh", "-c", tool_script("pdf_build.sh"), "pdf", pdf, out, url or STD_URLS[name], M._pdf_split[name] or "" }, { text = true, timeout = 900000 }, function(res)
 		vim.schedule(function()
 			if vim.fn.filereadable(out .. "/.complete") == 1 then
 				browse()
 			else
-				vim.notify(name .. " build failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				M.notify(name .. " build failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			end
 		end)
 	end)
@@ -6798,7 +7072,7 @@ end
 -- (a MoinMoin wiki on sourceware, opened in the browser rather than frozen).
 local GDB_SRC_URL = "https://sourceware.org/git/binutils-gdb.git"
 local function pick_gdb()
-	docs_fzf_exec({ "User Manual (PDF)", "Python API (gdb module)", "Internals Manual (wiki)", "Explore source (by version)" }, {
+	docs_fzf_exec({ "User Manual (Debugging with GDB)", "Python API (gdb module)", "Internals Manual (wiki)", "Explore source (by version)" }, {
 		prompt = "GDB> ",
 		fzf_opts = { ["--no-multi"] = true },
 		actions = {
@@ -6807,18 +7081,20 @@ local function pick_gdb()
 					return
 				end
 				if sel[1]:match("^User Manual") then
-					return pick_pdf("gdb-manual", "GDB Manual> ")
+					-- one page per node, per release (gdb-manual-<v>); the PDF split
+					-- (std/gdb-manual) it replaces had no anchors, no index and
+					-- pdftotext's layout
+					return M._gdbman.pick() -- lua/config/docs/gdbpy.lua
 				end
 				if sel[1]:match("^Python API") then
 					return M._gdbpy.pick() -- lua/config/docs/gdbpy.lua
 				end
 				if sel[1]:match("^Internals") then
 					local url = "https://sourceware.org/gdb/wiki/Internals"
-					if vim.fn.executable("xdg-open") == 1 then
-						vim.system({ "xdg-open", url })
-						return vim.notify("Opened GDB Internals wiki in the browser")
+					if vim.ui.open and pcall(vim.ui.open, url) then
+						return M.notify("Opened GDB Internals wiki in the browser")
 					end
-					return vim.notify("GDB Internals: " .. url)
+					return M.notify("GDB Internals: " .. url)
 				end
 				-- Explore source, versioned (gdb-N.N-release tags, newest first).
 				versioned_tags("gdb", GDB_SRC_URL, { tagre = "gdb-[0-9.]+-release", diskpat = "^gdb%-%d" }, function(list)
@@ -6850,6 +7126,9 @@ require("config.docs.gdbpy").setup(M, {
 for _, v in ipairs(M._gdbpy.versions()) do
 	VERSIONED_PICK["gdb-python-" .. v] = function() return M._gdbpy.pick() end -- :V on a page
 end
+for _, v in ipairs(M._gdbman.versions()) do
+	VERSIONED_PICK["gdb-manual-" .. v] = function() return M._gdbman.pick() end
+end
 
 -- ── GCC manuals ───────────────────────────────────────────────────────────
 -- The published HTML of the newest release (gcc.gnu.org/onlinedocs/gcc-X.Y.Z:
@@ -6868,7 +7147,7 @@ local function pick_gcc()
 	}
 	frozen[#frozen + 1] = { "Development manuals (master, rendered with makeinfo)", function()
 		if not (have("git") and have("makeinfo")) then
-			return vim.notify("git and makeinfo (texinfo) are needed for the GCC master manuals", vim.log.levels.WARN)
+			return M.notify("git and makeinfo (texinfo) are needed for the GCC master manuals", vim.log.levels.WARN)
 		end
 		local docs = {
 			["GCC Internals (gccint), master"] = "gccint.texi",
@@ -6913,14 +7192,14 @@ end
 -- dev-tools (kasan, kcov) docs, at a chosen ACK branch (android14-6.1, …).
 local function pick_android_kernel()
 	if not (have("git") and have("fd")) then
-		return vim.notify("git and fd are needed for the Android kernel", vim.log.levels.WARN)
+		return M.notify("git and fd are needed for the Android kernel", vim.log.levels.WARN)
 	end
 	local repo = "https://github.com/aosp-mirror/kernel_common"
 	vim.system({ "sh", "-c", "git ls-remote --heads " .. repo .. " | sed 's#.*refs/heads/##' | grep -E '^android[0-9]+-[0-9]+\\.[0-9]+$' | sort -Vr" }, { text = true, timeout = 30000 }, function(res)
 		vim.schedule(function()
 			local branches = vim.split(res.stdout or "", "\n", { trimempty = true })
 			if #branches == 0 then
-				return vim.notify("Android kernel: could not list branches", vim.log.levels.WARN)
+				return M.notify("Android kernel: could not list branches", vim.log.levels.WARN)
 			end
 			docs_fzf_exec(branches, {
 				prompt = "Android kernel (ACK)> ",
@@ -6952,7 +7231,7 @@ local function pick_android_kernel()
 							return browse()
 						end
 						mkdir(vim.fs.dirname(dir))
-						vim.notify("Cloning Android kernel " .. br .. " … (first time)")
+						M.notify("Cloning Android kernel " .. br .. " … (first time)")
 						-- Kill-atomic (tmp+mv), like ensure_repo/ensure_docs.
 						local tmp = dir .. ".tmp"
 						local script = table.concat({
@@ -6967,7 +7246,7 @@ local function pick_android_kernel()
 								if vim.fn.isdirectory(marker) == 1 then
 									browse()
 								else
-									vim.notify("Android kernel clone failed:\n" .. (r2.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+									M.notify("Android kernel clone failed:\n" .. (r2.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 								end
 							end)
 						end)
@@ -6981,11 +7260,25 @@ end
 -- ── Rust: pick one of the official mdbooks and browse its Markdown ───────
 -- The Rust *reference* (the rust-lang books moved to Books -> Rust).
 -- A small fixed menu: items = { { label, fn }, ... }; picking one runs fn.
+-- items: { label, run[, preview] }; `preview()` -> the row's preview info
+-- (M._menu_previewer), e.g. M._man_preview for a man page row.
 M._choice_menu = function(prompt, items)
 	return function()
+		local any = false
+		for _, it in ipairs(items) do
+			any = any or it[3] ~= nil
+		end
 		docs_fzf_exec(vim.tbl_map(function(it) return it[1] end, items), {
 			prompt = prompt,
 			fzf_opts = { ["--no-multi"] = true },
+			preview_row = any and function(row)
+				for _, it in ipairs(items) do
+					if it[1] == row and it[3] then
+						return it[3]()
+					end
+				end
+				return false
+			end or nil,
 			actions = { ["default"] = function(sel)
 				for _, it in ipairs(items) do
 					if sel and sel[1] == it[1] then
@@ -7000,7 +7293,7 @@ end
 -- ── binutils: the analysis tools, rendered from their man pages ──────────
 local function pick_binutils()
 	if not have("man") then
-		return vim.notify("man not found", vim.log.levels.WARN)
+		return M.notify("man not found", vim.log.levels.WARN)
 	end
 	-- The GNU manuals (frozen, sourceware.org) first, then each tool's man page.
 	local manuals = {
@@ -7032,7 +7325,7 @@ end
 -- ── SQLite C API: the fully-documented sqlite3.h header (rendered as C) ──
 local function pick_sqlite()
 	if not have("git") then
-		return vim.notify("git needed for the SQLite API", vim.log.levels.WARN)
+		return M.notify("git needed for the SQLite API", vim.log.levels.WARN)
 	end
 	ensure_repo(data_root .. "/sqlite", "https://github.com/sqlite/sqlite", "/src/sqlite.h.in", "src", function(d)
 		local f = d .. "/src/sqlite.h.in"
@@ -7041,7 +7334,7 @@ local function pick_sqlite()
 			-- the header with one filetype
 			open_file(f)
 		else
-			vim.notify("sqlite header not found", vim.log.levels.WARN)
+			M.notify("sqlite header not found", vim.log.levels.WARN)
 		end
 	end)
 end
@@ -7080,7 +7373,7 @@ local BOOKS = {
 		{ title = "ir0nstone: Binary Exploitation Notes", fmt = "md", slug = "ir0nstone-binary-exploitation", file = "https://github.com/ir0nstone/cybersec-notes" },
 		-- "Tame the (q)emu: debug firmware on custom emulated board" (Cauquil, SSTIC 2024), one
 		-- section per file; rebuilt by pdf_build.sh book mode (docsbuild.py BOOK_BUILDERS)
-		{ title = "Tame The QEMU (SSTIC 2024, Cauquil)", fmt = "pdf", slug = "tame-the-qemu-sstic-2024", file = "https://www.sstic.org/media/SSTIC2024/SSTIC-actes/tame_the_qemu_debug_firmware_on_custom_emulated_bo/SSTIC2024-Article-tame_the_qemu_debug_firmware_on_custom_emulated_board-cauquil_gwqDg32.pdf" },
+		{ title = "Tame the (Q)emu: debug firmware on custom emulated board (SSTIC 2024)", fmt = "pdf", slug = "tame-the-qemu-sstic-2024", file = "https://www.sstic.org/media/SSTIC2024/SSTIC-actes/tame_the_qemu_debug_firmware_on_custom_emulated_bo/SSTIC2024-Article-tame_the_qemu_debug_firmware_on_custom_emulated_board-cauquil_gwqDg32.pdf", prompt = "Tame the (Q)emu" },
 	} },
 	{ module = "Version Control", key = "books-vcs", items = {
 		{ title = "Build Your Own Git (CodeCrafters)", fmt = "md", slug = "build-your-own-git", file = "https://github.com/codecrafters-io/build-your-own-git" },
@@ -7339,13 +7632,15 @@ local function ensure_book(mkey, entry)
 		-- The rust-lang mdBooks are committed under Resources/docs/rust;
 		-- resolve_docs falls back to a cache copy if one was ever built there.
 		local d = resolve_docs("rust/" .. entry.url:match("([^/]+)$") .. "/src") or (frozen_root .. "/rust/" .. entry.url:match("([^/]+)$") .. "/src")
-		return pick_mdbook(d, entry.title .. "> ")
+		return pick_mdbook(d, (entry.prompt or entry.title) .. "> ")
 	end
 	local rel = "books/" .. mkey .. "/" .. (entry.slug or book_slug(entry.title))
 	local out = resolve_docs(rel) or (frozen_root .. "/" .. rel)
 	-- "md" books come from a git repo of markdown (a course or tutorial set)
 	-- rather than an epub or pdf; the chapters are already markdown.
-	pick_files(out, (entry.fmt == "epub" or entry.fmt == "md") and "-e md" or "-e md -e txt", entry.title .. "> ")
+	-- (`prompt`: a short name for the chapter picker of a book whose title
+	-- is too long for one, so the prompt is never cut)
+	pick_files(out, (entry.fmt == "epub" or entry.fmt == "md") and "-e md" or "-e md -e txt", (entry.prompt or entry.title) .. "> ")
 end
 
 -- ELF (TIS): the TIS ELF specification. It is a frozen PDF chapter book like the
@@ -7377,7 +7672,7 @@ local function pick_aya()
 						return pick_mdbook(found .. "/src", spec.prompt, true)
 					end
 					if not have("git") then
-						return vim.notify("git not found (needed to fetch Aya docs)", vim.log.levels.WARN)
+						return M.notify("git not found (needed to fetch Aya docs)", vim.log.levels.WARN)
 					end
 					ensure_repo(data_root .. "/aya/master", spec.url, spec.sparse, spec.marker, function(d)
 						pick_mdbook(d .. "/src", spec.prompt, true)
@@ -7408,14 +7703,14 @@ local function pick_rust_std()
 	local function open_url(url, title)
 		local cf = resolve_docs(".webcache/" .. vim.fn.sha256((url:gsub("#.*$", ""))) .. ".txt")
 		if not cf then
-			return vim.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
+			return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 		end
 		M._page(cf, root, title or url)
 	end
 	local function list_tsv(rel, prompt)
 		local f = root .. "/" .. rel
 		if vim.fn.filereadable(f) ~= 1 then
-			return vim.notify("Rust std: " .. rel .. " missing", vim.log.levels.WARN)
+			return M.notify("Rust std: " .. rel .. " missing", vim.log.levels.WARN)
 		end
 		-- ctrl-g from an item page returns to the top-level std menu, not this
 		-- category subpicker (Primitives/Modules/Macros/...).
@@ -7423,6 +7718,7 @@ local function pick_rust_std()
 		docs_fzf_exec(vim.fn.readfile(f), {
 			prompt = prompt,
 			fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+			preview_dir = root,
 			actions = {
 				["default"] = function(sel)
 					if not (sel and sel[1]) then
@@ -7445,9 +7741,24 @@ local function pick_rust_std()
 		"Crate: alloc", "Crate: core", "Crate: proc_macro",
 		"Crate: std_detect", "Crate: test",
 	}
+	local SUB = { ["Primitive Types"] = "primitives.tsv", Modules = "modules.tsv", Macros = "macros.tsv",
+		Keywords = "keywords.tsv", ["Search all std items"] = "index.tsv" }
 	docs_fzf_exec(menu, {
 		prompt = "Rust std> ",
 		fzf_opts = { ["--no-multi"] = true },
+		-- a page row previews its page, a list row the list it opens
+		preview_row = function(c)
+			local u = c == "The Rust Standard Library (overview)" and (D .. "std/index.html")
+				or (c:match("^Crate: (%S+)") and (D .. c:match("^Crate: (%S+)") .. "/index.html"))
+			if u then
+				local cf = M._web_cf(u)
+				return cf and { path = cf, webcache = true, pdir = root, listed = true, lnum = 1 } or { missing = true, url = u }
+			end
+			if SUB[c] then
+				local ok, rows = pcall(vim.fn.readfile, root .. "/" .. SUB[c])
+				return M._submenu_preview(c, ok and rows or {})
+			end
+		end,
 		actions = {
 			["default"] = function(sel)
 				if not (sel and sel[1]) then
@@ -7580,7 +7891,7 @@ local function pick_books()
 	if #dupes > 0 then
 		-- Titles are the picker's keys, so a collision makes one book
 		-- unreachable. Name them once rather than per occurrence.
-		vim.notify("Books: unreachable duplicate title(s): " .. table.concat(dupes, ", "), vim.log.levels.WARN)
+		M.notify("Books: unreachable duplicate title(s): " .. table.concat(dupes, ", "), vim.log.levels.WARN)
 	end
 	-- Case-insensitive: byte order put "glibc malloc", "ir0nstone" and "xv6"
 	-- below every capitalised title, past the bottom of the list.
@@ -8135,7 +8446,7 @@ M._sites.cmake = {
 	explore = function(v)
 		M._sites.cmake.tag(v, function(tag)
 			if not tag then
-				return vim.notify("Docs: no CMake v" .. v .. ".x release tag found (offline?)", vim.log.levels.WARN)
+				return M.notify("Docs: no CMake v" .. v .. ".x release tag found (offline?)", vim.log.levels.WARN)
 			end
 			require("config.src").open("cmake/" .. tag, M._sites.cmake.repo, nil, nil, tag)
 		end)
@@ -8255,7 +8566,7 @@ M._ensure_site = function(name, version, cb, opts_build)
 	end
 	local key = name .. "/" .. version
 	if M._site_jobs[key] then
-		return vim.notify("Docs: " .. key .. " is still being built", vim.log.levels.INFO)
+		return M.notify("Docs: " .. key .. " is still being built", vim.log.levels.INFO)
 	end
 	-- Never build silently: a site build fetches and converts thousands of
 	-- pages (minutes, network). It used to start on any row of a version
@@ -8265,7 +8576,7 @@ M._ensure_site = function(name, version, cb, opts_build)
 	local label = (spec and spec.label or name) .. " " .. version
 	if not opts_build then
 		if #vim.api.nvim_list_uis() == 0 then
-			vim.notify("Docs: " .. label .. " docs are not built yet (not building without asking)", vim.log.levels.INFO)
+			M.notify("Docs: " .. label .. " docs are not built yet (not building without asking)", vim.log.levels.INFO)
 			return cb(nil, "declined")
 		end
 		return vim.ui.select({ "Build them now (network; takes minutes, progress shown)", "Not now" }, {
@@ -8285,7 +8596,7 @@ M._ensure_site = function(name, version, cb, opts_build)
 			M._site_jobs[key] = nil
 			return cb(nil)
 		end
-		vim.notify(string.format("Docs: building %s %s from %s (first open; this takes a while)", name, version, src.base))
+		M.notify(string.format("Docs: building %s %s from %s (first open; this takes a while)", name, version, src.base))
 		local argv = { "python3", tool, "site", name, version, src.base }
 		if src.archive then
 			vim.list_extend(argv, { "--archive", src.archive })
@@ -8307,7 +8618,7 @@ M._ensure_site = function(name, version, cb, opts_build)
 				if n and vim.uv.now() - last > 4000 then
 					last = vim.uv.now()
 					vim.schedule(function()
-						vim.notify(string.format("Docs: %s %s  %s / %s pages", name, version, n, total))
+						M.notify(string.format("Docs: %s %s  %s / %s pages", name, version, n, total))
 					end)
 				end
 			end,
@@ -8316,7 +8627,7 @@ M._ensure_site = function(name, version, cb, opts_build)
 				M._site_procs[key] = nil
 				if res.code == 0 and vim.fn.filereadable(site .. "/index.tsv") == 1 then
 					M._site_jobs[key] = nil
-					vim.notify(string.format("Docs: %s %s ready", name, version))
+					M.notify(string.format("Docs: %s %s ready", name, version))
 					return cb(site)
 				end
 				try(i + 1)
@@ -8458,24 +8769,50 @@ M._source_api = function(project, version)
 		return M._site_browse(project, version, api)
 	end
 	if not (have("python3") and have("git")) then
-		return vim.notify("python3 and git are needed to build the source API", vim.log.levels.WARN)
+		return M.notify("python3 and git are needed to build the source API", vim.log.levels.WARN)
 	end
-	vim.notify("Docs: building the " .. project .. " " .. version .. " source API (doc comments) …")
-	vim.system({ "python3", tools_src .. "/source_api_build.py", project, version }, { text = true }, function(res)
+	M.notify("Docs: building the " .. project .. " " .. version .. " source API (doc comments) …")
+	-- a set that is more than C headers (Python/Rust packages, Nyx's mixed
+	-- sources, Unicorn's Python binding) comes from source_api_extra.py
+	local tool = M._API_EXTRA[project] and "/source_api_extra.py" or "/source_api_build.py"
+	vim.system({ "nice", "python3", tools_src .. tool, project, version }, { text = true }, function(res)
 		vim.schedule(function()
 			if vim.fn.filereadable(api .. "/index.tsv") == 1 then
 				return M._site_browse(project, version, api)
 			end
-			vim.notify("Source API build failed:\n" .. (res.stderr or ""):sub(-400), vim.log.levels.ERROR)
+			M.notify("Source API build failed:\n" .. (res.stderr or ""):sub(-400), vim.log.levels.ERROR)
 		end)
 	end)
 end
 M._qemu_api = function(version) return M._source_api("qemu", version) end
+-- Sets source_api_extra.py builds (Resources/tools/source_api_extra.py):
+-- project -> the one version it builds at, or true when it takes the tag.
+M._API_EXTRA = { angr = true, aflpp = true, unicorn = true, libafl = true, libnyx = "master", ["kvm-nyx"] = "master", nyx = "master" }
 -- The "Source API (headers)" row of a versioned C library's menu (libbpf,
 -- Unicorn, Capstone, Keystone, EDK II MdePkg, Xen public headers): the same
 -- source_api_build.py pages, from that project's public headers at the tag.
-M._api_menu = function(project)
-	return { { label = "Source API (headers)", run = function(v) M._source_api(project, v) end } }
+M._api_menu = function(project, label)
+	return { { label = label or "Source API (headers)", run = function(v) M._source_api(project, v) end } }
+end
+-- An unversioned entry (libnyx, KVM-Nyx: one clone at master) as a two-row
+-- menu: its documentation as before, and its Source API set.
+M._with_api_row = function(project, label, run)
+	local menu
+	menu = function()
+		last_picker = menu
+		docs_fzf_exec({ "Documentation", label }, {
+			prompt = project .. "> ",
+			fzf_opts = { ["--no-multi"] = true },
+			actions = { ["default"] = function(sel)
+				if not (sel and sel[1]) then return end
+				if sel[1] == label then
+					return M._source_api(project, M._API_EXTRA[project] == true and "master" or M._API_EXTRA[project])
+				end
+				return run()
+			end },
+		})
+	end
+	return menu
 end
 
 -- Open another provider's site at a version (building it on first use), e.g.
@@ -8486,7 +8823,7 @@ M._open_site = function(name, version)
 			return
 		end
 		if not site then
-			return vim.notify("Docs: no published " .. name .. " site for " .. version, vim.log.levels.WARN)
+			return M.notify("Docs: no published " .. name .. " site for " .. version, vim.log.levels.WARN)
 		end
 		M._site_menu(name, version, site, {})
 	end)
@@ -8574,7 +8911,7 @@ M._site_versions = function(name, extra)
 							return
 						end
 						if not site then
-							return vim.notify("Docs: no published " .. spec.label .. " " .. v .. " documentation could be fetched", vim.log.levels.WARN)
+							return M.notify("Docs: no published " .. spec.label .. " " .. v .. " documentation could be fetched", vim.log.levels.WARN)
 						end
 						M._site_menu(name, v, site, extra and extra(v) or nil)
 					end)
@@ -8654,7 +8991,7 @@ local providers = {
 		local function open_url(root, url, title)
 			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
 			if not cf then
-				return vim.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
+				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
 			M._page(cf, root, title or url)
 		end
@@ -8674,6 +9011,7 @@ local providers = {
 			docs_fzf_exec(vim.fn.readfile(root .. "/api.tsv"), {
 				prompt = "drgn API reference (chapter)> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
 				actions = { ["default"] = function(s) open_row(root, s) end },
 			})
 		end
@@ -8685,6 +9023,13 @@ local providers = {
 			docs_fzf_exec(entries, {
 				prompt = "drgn docs> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
+				-- (the API Reference row previews the list it opens)
+				preview_row = function(row)
+					if row:match("^\u{00bb} API Reference") then
+						return M._submenu_preview(row:gsub("\t.*$", ""), vim.fn.readfile(root .. "/api.tsv"))
+					end
+				end,
 				actions = { ["default"] = function(sel)
 					if not (sel and sel[1]) then return end
 					if sel[1]:match("^\u{00bb} API Reference") then return api_picker(root) end
@@ -8731,7 +9076,7 @@ local providers = {
 	{ name = "SDL2", key = "sdl2", run = register_versioned("sdl2", { src_url = "https://github.com/libsdl-org/SDL", tagre = "release-2\\.[0-9]+\\.[0-9]+", diskpat = "^release%-2", label = "SDL2", docs_mode = "latest", docs_fn = make_simple("sdl2", simple.sdl2) }) },
 	{ name = "SDL3", key = "sdl3", run = register_versioned("sdl3", { src_url = "https://github.com/libsdl-org/SDL", tagre = "release-3\\.[0-9]+\\.[0-9]+", diskpat = "^release%-3", label = "SDL3", docs_mode = "latest", docs_fn = make_simple("sdl3", simple.sdl3) }) },
 	{ name = "OpenGL", key = "opengl", run = make_simple("opengl", simple.opengl) },
-	{ name = "AFL++", key = "aflpp", run = register_versioned("aflpp", vspec(simple.aflpp, "v[0-9]+\\.[0-9]+[a-z]?", { label = "AFL++", submodules = true, symbols = "aflpp_symbols.py" })) },
+	{ name = "AFL++", key = "aflpp", run = register_versioned("aflpp", vspec(simple.aflpp, "v[0-9]+\\.[0-9]+[a-z]?", { label = "AFL++", submodules = true, symbols = "aflpp_symbols.py", extra_menu = M._api_menu("aflpp", "Source API (include/ headers, environment, custom mutator API, tool options)") })) },
 	-- AFL++ vendored submodules, each also reachable on its own. The three that
 	-- publish release tags get a version picker (source-only, docs_mode "none");
 	-- the branch-tracked rest open source at their default branch.
@@ -8740,16 +9085,22 @@ local providers = {
 	-- upstream "QEMU README" too: no fork-specific prose exists. So they are
 	-- source-only (docs_mode "none"): the version picker offers just Explore
 	-- source; the fork changes live in patched C, read via :Src.
-	{ name = "AFL++: qemuafl", key = "qemuafl", run = register_versioned("qemuafl", { url = "https://github.com/AFLplusplus/qemuafl", tagre = "v[0-9]+\\.[0-9]+\\.[0-9]+", label = "qemuafl", docs_mode = "none" }) },
+	-- qemuafl / QEMU-Nyx are QEMU forks: their v* (and release_0_*) tags are
+	-- upstream QEMU's and hold none of the fork code, which lives on a branch:
+	-- qemuafl `master`; QEMU-Nyx `qemu-nyx-4.2.0` (the default; its `master`
+	-- is upstream's) and its dev / 8.1 work branches.
+	{ name = "AFL++: qemuafl", key = "qemuafl", run = register_versioned("qemuafl", { url = "https://github.com/AFLplusplus/qemuafl", heads = { "master" }, tags = false, diskpat = "^master$", label = "qemuafl", docs_mode = "none" }) },
 	-- unicornafl is a thin AFL++<->Unicorn bridge (Unicorn itself is a submodule,
 	-- not checked out); its own docs are the fork-specific root README and the
 	-- Rust-binding README. No inherited Unicorn /docs tree exists in the repo.
 	{ name = "AFL++: unicornafl", key = "unicornafl", run = register_versioned("unicornafl", { url = "https://github.com/AFLplusplus/unicornafl", tagre = "[0-9]+\\.[0-9]+\\.[0-9]+", diskpat = "^%d", label = "unicornafl", sparse = "/README.md /Readme.md /bindings/rust/README.md", marker = ".git", browse = "", exts = "-e md" }) },
-	{ name = "AFL++: QEMU-Nyx", key = "qemu-nyx", run = register_versioned("qemu-nyx", { url = "https://github.com/nyx-fuzz/QEMU-Nyx", tagre = "v[0-9]+\\.[0-9]+\\.[0-9]+", label = "qemu-nyx", docs_mode = "none" }) },
+	{ name = "AFL++: QEMU-Nyx", key = "qemu-nyx", run = register_versioned("qemu-nyx", { url = "https://github.com/nyx-fuzz/QEMU-Nyx", heads = { "qemu-nyx-4.2.0", "qemu-nyx-4.2.0-dev", "qemu-nyx-4.2.0-dev-intel", "qemu-nyx-8.1.0-wip" }, tags = false, diskpat = "^qemu%-nyx%-", label = "qemu-nyx", docs_mode = "none",
+		-- QEMU-Nyx's nyx/ API (device properties, environment, hypercalls, headers) is part of the Nyx Source API set
+		extra_menu = { { label = "Source API (nyx/ at qemu-nyx-4.2.0, in the Nyx set)", run = function() M._source_api("nyx", "master") end } } }) },
 	-- libnyx/packer/KVM-Nyx: the only Nyx-specific prose is each repo's root
 	-- README.md. KVM-Nyx is a full Linux-kernel fork, so the old shared sparse
 	-- would have pulled the entire kernel Documentation tree via /Documentation.
-	{ name = "AFL++: libnyx", key = "libnyx", run = make_simple("libnyx", { url = "https://github.com/nyx-fuzz/libnyx", sparse = "/README.md /Readme.md", marker = ".git", browse = "", exts = "-e md", prompt = "libnyx> " }) },
+	{ name = "AFL++: libnyx", key = "libnyx", run = M._with_api_row("libnyx", "Source API (C API, Rust API, config keys)", make_simple("libnyx", { url = "https://github.com/nyx-fuzz/libnyx", sparse = "/README.md /Readme.md", marker = ".git", browse = "", exts = "-e md", prompt = "libnyx> " })) },
 	{ name = "AFL++: packer", key = "nyx-packer", run = make_simple("nyx-packer", { url = "https://github.com/nyx-fuzz/packer", sparse = "/README.md /Readme.md", marker = ".git", browse = "", exts = "-e md", prompt = "nyx-packer> " }) },
 	-- Another QEMU fork, but unlike qemuafl/qemu-nyx it DOES carry fork-specific
 	-- prose: its root README.md is "QEMU LibAFL Bridge" (the upstream readme was
@@ -8758,7 +9109,7 @@ local providers = {
 	{ name = "AFL++: qemu-libafl-bridge", key = "qemu-libafl-bridge", run = make_simple("qemu-libafl-bridge", { url = "https://github.com/AFLplusplus/qemu-libafl-bridge", sparse = "/README.md", marker = ".git", browse = "", exts = "-e md", prompt = "qemu-libafl-bridge> " }) },
 	{ name = "AFL++: coresight-trace", key = "coresight-trace", run = make_simple("coresight-trace", { url = "https://github.com/AFLplusplus/coresight-trace", sparse = "/docs /doc /Documentation /README.md /Readme.md /README.rst /docs/resources", marker = ".git", browse = "", exts = "-e md -e rst -e txt -e adoc", prompt = "coresight-trace> " }) },
 	{ name = "AFL++: grammar-mutator", key = "grammar-mutator", run = make_simple("grammar-mutator", { url = "https://github.com/AFLplusplus/Grammar-Mutator", sparse = "/docs /doc /Documentation /README.md /Readme.md /README.rst /docs/resources", marker = ".git", browse = "", exts = "-e md -e rst -e txt -e adoc", prompt = "grammar-mutator> " }) },
-	{ name = "Nyx: KVM-Nyx", key = "kvm-nyx", run = make_simple("kvm-nyx", { url = "https://github.com/nyx-fuzz/KVM-Nyx", sparse = "/README.md", marker = ".git", browse = "", exts = "-e md", prompt = "kvm-nyx> " }) },
+	{ name = "Nyx: KVM-Nyx", key = "kvm-nyx", run = M._with_api_row("kvm-nyx", "Source API (UAPI defines KVM-Nyx adds over Linux v5.10.75)", make_simple("kvm-nyx", { url = "https://github.com/nyx-fuzz/KVM-Nyx", sparse = "/README.md", marker = ".git", browse = "", exts = "-e md", prompt = "kvm-nyx> " })) },
 	{ name = "Python", key = "python", run = M._site_versions("python", function(v)
 		return {
 			{ "Explore source", function()
@@ -8779,7 +9130,7 @@ local providers = {
 	{ name = "vcpkg (C/C++ package manager)", key = "vcpkg", run = function()
 		M._ensure_site("vcpkg", "current", function(site)
 			if not site then
-				return vim.notify("Docs: the vcpkg docs could not be built (git, python3 with PyYAML and pandoc are needed)", vim.log.levels.WARN)
+				return M.notify("Docs: the vcpkg docs could not be built (git, python3 with PyYAML and pandoc are needed)", vim.log.levels.WARN)
 			end
 			M._site_menu("vcpkg", "current (vcpkg-docs main)", site, {})
 		end)
@@ -8858,7 +9209,7 @@ local providers = {
 			if vim.fn.filereadable(cf) == 1 then
 				M._page(cf, ddir, title)
 			else
-				vim.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
+				M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
 		end
 		menu = function()
@@ -8898,7 +9249,7 @@ local providers = {
 				if sel[1] == BOOKS then return frozen_nested_provider("rust-books", "Rust books> ")() end
 				-- The Rust Reference (rust-lang/reference), browsed live from its /src.
 				if not (have("git") and have("fd")) then
-					return vim.notify("git and fd are needed for the Rust reference", vim.log.levels.WARN)
+					return M.notify("git and fd are needed for the Rust reference", vim.log.levels.WARN)
 				end
 				ensure_repo(data_root .. "/rust/reference", "https://github.com/rust-lang/reference", "/src", "src", function(d)
 					pick_files(d .. "/src", "-e md", "Rust reference> ")
@@ -8945,7 +9296,7 @@ local providers = {
 		local function open_url(root, url, title)
 			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
 			if not cf then
-				return vim.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
+				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
 			M._page(cf, root, title or url)
 		end
@@ -8965,6 +9316,7 @@ local providers = {
 			docs_fzf_exec(vim.fn.readfile(root .. "/api.tsv"), {
 				prompt = "Frida API reference> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
 				actions = { ["default"] = function(s) open_row(root, s) end },
 			})
 		end
@@ -8976,6 +9328,13 @@ local providers = {
 			docs_fzf_exec(entries, {
 				prompt = "Frida docs> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
+				-- (the API Reference row previews the list it opens)
+				preview_row = function(row)
+					if row:match("^\u{00bb} API Reference") then
+						return M._submenu_preview(row:gsub("\t.*$", ""), vim.fn.readfile(root .. "/api.tsv"))
+					end
+				end,
 				actions = { ["default"] = function(sel)
 					if not (sel and sel[1]) then return end
 					if sel[1]:match("^\u{00bb} API Reference") then return api_picker(root) end
@@ -9061,7 +9420,7 @@ local providers = {
 		local function open_url(root, url, title)
 			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
 			if not cf then
-				return vim.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
+				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
 			M._page(cf, root, title or url)
 		end
@@ -9081,6 +9440,7 @@ local providers = {
 			docs_fzf_exec(vim.fn.readfile(root .. "/api.tsv"), {
 				prompt = "angr API reference (module)> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
 				actions = { ["default"] = function(s) open_row(root, s) end },
 			})
 		end
@@ -9092,6 +9452,13 @@ local providers = {
 			docs_fzf_exec(entries, {
 				prompt = "angr docs> ",
 				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
+				-- (the API Reference row previews the list it opens)
+				preview_row = function(row)
+					if row:match("^\u{00bb} API Reference") then
+						return M._submenu_preview(row:gsub("\t.*$", ""), vim.fn.readfile(root .. "/api.tsv"))
+					end
+				end,
 				actions = { ["default"] = function(sel)
 					if not (sel and sel[1]) then return end
 					if sel[1]:match("^\u{00bb} API Reference") then return api_picker(root) end
@@ -9100,7 +9467,7 @@ local providers = {
 			})
 		end
 		return narrative
-	end)() })) },
+	end)(), extra_menu = M._api_menu("angr", "Source API (every public module, class, function; from the source)") })) },
 	{ name = "BAP (Binary Analysis Platform)", key = "bap", run = register_versioned("bap", { src_url = "https://github.com/BinaryAnalysisPlatform/bap", tagre = "v[0-9]+\\.[0-9]+\\.[0-9]+", label = "BAP", docs_mode = "latest", docs_fn = make_wiki("bap", "https://github.com/BinaryAnalysisPlatform/bap.wiki.git", "BAP> ") }) },
 	{ name = "QBDI (Quarkslab)", key = "qbdi", run = register_versioned("qbdi", vspec(simple.qbdi, "v[0-9]+\\.[0-9]+\\.[0-9]+", { label = "QBDI", docs_mode = "latest", docs_fn = frozen_web_provider("qbdi-docs", "QBDI docs> ") })) },
 	{ name = "Capstone", key = "capstone", run = register_versioned("capstone", vspec(simple.capstone, "v?[0-9]+\\.[0-9]+\\.[0-9]+", { label = "Capstone", docs_mode = "latest", docs_fn = pick_capstone_docs, extra_menu = M._api_menu("capstone") })) },
@@ -9170,11 +9537,24 @@ local providers = {
 		local menu
 		menu = function()
 			last_picker = menu
-			docs_fzf_exec({ "Documentation (nyx-fuzz/Nyx)", "Paper: Nyx - Greybox Hypervisor Fuzzing (USENIX Security 2021)" }, {
+			docs_fzf_exec({ "Documentation (nyx-fuzz/Nyx)", "Paper: Nyx - Greybox Hypervisor Fuzzing (USENIX Security 2021)",
+				"Source API (nyx.h, packer options, libnyx config, QEMU-Nyx nyx/)" }, {
 				prompt = "Nyx> ",
 				fzf_opts = { ["--no-multi"] = true },
+				-- the paper row previews the paper; the docs row what it lists
+				preview_row = function(row)
+					if row:match("^Paper") then
+						local cf = M._web_cf(PAPER)
+						return cf and { path = cf, webcache = true, listed = true, lnum = 1 } or { missing = true, url = PAPER }
+					end
+					return { fly = true, lines = { row, "", "The nyx-fuzz/Nyx repository's documentation (README and docs/),",
+						"browsed as files of the clone." } }
+				end,
 				actions = { ["default"] = function(sel)
 					if not (sel and sel[1]) then return end
+					if sel[1]:match("^Source API") then
+						return M._source_api("nyx", "master")
+					end
 					if sel[1]:match("^Paper") then
 						last_picker = menu
 						local cf = resolve_docs(".webcache/" .. vim.fn.sha256(PAPER) .. ".txt")
@@ -9182,7 +9562,7 @@ local providers = {
 						if vim.fn.filereadable(cf) == 1 then
 							return M._page(cf, nil, "Nyx (USENIX Security 2021)")
 						end
-						return vim.notify("Nyx paper: not in the frozen cache", vim.log.levels.WARN)
+						return M.notify("Nyx paper: not in the frozen cache", vim.log.levels.WARN)
 					end
 					return make_simple("nyx", simple.nyx)()
 				end },
@@ -9196,7 +9576,9 @@ local providers = {
 		book_tree = { summary = "docs/src/SUMMARY.md", exts = { "md", "rst", "txt", "adoc" }, examples = "fuzzers" },
 		-- the frozen rustdoc of the 11 LibAFL crates (Resources/docs/libafl-api)
 		api_set = "libafl-api", -- (a string field: :DocsGrep/:DocsSymbol libafl find the set through it)
-		extra_menu = { { label = "API reference (docs.rs)", run = function(v, spec) M._frozen_api_at(spec.api_set, v, "LibAFL") end } },
+		extra_menu = { { label = "API reference (docs.rs)", run = function(v, spec) M._frozen_api_at(spec.api_set, v, "LibAFL") end },
+			-- pub items docs.rs has no page for (systemmode, feature-gated), from the source
+			M._api_menu("libafl", "Source API (pub items without a docs.rs page)")[1] },
 	})) },
 	{ name = "CodeQL", key = "codeql", run = register_versioned("codeql", vspec(simple.codeql, "v[0-9]+\\.[0-9]+\\.[0-9]+", { label = "CodeQL" })) },
 	{ name = "lld (LLVM linker)", key = "lld", run = make_simple("lld", simple.lld) },
@@ -9266,15 +9648,28 @@ local providers = {
 			return manual()
 		end
 		M._choice_menu("NASM> ", {
-			{ "Manual 3.02 (nasm.us: chapters, sections, instruction list)", manual },
-			{ "nasm(1) man page", man_provider("man nasm", "nasm(1)") },
-			{ "ndisasm(1) man page", man_provider("man ndisasm", "ndisasm(1)") },
+			{ "Manual 3.02 (nasm.us: chapters, sections, instruction list)", manual, function()
+				local idx = resolve_docs("nasm-docs/index.tsv") or (frozen_root .. "/nasm-docs/index.tsv")
+				local ok, rows = pcall(vim.fn.readfile, idx)
+				local seen, cats = {}, {}
+				for _, r in ipairs(ok and rows or {}) do
+					local c = r:match("^([^\t]+)\t")
+					if c and not seen[c] then
+						seen[c] = true
+						cats[#cats + 1] = c
+					end
+				end
+				return M._submenu_preview("NASM 3.02 manual", cats)
+			end },
+			{ "nasm(1) man page", man_provider("man nasm", "nasm(1)"), function() return M._man_preview(1, "nasm") end },
+			{ "ndisasm(1) man page", man_provider("man ndisasm", "ndisasm(1)"), function() return M._man_preview(1, "ndisasm") end },
 		})()
 	end },
 	{ name = "GCC internals + manuals", key = "gcc", run = pick_gcc },
 	{ name = "binutils (readelf/objdump/nm/…)", key = "binutils", run = pick_binutils },
 	{ name = "GDB (manual + internals + per-version source)", key = "gdb", run = pick_gdb },
 	{ name = "GDB Python API (gdb module, versioned)", key = "gdb-python", run = function() return M._gdbpy.pick() end },
+	{ name = "GDB user manual (versioned)", key = "gdb-manual", run = function() return M._gdbman.pick() end },
 	{ name = "ELF (TIS) specification", key = "elf-tis", run = pick_elf_tis },
 	{ name = "Bash (man bash)", key = "bash", run = man_provider("man bash", "bash(1)") },
 	{ name = "Python packages (pydoc: every installed distribution, its modules and source)", key = "pydoc", run = pick_pydoc },
@@ -9385,16 +9780,16 @@ end
 -- a small menu of them, instead of a run of near-identical rows ("AFL++: qemuafl",
 -- "AFL++: unicornafl", ...; "Commands (man 1)" ... "(man 8)"). Their own keys
 -- still work (:Docs man2, :Docs qemuafl) and they stay in completion.
--- M._root_hidden: keys reachable another way (QEMU Internals and the QMP library
--- are rows of the QEMU menu, and QEMU Internals is also a book), so the root
--- menu does not list them twice.
+-- M._root_hidden: keys reachable another way (the QMP library is a row of the
+-- QEMU menu; QEMU Internals is a book, reachable only under Books), so the
+-- root menu does not list them twice.
 M._root_groups = {
 	{ name = "Man pages (sections 1-8)", key = "manpages", prompt = "man> ",
 		members = { "man1", "man2", "man3", "man4", "man5", "man7", "man8", "manposix" } },
 	{ name = "AFL++ / Nyx companion repos (qemuafl, libnyx, ...)", key = "aflpp-repos", prompt = "AFL++ repos> ",
 		members = { "qemuafl", "unicornafl", "qemu-nyx", "libnyx", "nyx-packer", "qemu-libafl-bridge", "coresight-trace", "grammar-mutator", "kvm-nyx" } },
 }
-M._root_hidden = { ["qemu-qmp"] = true, ["qemu-internals"] = true, ["gdb-python"] = true } -- gdb-python: a row of the GDB menu
+M._root_hidden = { ["qemu-qmp"] = true, ["qemu-internals"] = true, ["gdb-python"] = true, ["gdb-manual"] = true } -- rows of the GDB menu
 ;(function() -- a function, not a do-block: the main chunk is at Lua's 200-local cap
 	local by_key, grouped = {}, {}
 	for _, p in ipairs(providers) do
@@ -9571,14 +9966,12 @@ end
 
 -- The final notification of a run, from its DOCSBUILD-SUMMARY list.
 M._update_summary = function(stats, res, report, dry)
-	local by, bad, changed = {}, {}, {}
+	local by, bad = {}, {}
 	for _, s in ipairs(stats) do
 		local st = (s.status or "?"):match("^([^:]+)") or "?"
 		by[st] = (by[st] or 0) + 1
 		if st == "kept-old" or s.kind == "unknown" then
-			bad[#bad + 1] = string.format("  %-30s %s", s.target, s.status)
-		elseif st == "updated" and s.kind ~= "git" then
-			changed[#changed + 1] = string.format("  %-30s +%d ~%d -%d", s.target, s.added or 0, s.changed or 0, s.removed or 0)
+			bad[#bad + 1] = s.target
 		end
 	end
 	local parts = {}
@@ -9587,27 +9980,17 @@ M._update_summary = function(stats, res, report, dry)
 			parts[#parts + 1] = by[k] .. " " .. k
 		end
 	end
-	local lines = { (dry and "Docs update (dry run, nothing promoted): " or "Docs update: ") .. #stats .. " targets, " .. table.concat(parts, ", ") }
+	-- One row (a list of targets in a message stopped Neovim at "Press
+	-- ENTER"): the counts, the targets that kept their old copy, and where the
+	-- full list is.
+	local msg = (dry and "Docs update (dry run, nothing promoted): " or "Docs update: ") .. #stats .. " targets, " .. table.concat(parts, ", ")
 	if #stats == 0 then
-		lines[#lines + 1] = "  no summary from docsbuild (exit " .. tostring(res.code) .. ")"
-		lines[#lines + 1] = (res.stderr or ""):sub(-600)
-	end
-	for i, l in ipairs(changed) do
-		if i > 12 then
-			lines[#lines + 1] = "  ... " .. (#changed - 12) .. " more"
-			break
-		end
-		lines[#lines + 1] = l
+		msg = msg .. "; no summary from docsbuild (exit " .. tostring(res.code) .. ")"
 	end
 	if #bad > 0 then
-		lines[#lines + 1] = "kept their old copy:"
-		vim.list_extend(lines, vim.list_slice(bad, 1, 15))
-		if #bad > 15 then
-			lines[#lines + 1] = "  ... " .. (#bad - 15) .. " more"
-		end
+		msg = msg .. "; old copy kept: " .. table.concat(vim.list_slice(bad, 1, 4), ", ") .. (#bad > 4 and ", …" or "")
 	end
-	lines[#lines + 1] = ":DocsReport for the full report" .. (report and (" (" .. vim.fn.fnamemodify(report, ":~") .. ")") or "")
-	vim.notify(table.concat(lines, "\n"), (#bad > 0 or #stats == 0) and vim.log.levels.WARN or vim.log.levels.INFO)
+	M.notify(msg .. "; :DocsReport for details", (#bad > 0 or #stats == 0) and vim.log.levels.WARN or vim.log.levels.INFO)
 end
 
 M.update = function(fargs)
@@ -9624,14 +10007,14 @@ M.update = function(fargs)
 	local rollback = vim.tbl_contains(flags, "--rollback")
 	for _, f in ipairs(flags) do
 		if not vim.tbl_contains({ "--dry-run", "--force", "--rollback" }, f) then
-			return vim.notify("DocsUpdate: unknown flag " .. f .. " (--dry-run, --force, --rollback)", vim.log.levels.ERROR)
+			return M.notify("DocsUpdate: unknown flag " .. f .. " (--dry-run, --force, --rollback)", vim.log.levels.ERROR)
 		end
 	end
 	if not (have("python3") and have("pandoc")) then
-		return vim.notify("Docs update: python3 and pandoc are needed", vim.log.levels.WARN)
+		return M.notify("Docs update: python3 and pandoc are needed", vim.log.levels.WARN)
 	end
 	if M._update_job then
-		return vim.notify("Docs update is already running", vim.log.levels.INFO)
+		return M.notify("Docs update is already running", vim.log.levels.INFO)
 	end
 	local tool = vim.fn.stdpath("config") .. "/Resources/tools/docsbuild.py"
 	local function run(plan)
@@ -9644,7 +10027,7 @@ M.update = function(fargs)
 			vim.list_extend(argv, { "--sites-plan", pf })
 		end
 		vim.list_extend(argv, names)
-		vim.notify(string.format("Docs update%s: %s in the background", dry and " (dry run)" or "",
+		M.notify(string.format("Docs update%s: %s in the background", dry and " (dry run)" or "",
 			rollback and ("rolling back " .. (#names > 0 and table.concat(names, ", ") or "the last run"))
 				or ("checking " .. (#names > 0 and table.concat(names, ", ") or "every set, site, book and clone"))))
 		local out, last, buf, state = {}, 0, "", { done = 0, total = 0 }
@@ -9679,7 +10062,7 @@ M.update = function(fargs)
 						end
 						if msg and vim.uv.now() - last > 3000 then
 							last = vim.uv.now()
-							vim.schedule(function() vim.notify("Docs update: " .. msg) end)
+							vim.schedule(function() M.notify("Docs update: " .. msg) end)
 						end
 					end
 				end
@@ -9695,14 +10078,14 @@ M.update = function(fargs)
 				if M._reset_titles then M._reset_titles() end
 				prewarm_done = {} -- pulled / promoted sets get re-warmed
 				if res.code == 3 then
-					return vim.notify("Docs update: another update is already running (lock held)", vim.log.levels.WARN)
+					return M.notify("Docs update: another update is already running (lock held)", vim.log.levels.WARN)
 				end
 				if rollback then
-					local lines = { "Docs rollback:" }
+					local parts = {}
 					for _, s in ipairs(stats) do
-						lines[#lines + 1] = string.format("  %-30s %s", s.target, s.status)
+						parts[#parts + 1] = s.target .. " " .. tostring(s.status)
 					end
-					return vim.notify(table.concat(lines, "\n"))
+					return M.notify("Docs rollback: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing to roll back") .. "; :DocsReport rollback for details")
 				end
 				M._update_summary(stats, res, report, dry)
 			end)
@@ -9729,14 +10112,14 @@ end
 M.check = function(fargs)
 	fargs = fargs or {}
 	if M._check_job then
-		return vim.notify("Docs check is already running", vim.log.levels.INFO)
+		return M.notify("Docs check is already running", vim.log.levels.INFO)
 	end
 	if not have("python3") then
-		return vim.notify("Docs check: python3 is needed", vim.log.levels.WARN)
+		return M.notify("Docs check: python3 is needed", vim.log.levels.WARN)
 	end
 	local argv = { "python3", vim.fn.stdpath("config") .. "/Resources/tools/docscheck.py" }
 	vim.list_extend(argv, fargs)
-	vim.notify("Docs check: " .. (#fargs > 0 and table.concat(fargs, " ") or "full") .. " in the background")
+	M.notify("Docs check: " .. (#fargs > 0 and table.concat(fargs, " ") or "full") .. " in the background")
 	local out, last = {}, 0
 	M._check_job = vim.system(argv, {
 		text = true,
@@ -9747,7 +10130,7 @@ M.check = function(fargs)
 			local step = data and data:match("DOCSCHECK%-STEP ([^\n]+)")
 			if step and vim.uv.now() - last > 2000 then
 				last = vim.uv.now()
-				vim.schedule(function() vim.notify("Docs check: " .. step) end)
+				vim.schedule(function() M.notify("Docs check: " .. step) end)
 			end
 		end,
 	}, function(res)
@@ -9756,16 +10139,21 @@ M.check = function(fargs)
 			local text = table.concat(out)
 			local ok, sum = pcall(vim.json.decode, text:match("DOCSCHECK%-SUMMARY (%b{})") or "{}")
 			sum = ok and sum or {}
-			local lines = { string.format("Docs check: %s", res.code == 0 and "PASS" or "FAIL") }
+			-- one row: the verdict and the steps that did not pass (the
+			-- per-step table is in the report)
+			local failed = {}
 			for _, st in ipairs(sum.steps or {}) do
-				lines[#lines + 1] = string.format("  %-10s %-6s %s", st.name, st.status, st.detail or "")
+				if st.status ~= "pass" and st.status ~= "n/a" and st.status ~= "skipped" then
+					failed[#failed + 1] = st.name .. " " .. tostring(st.status)
+				end
 			end
+			local msg = "Docs check: " .. (res.code == 0 and "PASS" or "FAIL")
 			if not sum.steps then
-				lines[#lines + 1] = "  no summary from docscheck (exit " .. tostring(res.code) .. ")"
-				lines[#lines + 1] = (res.stderr or ""):sub(-600)
+				msg = msg .. "; no summary from docscheck (exit " .. tostring(res.code) .. ")"
+			elseif #failed > 0 then
+				msg = msg .. " (" .. table.concat(failed, ", ") .. ")"
 			end
-			lines[#lines + 1] = ":DocsReport check for the full report"
-			vim.notify(table.concat(lines, "\n"), res.code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+			M.notify(msg .. "; :DocsReport check for details", res.code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
 		end)
 	end)
 end
@@ -9774,7 +10162,7 @@ end
 M.report = function(which)
 	local f = M._reports_dir() .. "/" .. ((which == "check") and "latest-check.md" or (which == "rollback") and "latest-rollback.md" or "latest.md")
 	if vim.fn.filereadable(f) ~= 1 then
-		return vim.notify("Docs: no report yet (" .. vim.fn.fnamemodify(f, ":~") .. "); run :DocsUpdate or :DocsCheck", vim.log.levels.INFO)
+		return M.notify("Docs: no report yet (" .. vim.fn.fnamemodify(f, ":~") .. "); run :DocsUpdate or :DocsCheck", vim.log.levels.INFO)
 	end
 	open_file(f)
 end
@@ -9859,7 +10247,7 @@ vim.api.nvim_create_user_command("Docs", function(o)
 	if key:match("^[%w][%w%-_.]*$") and vim.fn.filereadable(frozen_root .. "/" .. key .. "/index.tsv") == 1 then
 		return frozen_web_provider(key, key .. "> ")()
 	end
-	vim.notify("Docs: unknown provider '" .. key .. "'", vim.log.levels.ERROR)
+	M.notify("Docs: unknown provider '" .. key .. "'", vim.log.levels.ERROR)
 end, {
 	nargs = "?",
 	desc = "Browse documentation",

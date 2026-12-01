@@ -30,6 +30,7 @@ grammars and figures came out as broken tables. What this pass does:
                note ids, the shape webextract's footnotes() turns into
                [^n] / [^n]: text with the page's own numbers
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

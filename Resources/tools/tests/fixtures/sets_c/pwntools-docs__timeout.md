@@ -95,7 +95,7 @@ Value indicating that a timeout should not ever occur
 
 Maximum value for a timeout. Used to get around platform issues with very large timeouts.
 
-OSX does not permit setting socket timeouts to 2\*\*22. Assume that if we receive a timeout of 2\*\*21 or greater, that the value is effectively infinite.
+OSX does not permit setting socket timeouts to `2**22`. Assume that if we receive a timeout of `2**21` or greater, that the value is effectively infinite.
 
 ### `property timeout` [source](https://github.com/Gallopsled/pwntools/blob/395ddf83d0/pwnlib/timeout.py#L133-L144)
 

@@ -204,9 +204,52 @@ class Rules(unittest.TestCase):
 
     def test_needed_escapes_stay(self):
         for s in ("3\\) macros with arguments\n", "1\\. not a list\n", "\\# not a heading\n",
-                  "it uses 3\\*2^k elements and 0.2\\*n fewer\n", "a *\\*\\*kwargs* parameter\n",
                   "\\*really bad\\* prose\n", "Report bugs to \\<xen-devel@lists.xenproject.org\\>.\n"):
             self.same(s, s)
+
+    def test_identifier_needing_escapes_is_code(self):
+        # ruling 13 (2026-12-01): no visible escape; an identifier that needs
+        # its escapes even alone is a code span, inside emphasis and link
+        # text too
+        self.same("a *\\*\\*kwargs* parameter\n", "a *`**kwargs`* parameter\n")
+        self.same("see [Command.\\_\\_init\\_\\_](#x)\n", "see [`Command.__init__`](#x)\n")
+        self.same("**[const char \\*]**\n", "**[`const char *`]**\n")
+        # code-ish tokens with a wildcard or a product are code too
+        self.same("it uses 3\\*2^k elements and 0.2\\*n fewer\n",
+                  "it uses `3*2^k` elements and `0.2*n` fewer\n")
+        self.same("reg=\\*_el2 and CONFIG\\_\\* and \\*.c and \\#include x\n",
+                  "`reg=*_el2` and `CONFIG_*` and `*.c` and #include x\n")
+        self.same("\\#define FOO 1\n", "#define FOO 1\n")    # (no space: not a heading)
+
+    def test_acpi_names_are_code(self):
+        # an ACPI path written raw in a kernel doc comment: markdown ate its
+        # root backslash ("\\_SB.GPO1" showed as "_SB.GPO1"); a code span
+        # shows it as written, and lint then has nothing to count
+        self.same('(e.g. "\\_SB.GPO1")\n', '(e.g. "`\\_SB.GPO1`")\n')
+        self.same("the \\_SB.PCI0 device and \\\\\\_GPE.\\_L02 method\n",
+                  "the `\\_SB.PCI0` device and `\\_GPE._L02` method\n")
+        import docs_lint
+        out = norm('(e.g. "\\_SB.GPO1")\n')[0]
+        self.assertEqual(0, docs_lint.lint_text(out, "x.md")[0].get("unneeded_escape", 0))
+
+    def test_code_keeps_its_backslashes_and_lint_agrees(self):
+        # an API page's example written as prose ("Aml *sb = aml_scope("\\_SB");",
+        # QEMU hw/acpi/aml-build.h): the author's ACPI path, left exactly
+        src = ("Example of usage:\nAml *sb = aml_scope(\"\\_SB\");\n\n"
+               "```c\nx = \"\\_SB\";\n```\n\n    y = \"\\_SB\";\n\nUse `\"\\_SB\"` here.\n")
+        import md_unescape
+        # (the ACPI root name \\_SB in the prose example becomes code, which
+        # shows its backslash; the fence, indented code and span are untouched)
+        want = src.replace('aml_scope("\\_SB")', 'aml_scope("`\\_SB`")')
+        self.assertEqual(want, md_unescape.unescape(src)[0])
+        out = norm(src)[0]
+        self.assertIn('Aml *sb = aml_scope("`\\_SB`");', out)
+        self.assertIn('x = "\\_SB";', out)
+        import docs_lint
+        counts = docs_lint.lint_text(src, "x.md")[0]
+        self.assertEqual(0, counts.get("unneeded_escape", 0))
+        counts = docs_lint.lint_text("CAP\\_SETUID and [x.\\_\\_init\\_\\_](#a)\n", "x.md")[0]
+        self.assertEqual(5, counts.get("unneeded_escape", 0))
 
     def test_fancy_list_marker_escape_goes(self):
         self.same("\\(1\\) You can and \\(II\\) too\n", "(1) You can and (II) too\n")

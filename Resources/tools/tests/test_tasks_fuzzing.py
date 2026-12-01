@@ -112,16 +112,16 @@ AFL_CORE = [
 ]
 
 AFL_BINONLY = [
-    ('B01', 'f', 'aflpp', 'binary-only', ['docs/fuzzing_binary-only_targets.md'], 1, ('search', ':DocsFile ranks three READMEs whose TITLE says binary-only above the file NAMED fuzzing_binary-only_targets.md')),
-    ('B02', 'f', 'aflpp', 'qemu_mode', ['qemu_mode/README.md'], 1, ('search', ':DocsFile lists non-doc files (QEMUAFL_VERSION) and sub-READMEs before qemu_mode/README.md')),
+    ('B01', 'f', 'aflpp', 'binary-only', ['docs/fuzzing_binary-only_targets.md'], 1, None),
+    ('B02', 'f', 'aflpp', 'qemu_mode', ['qemu_mode/README.md'], 1, None),
     ('B03', 'g', 'aflpp', 'AFL_ENTRYPOINT', ['qemu_mode/README.md', 'fuzzing_binary-only_targets.md', 'env_variables.md'], 2, None),
     ('B04', 'g', 'aflpp', 'AFL_QEMU_PERSISTENT_ADDR', ['env_variables.md', 'qemu_mode/README.persistent.md'], 2, None),
     ('B05', 'g', 'aflpp', 'AFL_QEMU_PERSISTENT_GPR', ['qemu_mode/README.persistent.md', 'env_variables.md'], 2, None),
     ('B06', 'g', 'aflpp', 'AFL_COMPCOV_LEVEL', ['env_variables.md', 'qemu_mode/README.md', 'libcompcov/README.md'], 2, None),
-    ('B07', 'f', 'aflpp', 'frida', ['frida_mode/README.md'], 1, ('search', ':DocsFile lists frida.map and test output (frida_stderr.txt) before frida_mode/README.md')),
+    ('B07', 'f', 'aflpp', 'frida', ['frida_mode/README.md'], 1, None),
     ('B08', 'g', 'aflpp', 'AFL_FRIDA_PERSISTENT_ADDR', ['frida_mode/README.md', 'env_variables.md'], 2, None),
     ('B09', 'g', 'aflpp', 'AFL_FRIDA_INST_RANGES', ['frida_mode/README.md'], 2, None),
-    ('B10', 'f', 'aflpp', 'unicorn', ['unicorn_mode/README.md'], 1, ('search', ':DocsFile lists UNICORNAFL_VERSION and sample inputs; README second')),
+    ('B10', 'f', 'aflpp', 'unicorn', ['unicorn_mode/README.md'], 1, None),
     ('B11', 'g', 'unicornafl', 'uc_afl_fuzz', ['Readme.md'], 1, None),
     ('B12', 'g', 'unicornafl', 'place_input_callback', ['Readme.md', 'bindings/rust/README.md'], 1, None),
     ('B13', 'f', 'aflpp', 'nyx', ['nyx_mode/README.md'], 1, None),
@@ -150,7 +150,7 @@ AFL_CUSTOM = [
     ('C12', 'g', 'grammar-mutator', 'ENABLE_TESTING', ['doc/building-grammar-mutator.md'], 1, None),
     ('C13', 'g', 'grammar-mutator', 'grammar_generator', ['README.md', 'building-grammar-mutator.md'], 2, None),
     ('C14', 'g', 'grammar-mutator', 'AFL_CUSTOM_MUTATOR_LIBRARY', ['README.md'], 1, None),
-    ('C15', 'f', 'aflpp', 'grammar_mutator', ['custom_mutators/grammar_mutator/README.md'], 1, ('search', ':DocsFile lists GRAMMAR_VERSION before the README')),
+    ('C15', 'f', 'aflpp', 'grammar_mutator', ['custom_mutators/grammar_mutator/README.md'], 1, None),
     ('C16', 'g', 'aflpp', 'dictionary', ['dictionaries/README.md', 'fuzzing_in_depth.md', 'target_intelligence/README.md', 'afl-fuzz_approach.md'], 5, None),
 ]
 
@@ -180,7 +180,7 @@ WTF = [
     ('W05', 'g', 'wtf', '--edges', ['README.md'], 1, None),
     ('W06', 'g', 'wtf', 'bochscpu', ['README.md'], 1, None),
     ('W07', 'g', 'wtf', '--backend=kvm', ['linux_mode/README.md'], 1, None),
-    ('W08', 'f', 'wtf', 'linux_mode', ['linux_mode/README.md'], 1, ('search', ':DocsFile lists NOTICE/LICENSE/scripts of linux_mode before linux_mode/README.md (rank 9)')),
+    ('W08', 'f', 'wtf', 'linux_mode', ['linux_mode/README.md'], 1, None),
     ('W09', 'g', 'wtf', 'symbol-store.json', ['README.md'], 2, None),
     ('W10', 'g', 'wtf', 'Minseting a corpus', ['README.md'], 1, None),
     ('W11', 'g', 'wtf', 'Tenet', ['README.md'], 1, None),
@@ -466,7 +466,9 @@ class Negative(unittest.TestCase):
         clone), so the search shows that one row and no doc page."""
         rows = raw_rows("source_only_env")
         self.assertTrue(rows, rows)
-        self.assertFalse([r for r in rows if "include/envs.h" not in r], rows)
+        # (since 2026-12-01 also the Source API's env list, api/envs.md, which
+        # renders include/envs.h: still no hand-written doc page)
+        self.assertFalse([r for r in rows if "include/envs.h" not in r and "/api/" not in r], rows)
 
     # root menu ----------------------------------------------------------------
     def root(self, key):
@@ -486,7 +488,6 @@ class Negative(unittest.TestCase):
         self.assertTrue(any(r.startswith("AFL++ / Nyx companion repos") for r in self.root("r_companion")))
         self.assertTrue(any(r.startswith("AFL++ / Nyx companion repos") for r in self.root("r_qemuafl")))
 
-    @unittest.expectedFailure
     def test_root_fuzz_lists_every_fuzzer(self):
         """(search/viewer) The root menu matches names and key words, but
         'fuzz' lists only wtf, Nyx, kAFL and LKL (tmux 2026-11-30): AFL++,
@@ -523,7 +524,6 @@ class SetScopes(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertTrue(any("libafl-api" in d for d in s["libafl"]), "libafl scope must include libafl-api")
 
-    @unittest.expectedFailure
     def test_source_only_entries_have_a_helpful_message(self):
         """(search) qemuafl and QEMU-Nyx are source-only (docs_mode "none"):
         :DocsGrep qemuafl resolves to nothing, and _unknown_set then says "is

@@ -19,6 +19,7 @@ every class page it lists (Solver, ExprRef, BitVecRef, ...).
         as Class.name (Solver.check; kind z3py:method / z3py:attribute), at
         the heading's line.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

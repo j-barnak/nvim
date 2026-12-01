@@ -25,12 +25,25 @@ def walk(root, exts=None, skip_dirs=(".git",)):
                 yield os.path.join(dp, f)
 
 
+def doc_files(root, exts=DOC_EXT):
+    """The documentation files under root, minus a generated Source API tree
+    (<ver>/api/ with symbols.tsv + source.txt, made by source_api_build.py /
+    source_api_extra.py from the source itself): its pages are the source,
+    not upstream documentation, so they must not make a name "documented"."""
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in dn if d != ".git" and not (
+            os.path.exists(os.path.join(dp, d, "symbols.tsv")) and os.path.exists(os.path.join(dp, d, "source.txt")))]
+        for f in fn:
+            if exts is None or f.endswith(exts):
+                yield os.path.join(dp, f)
+
+
 def doc_words(paths, exts=DOC_EXT):
     """The words (identifiers, also dotted/dashed: -fsanitize, pwnlib.tubes)
     appearing in the documentation files under `paths` (files or dirs)."""
     words = set()
     for p in paths:
-        files = [p] if os.path.isfile(p) else list(walk(p, exts))
+        files = [p] if os.path.isfile(p) else list(doc_files(p, exts))
         for f in files:
             try:
                 txt = open(f, errors="replace").read()
@@ -49,7 +62,7 @@ def doc_words(paths, exts=DOC_EXT):
 def doc_text(paths, exts=DOC_EXT):
     out = []
     for p in paths:
-        files = [p] if os.path.isfile(p) else list(walk(p, exts))
+        files = [p] if os.path.isfile(p) else list(doc_files(p, exts))
         for f in files:
             try:
                 out.append(open(f, errors="replace").read())
@@ -267,35 +280,96 @@ def rust_items(root, skip=("tests", "benches", "examples", "target")):
         impl_depth = []
         doc = False
         export = False
+        in_block = False          # inside /* ... */ (commented-out code)
+        test_attr = False         # the next item is #[cfg(test)] / doctest-only
+        test_until = None         # inside a test-only block: depth to leave at
         for i, ln in enumerate(lines):
             s = ln.strip()
+            if in_block:
+                if "*/" in s:
+                    in_block = False
+                continue
+            if s.startswith("/*") and "*/" not in s:
+                in_block = True
+                continue
             if s.startswith("///") or s.startswith("#[doc") or s.startswith("//!"):
                 doc = True
                 continue
             if s.startswith("#[macro_export"):
                 export = True
                 continue
+            if s.startswith("#[cfg") and re.search(r"\b(?:test|doctest)\b", s) and "not(test" not in s:
+                test_attr = True
+                continue
             if s.startswith("#[") or s.startswith("#!["):
                 continue
             m = RUST_ITEM.match(ln)
-            if m and "pub(" not in s.split(m.group(1))[0]:
+            hidden = test_attr or test_until is not None
+            if m and "pub(" not in s.split(m.group(1))[0] and not hidden:
                 inner = bool(impl_depth)
                 out.append({"name": m.group(2), "kind": m.group(1), "file": path, "line": i + 1, "doc": doc,
                             "inner": inner})
             m2 = re.match(r"^\s*macro_rules!\s*(\w+)", ln)
-            if m2 and export:
+            if m2 and export and not hidden:
                 out.append({"name": m2.group(1) + "!", "kind": "macro", "file": path, "line": i + 1, "doc": doc,
                             "inner": False})
+            if test_attr and test_until is None and "{" in ln and re.match(r"^\s*(?:pub\s+)?mod\b", ln):
+                test_until = depth            # a #[cfg(test)] mod: skip its body
             if re.match(r"^\s*(?:unsafe\s+)?impl\b|^\s*(?:pub\s+)?(?:unsafe\s+)?trait\b", ln) and "{" in ln:
                 impl_depth.append(depth)
             code = re.sub(r'"(?:\\.|[^"\\])*"|//.*$', "", ln)
             depth += code.count("{") - code.count("}")
             while impl_depth and depth <= impl_depth[-1]:
                 impl_depth.pop()
+            if test_until is not None and depth <= test_until and "}" in code:
+                test_until = None
             if s and not s.startswith("//"):
                 doc = False
                 export = False
+                test_attr = False
     return out
+
+
+def rust_private_files(root):
+    """Files of a crate whose module is declared private (`mod helpers;`, not
+    `pub mod`): their pub items are not the crate's API unless re-exported."""
+    out = set()
+    for path in walk(root, (".rs",), skip_dirs=(".git",)):
+        try:
+            txt = open(path, errors="replace").read()
+        except OSError:
+            continue
+        base = os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        sub = base if stem in ("lib", "mod", "main") else os.path.join(base, stem)
+        for m in re.finditer(r"(?m)^\s*((?:pub(?:\([^)]*\))?\s+)?)mod\s+(\w+)\s*;", txt):
+            if m.group(1).strip() == "pub":
+                continue
+            for cand in (os.path.join(sub, m.group(2) + ".rs"), os.path.join(sub, m.group(2), "mod.rs")):
+                if os.path.exists(cand):
+                    out.add(cand)
+                    d = os.path.splitext(cand)[0] if not cand.endswith("mod.rs") else os.path.dirname(cand)
+                    for p2 in walk(d, (".rs",), skip_dirs=(".git",)) if os.path.isdir(d) else []:
+                        out.add(p2)
+    return out
+
+
+def rust_reexported_names(root, private=()):
+    """Names a crate re-exports with `pub use` from a public module (a `pub
+    use` inside a private module re-exports nothing to the outside)."""
+    names = set()
+    for path in walk(root, (".rs",), skip_dirs=(".git",)):
+        if path in private:
+            continue
+        try:
+            txt = open(path, errors="replace").read()
+        except OSError:
+            continue
+        for m in re.finditer(r"(?ms)^\s*pub\s+use\s+([^;]+);", txt):
+            for g in re.findall(r"(\w+)::\*", m.group(1)):
+                names.add("mod:" + g)      # `pub use linux::*`: module linux is public
+            names.update(re.findall(r"\b(\w+)\b(?!\s*::)", m.group(1)))
+    return names
 
 
 def header_rows(tree, globs, api_macros=(), skip=lambda n: False):

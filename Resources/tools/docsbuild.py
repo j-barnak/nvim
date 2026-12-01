@@ -58,6 +58,10 @@ this driver consumes (split_opts) and never passes on:
                     --html (texi_html.py); a row's URL names the node file.
                     For a release whose own HTML is not published any more
                     (gdb-python-17.1)
+  rustdoclocal=<crate>@<version>   the pages are that crate's rustdoc built
+                    on this machine (rustdoc_local.py), keyed by their docs.rs
+                    URLs: docs.rs builds libafl_nyx for macOS, which compiles
+                    every item out
   symbols=<source>  the set's symbols.tsv: inventory | rustdoc | titles |
                     pages:<rules> (page_symbols.py) | module:<name> (the
                     set's own indexer, Resources/tools/<name>.py, whose
@@ -155,12 +159,14 @@ Environment (each takes effect only when set):
 
 Nothing here commits.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import argparse
 import collections
 import concurrent.futures as cf
 import datetime
 import errno
 import fcntl
+import fnmatch
 import hashlib
 import json
 import math
@@ -458,6 +464,13 @@ def _fetch_git(url, refresh, memo_done):
                 sys.path.insert(0, HERE)
             import texi_html
             data = texi_html.page(url[5:])
+        elif url.startswith("rdoc+"):
+            # a crate's rustdoc built here (rustdoclocal=): docs.rs compiled its
+            # items out (libafl_nyx is built for macOS there)
+            if HERE not in sys.path:
+                sys.path.insert(0, HERE)
+            import rustdoc_local
+            data = rustdoc_local.page(url[5:])
         else:
             data = _git_file(url[4:])
     except Exception as e:
@@ -499,7 +512,7 @@ def fetch_ex(url, refresh=False, delay=0.25, tries=4, fresh=None):
                                 f.status, f.error, f.network, f.ebody)
         _count(str(f.status))
         return f
-    if url.startswith("git+") or url.startswith("texi+"):
+    if url.startswith(("git+", "texi+", "rdoc+")):
         return _fetch_git(url, refresh, done)
 
     have = os.path.exists(body)
@@ -844,13 +857,22 @@ def load_recipes():
 def recipe_for(rows, url):
     """The row that builds `url`: longest URL-prefix match, else the row with
     no usable prefix, else (a one-row set) that row."""
-    best = None
+    best, best_len = None, -1
     for r in rows:
         if r["kind"] != "set":
             continue
-        if r["prefix"] and url.startswith(r["prefix"]):
-            if best is None or len(r["prefix"]) > len(best["prefix"]):
-                best = r
+        pre = r["prefix"]
+        if not pre:
+            continue
+        # a prefix with "*" is a pattern over the whole URL: a variant page
+        # "https://docs.rs/*?variant=systemmode" (its literal characters
+        # count as its length, so it beats the plain https://docs.rs/ row)
+        hit = fnmatch.fnmatchcase(url, pre if pre.endswith("*") else pre + "*") if "*" in pre \
+            else url.startswith(pre)
+        if hit:
+            n = len(pre.replace("*", ""))
+            if n > best_len:
+                best, best_len = r, n
     if best is None:
         sets = [r for r in rows if r["kind"] == "set"]
         loose = [r for r in sets if not r["prefix"]]
@@ -902,6 +924,8 @@ def split_opts(copts):
             mine["gitfile"] = o[8:]        # <repo>@<ref>:<path>: read it with git
         elif o.startswith("texi2html="):
             mine["texi2html"] = o[10:]     # <repo>@<ref>:<manual>: makeinfo --html of a tag
+        elif o.startswith("rustdoclocal="):
+            mine["rustdoclocal"] = o[13:]  # <crate>@<version>: rustdoc built here (rustdoc_local.py)
         elif o.startswith("fetchsuffix="):
             mine["fetchsuffix"] = o[12:]   # GitBook serves <url>.md
         elif o.startswith("symbols="):
@@ -1040,6 +1064,15 @@ def fetch_source(recipe, url):
         return "git+" + mine["gitfile"]
     if mine.get("texi2html"):
         return "texi+%s!%s" % (mine["texi2html"], url.partition("#")[0].rstrip("/").rsplit("/", 1)[-1])
+    if mine.get("rustdoclocal"):
+        # https://docs.rs/<crate>/<version>/<crate_>/<rel>[?variant=T]
+        #   -> rdoc+<spec>!<rel>[?variant=T]   (spec: rustdoc_local.py; a
+        #   crate of "*" is the one the URL names)
+        spec = mine["rustdoclocal"]
+        m = re.match(r"https?://docs\.rs/([^/]+)/[^/]+/[^/]+/([^?]*)(\?.*)?$", url.partition("#")[0])
+        if spec.startswith("*") and m:
+            spec = m.group(1) + spec[1:]
+        return "rdoc+%s!%s%s" % (spec, (m.group(2) if m else "") or "index.html", (m.group(3) or "") if m else "")
     return mine.get("fetch") or (url.partition("#")[0] + mine.get("fetchsuffix", ""))
 
 
@@ -1702,14 +1735,15 @@ def site_index_rows(ordered, titles, built, name=None):
         title = own or titles.get(rel) or rel[:-5]
         items.append([section, title, rel])
     if name:
-        items = site_hook_index(name, items, lambda relm: built.get(relm[:-3] + ".html", (None, ""))[1])
+        items = site_hook_index(name, items, lambda r: built.get(
+            r if r.endswith(".html") else r[:-3] + ".html", (None, ""))[1])
     return unique_titles(items)
 
 
 def site_hook_index(name, items, text):
     """The recipe's `sitesyms=<module>.py` module may also define
     index_items(items, text) -> items: [section, title, rel] rows in reading
-    order, `text(rel.md)` the page's markdown. CMake moves the redirect stubs
+    order, `text(rel)` the page's markdown (rel as the row has it, .html or .md). CMake moves the redirect stubs
     of its old tutorial (pages no toctree reaches) out of the current
     tutorial's group."""
     mod = site_opts(name).get("sitesyms")
@@ -1968,9 +2002,9 @@ def site_skip(name):
     return {p for p in (site_opts(name).get("skip") or "").split("|") if p}
 
 
-def site_hook_symbols(name, built, rows):
+def site_hook_symbols(name, built, rows, version=None):
     """Rows from the site recipe's `sitesyms=<module>.py` opt: a module beside
-    this file whose extra_symbols(built) returns [(name, kind, page.md, line)]
+    this file whose extra_symbols(built[, version[, known {name: (kind, page.md, line)}]]) returns [(name, kind, page.md, line)]
     for names the inventory and site_extra_symbols cannot see (Conan: every
     CLI subcommand and option from the help blocks, every conf key, the
     conanfile attributes and methods). A row already present (same name,
@@ -1985,7 +2019,15 @@ def site_hook_symbols(name, built, rows):
     spec.loader.exec_module(m)
     have = {tuple(r.rstrip("\n").split("\t")[i] for i in (0, 2, 3)) for r in rows}
     out = []
-    for sname, kind, rel, line in m.extra_symbols(built):
+    import inspect
+    nparams = len(inspect.signature(m.extra_symbols).parameters)
+    known = {}
+    for r in rows:      # name -> (kind, page.md, line) of its first row
+        f = r.rstrip("\n").split("\t")
+        if len(f) >= 4 and f[0] not in known:
+            known[f[0]] = (f[1], f[2], int(f[3]) if f[3].isdigit() else 1)
+    args = ((built, version, known) if nparams > 2 else (built, version) if nparams > 1 else (built,))
+    for sname, kind, rel, line in m.extra_symbols(*args):
         key = (sname, rel, str(line))
         if key not in have:
             have.add(key)
@@ -2038,7 +2080,7 @@ def build_site(name, version, base, args):
     known = {r.split("\t")[0] for r in syms}
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
     syms += ["%s\t%s\t%s\t%d\n" % r for r in site_extra_symbols(built, known, landed)]
-    syms += site_hook_symbols(name, built, syms)
+    syms += site_hook_symbols(name, built, syms, version)
     if not dry:
         write_atomic(os.path.join(out, "index.tsv"), "".join(rows))
         write_atomic(os.path.join(out, "symbols.tsv"), "".join(syms))
@@ -2100,7 +2142,33 @@ def symbol_source(name, rows=None):
         mine, _ = split_opts(r.get("copts") or "")
         if mine.get("symbols"):
             return mine["symbols"]
-    return SYMBOL_SOURCES.get(name)
+    # every other set (the web books, article series) gets the book index:
+    # its headings and the code it defines or discusses (book_symbols.py)
+    # - unless another tool writes the set's index (docker_set_idx.py,
+    # sfml_docs_idx.py ...: a symbols.tsv with rows of other kinds)
+    if SYMBOL_SOURCES.get(name):
+        return SYMBOL_SOURCES[name]
+    return BOOK_SYMBOLS if book_owned(os.path.join(DOCS, name, "symbols.tsv")) else None
+
+
+BOOK_SYMBOLS = "module:book_symbols"
+BOOK_KINDS = {"heading", "code"}
+
+
+def book_owned(path):
+    """True when a set's symbols.tsv is absent or is the book index (only
+    heading/code rows): the book default may (re)write it."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                f = line.split("\t")
+                if len(f) >= 2 and f[1] not in BOOK_KINDS:
+                    return False
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def read_anc(path):
@@ -2313,11 +2381,31 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 continue
             ikind = (m.group(1).lower() if m else "item")
             out.append((item, "rust:" + ikind.replace(" ", "-"), url, 1))
+            if ikind == "macro":
+                # ruling 21: a macro is found as it is written in code: the
+                # path with "!", `name!` and the bare name, all at the page's
+                # title line (rustdoc's heading itself has no "!"; docs.rs
+                # set indexes title it "Macro libafl::feedback_and!", the std
+                # index "Macro std::vec")
+                bang = item if item.endswith("!") else item + "!"
+                short = bang.rsplit("::", 1)[-1]
+                for alias in (bang, short, short[:-1]):
+                    if alias != item:
+                        out.append((alias, "rust:macro", url, 1))
+            short_type = item.rsplit("::", 1)[-1]
             for i, n in anc(url).items():
                 mm = _RUST_MEMBER.match(i)
                 if mm:
                     member = urllib.parse.unquote(mm.group(2))
                     out.append((item + "::" + member, "rust:" + mm.group(1), url, n))
+                    if mm.group(1) in ("method", "tymethod", "associatedtype", "associatedconstant") \
+                            and re.match(r"^\w+$", member):
+                        # the names code writes: `Emulator::run`, `run` (a
+                        # method, associated fn / const / type, or a
+                        # trait-provided method shown on the type's page),
+                        # at the member's heading line
+                        out.append((short_type + "::" + member, "rust:" + mm.group(1), url, n))
+                        out.append((member, "rust:" + mm.group(1), url, n))
         if text is not None:
             out.extend(rustdoc_reexport_aliases(index, have, text, out))
     elif kind.startswith("pages:"):
@@ -2361,6 +2449,11 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
         if k not in seen:
             seen.add(k)
             uniq.append(r)
+    if not uniq and kind != BOOK_SYMBOLS and text is not None:
+        # an inventory of pages only (kAFL, podman) documents no API: the
+        # set is read as a book (headings, the code it discusses)
+        return compute_symbols(name, BOOK_SYMBOLS, index, exists, anc, recipe_rows, refresh, delay,
+                               upstream, text)
     return uniq
 
 
@@ -2408,16 +2501,83 @@ class Interrupted(Exception):
 _CURRENT = {"ctx": None}
 
 
+def _die_with_parent():
+    """In a child: ask the kernel for SIGKILL when the parent dies, so an
+    audit or test run started in its own session is never left orphaned
+    (and spinning) when docsbuild or docscheck is killed."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except Exception:
+        pass
+
+
+# The wrapper every gate child runs under: a child subreaper (prctl
+# PR_SET_CHILD_SUBREAPER) that, once the command exits, kills whatever the
+# command left behind, even what escaped its session (an audit's nvim
+# starting a `setsid` background scan): no process outlives its gate.
+_REAPER = r"""
+import ctypes, os, signal, subprocess, sys, time
+try:
+    ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)
+except Exception:
+    pass
+p = subprocess.Popen(sys.argv[1:])
+try:
+    rc = p.wait()
+except KeyboardInterrupt:
+    rc = 130
+me = str(os.getpid())
+def orphans():
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                with open("/proc/%s/stat" % d) as fh:
+                    if fh.read().rsplit(")", 1)[1].split()[1] == me:
+                        out.append(int(d))
+            except (OSError, IndexError):
+                pass
+    return out
+for _ in range(100):
+    kids = orphans()
+    if not kids:
+        break
+    for k in kids:
+        try:
+            os.kill(k, signal.SIGKILL)
+        except OSError:
+            pass
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        try:
+            if os.waitpid(-1, os.WNOHANG) == (0, 0):
+                time.sleep(0.02)
+        except ChildProcessError:
+            break
+sys.exit(rc)
+"""
+
+
 def run_child(cmd, timeout, **kw):
     """subprocess.run that is killed when the update is interrupted (a
-    SIGTERM to docsbuild must not leave an audit or a test run behind).
+    SIGTERM to docsbuild must not leave an audit or a test run behind), and
+    whose leftover background processes are killed when it exits.
     Returns (returncode, stdout, stderr); raises subprocess.TimeoutExpired."""
+    if sys.platform.startswith("linux"):
+        cmd = [sys.executable, "-c", _REAPER] + list(cmd)
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=kw.pop("stderr", subprocess.PIPE),
-                         text=True, start_new_session=True, **kw)
+                         text=True, start_new_session=True, preexec_fn=_die_with_parent, **kw)
     t0 = time.time()
     while True:
         try:
             out, err = p.communicate(timeout=1)
+            # what the child left running in its session (an audit's nvim
+            # starting a background index scan) ends with it
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
             return p.returncode, out, err
         except subprocess.TimeoutExpired:
             ctx = _CURRENT["ctx"]
@@ -2980,7 +3140,9 @@ def classify_symbol_loss(old_rows, new_rows, upstream_has, page_text):
     it (or the page itself is gone); otherwise the build lost it. A row the
     upstream index listed that survives only as a name taken from a heading
     (kind heading:code, not from the index) counts as gone. -> (up, build)."""
-    derived = ("heading:code",)
+    # (the book index's heading/code rows are read from the pages themselves:
+    # what a page no longer says is gone with it, never a lost name)
+    derived = ("heading:code", "heading", "code")
     new = {}
     for r in new_rows:
         n, pg, ln = r[:3]
@@ -2995,6 +3157,8 @@ def classify_symbol_loss(old_rows, new_rows, upstream_has, page_text):
             cands = [c for c in cands if c[1] not in derived or kind is None]
         nl = cands[0][0] if cands else None
         if nl is not None and not (ln > 1 and nl == 1):
+            continue
+        if kind in ("heading", "code"):
             continue
         text = page_text(pg)
         if nl is None and not upstream_has(n, pg) and (text is None or not _page_has(text, n)):
@@ -3108,12 +3272,11 @@ TEST_MODULES = {
               "test_sphinx_kernel_qemu.KernelDoc.*"],
     "qemu": ["test_sphinx_kernel_qemu.*.test_*qemu*", "test_sphinx_kernel_qemu.Qemu.*"],
     "rust-std": ["test_rustdoc_build"], "lwn-index": ["test_sets_c_lwn"],
-    # GDB's Python API, one set per release: the per-page and prefilter checks
-    # (the source-oracle cases skip without the gdb-src-<ver> checkouts)
-    "gdb-python-18.1": ["test_gdb_python_docs.Rendering", "test_gdb_python_docs.Symbols",
-                        "test_gdb_python_docs.Prefilter"],
-    "gdb-python-17.1": ["test_gdb_python_docs.Rendering", "test_gdb_python_docs.Symbols",
-                        "test_gdb_python_docs.Prefilter"],
+    # GDB's Python API, one set per release: the prefilter's own cases (this
+    # gate runs on the live library, so the per-page checks of
+    # test_gdb_python_docs run after a promotion, not here)
+    "gdb-python-18.1": ["test_gdb_python_docs.Prefilter"],
+    "gdb-python-17.1": ["test_gdb_python_docs.Prefilter"],
 }
 
 _TEST_RUNNER = r"""
@@ -3323,7 +3486,9 @@ class FrozenView(object):
 
 
 def frozen_anchor_breaks(urls, view, new=True):
-    """#fragment links inside a frozen set that lead nowhere: (count, examples)."""
+    """#fragment links inside a frozen set that lead nowhere: (count, examples).
+    A fragment the fetched page itself does not define is the site's own
+    broken link and is not counted (upstream_lacks)."""
     by_page = {}
     for u in urls:
         if view.txt(sha(u), new):
@@ -3343,10 +3508,32 @@ def frozen_anchor_breaks(urls, view, new=True):
             slug_cache[k] = heading_slugs(read_text(view.txt(k, new), "") or "")
         return slug_cache[k]
 
+    html_ids = {}
+
+    def upstream_lacks(u, frag):
+        """The fetched page itself has no element with this id: a link the
+        site already ships broken (rustdoc's copy of a std doc linking
+        "#method.map" on a type without that method), not one the
+        conversion lost. Unknown (no cached HTML) counts as present."""
+        k = sha(u.split("#")[0])
+        if k not in html_ids:
+            # the page as fetched now and, when this run refetched it, as it
+            # was before (<cache>.prev): a section upstream removed while
+            # another page still links to it is a break this update makes,
+            # not a link the site always shipped broken
+            got = []
+            for suffix in ("", ".prev"):
+                data = read_bytes(os.path.join(HTMLCACHE, k[:2], k) + suffix)
+                if data is not None:
+                    got.append(set(re.findall(r'\b(?:id|name)\s*=\s*["\']([^"\']+)["\']', decode(data))))
+            html_ids[k] = got or None
+        got = html_ids[k]
+        return got is not None and all(frag not in g for g in got)
+
     def resolves(u, frag):
         frag = urllib.parse.unquote(frag)
         a = ids(u)
-        return (a is not None and frag in a) or frag.lower() in slugs(u)
+        return (a is not None and frag in a) or frag.lower() in slugs(u) or upstream_lacks(u, frag)
 
     broken, ex = 0, []
     for u in urls:
@@ -3476,6 +3663,25 @@ def _set_pages(name, rows, stage, bi, nbi, ctx, res):
         mine, _ = split_opts(r["copts"])
         if mine.get("crawl"):
             crawl_prefixes.add(mine["crawl"])
+    # A crawl set whose project publishes an inventory: every page the
+    # objects.inv lists under the crawl prefix is a page of the set, linked
+    # from another page or not (angr's API reference has modules no page
+    # links), so the crawl starts from all of them.
+    if crawl_prefixes and symbol_source(name, rows) == "inventory":
+        base = next((r["prefix"] for r in rows if r["kind"] == "set" and r["prefix"]), None)
+        base = INVENTORY_BASE.get(name, base)
+        if base:
+            f = fetch_ex(urllib.parse.urljoin(base, "objects.inv"), refresh=ctx.refresh, delay=ctx.delay)
+            if f.data:
+                added = 0
+                for _n, k, uri, _d in read_inventory(f.data):
+                    u = urllib.parse.urljoin(base, uri.partition("#")[0])
+                    if u.endswith(".html") and any(u.startswith(p) for p in crawl_prefixes) and u not in seen:
+                        seen.add(u)
+                        queue.append(("", u))
+                        added += 1
+                if added:
+                    log("%s: %d more pages from the objects.inv" % (name, added))
     tsids = {}
 
     def one(item):
@@ -3940,7 +4146,7 @@ def _finish_frozen(name, rows, stage, bi, nbi, pages, ctx, res):
             for r in lines:
                 f = r.split("\t")
                 if len(f) >= 4 and f[3].isdigit():
-                    out.append((f[0], f[2], int(f[3])))
+                    out.append((f[0], f[2], int(f[3]), f[1]))
             return out
         up_pages = {(n, pg) for n, pg in upstream_syms}
         lost_up, lost_build = classify_symbol_loss(
@@ -4061,6 +4267,38 @@ def _conversion_gate(res, failed, by, n_pages, script, shrunk=0):
     return ok
 
 
+# media=SET (webextract clean opt): during an update the pictures a page
+# references are written into MEDIA_POOL/<set>/media/ (DOCS_MEDIA_ROOT),
+# never into the live library; the ones the promoted pages reference are
+# promoted beside the set (Resources/docs/<set>/media/), backed up like the
+# pages. The pool persists, so a page converted from the conversion cache
+# still finds its picture.
+MEDIA_POOL = os.path.join(STAGE, "media-pool")
+_MEDIA_REF = re.compile(r"!\[[^\]]*\]\(media/([\w.+-]+)\)")
+
+
+def _promote_media(bk, name, staged, stage, res):
+    want = set()
+    for p in staged:
+        sp = os.path.join(stage.cache, p["key"] + ".txt")
+        if os.path.exists(sp):
+            want.update(_MEDIA_REF.findall(read_text(sp, "") or ""))
+    missing = []
+    for f in sorted(want):
+        rel = os.path.join(name, "media", f)
+        src = os.path.join(MEDIA_POOL, name, "media", f)
+        if os.path.exists(os.path.join(DOCS, rel)):
+            continue
+        if os.path.exists(src):
+            promote_file(bk, name, "frozen", rel, src)
+            res.setdefault("media_added", []).append(f)
+        else:
+            missing.append(f)
+    if missing:
+        res["notes"].append("media: %d referenced picture(s) not downloaded: %s" % (
+            len(missing), ", ".join(missing[:5])))
+
+
 def _promote_frozen(name, stage, staged, removed, index_changes, sym_text, titles_add,
                     removed_keys, nbi, ctx, res):
     bk = ctx.backup
@@ -4078,6 +4316,7 @@ def _promote_frozen(name, stage, staged, removed, index_changes, sym_text, title
                 promote_file(bk, name, "frozen", os.path.join(".webcache", k + ".anc"), ap)
             elif os.path.exists(ap + ".none"):
                 delete_live(bk, name, "frozen", os.path.join(".webcache", k + ".anc"))
+        _promote_media(bk, name, staged, stage, res)
         # removed pages: every trace, unless another set still cites the page
         if removed:
             citers = _other_citers(name)
@@ -4755,7 +4994,7 @@ def _build_site_staged(name, version, base, archive, site, new, ctx, res):
     known = {r.split("\t")[0] for r in syms}
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
     syms += ["%s\t%s\t%s\t%d\n" % r for r in site_extra_symbols(built, known, landed)]
-    syms += site_hook_symbols(name, built, syms)
+    syms += site_hook_symbols(name, built, syms, version)
     write_atomic(os.path.join(new, "symbols.tsv"), "".join(syms))
     src_old = (read_text(os.path.join(site, "source.txt"), "") or "").split("\n")
     if len(src_old) >= 3 and src_old[0] == base and src_old[2] == (archive or ""):
@@ -4855,6 +5094,33 @@ def _git(args, cwd=None, timeout=300):
         return 1, "", str(e)
 
 
+def book_symbols_text(top):
+    """A chapter book's symbols.tsv (book_symbols.tree_rows): its headings
+    and code names, rows naming the chapter files relative to the book."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import book_symbols
+    return "".join("%s\t%s\t%s\t%d\n" % r for r in book_symbols.tree_rows(top)
+                   if "\t" not in r[0] and "\n" not in r[0])
+
+
+def book_root(top):
+    """Where a chapter book is browsed (and :DocsSymbol reads its index): an
+    mdBook's src/, else the book's directory."""
+    src = os.path.join(top, "src")
+    return src if os.path.isdir(src) and not any(f.endswith(".md") for f in os.listdir(top)) else top
+
+
+def write_book_symbols(top):
+    top = book_root(top)
+    text = book_symbols_text(top)
+    path = os.path.join(top, "symbols.tsv")
+    if text:
+        write_atomic(path, text)
+    elif os.path.exists(path):
+        os.remove(path)
+
+
 def update_book(slug, spec, ctx):
     target = "book " + slug
     res = new_result(target, "book")
@@ -4912,6 +5178,7 @@ def update_book(slug, spec, ctx):
                                    ["mdrepo_build.py", "mdrepo_polish.py", "mdfix.py", "mdnorm.py"])
     ts = {t: file_sha(os.path.join(HERE, t)) or "absent" for t in tools}
     ts["book"] = BOOK_VERSION
+    ts["book_symbols.py"] = file_sha(os.path.join(HERE, "book_symbols.py")) or "absent"
     ts["cmd"] = "pdf_build.sh {pdf} {out} {url} book" if pdf else \
         " ".join(spec.get("cmd") or ["mdrepo_build.py", slug, "{repo}", "{out}"])
     bi = load_buildinfo(os.path.join(dest, ".buildinfo.json"))
@@ -4943,6 +5210,7 @@ def update_book(slug, spec, ctx):
             p.returncode, (p.stderr or p.stdout)[-400:].replace("\n", " | ")))
         res["seconds"] = round(time.time() - t0, 1)
         return res
+    write_book_symbols(out)
     new_files = tree_files(out)
     live_files = tree_files(dest)
     live_files.pop(".buildinfo.json", None)
@@ -5901,6 +6169,7 @@ def acquire_lock(wait=0):
 def cmd_update(args):
     """`update`: the verified update. Returns the exit status. Locks are per
     target: runs over different sets or site versions proceed side by side."""
+    os.environ.setdefault("DOCS_MEDIA_ROOT", MEDIA_POOL)
     plan = []
     if getattr(args, "sites_plan", None):
         try:
@@ -6068,6 +6337,88 @@ def _cached_toc(name, ver, site, mdrels):
     return toc_order(base, None, local, pages, getter=get, selectors=selector)
 
 
+def cmd_booksymbols(args):
+    """`booksymbols [NAME ...]`: write the book index (book_symbols.py) of
+    every chapter book (<book>/symbols.tsv) and of every frozen set whose
+    symbol source is the book default or whose inventory documents no API
+    (<set>/symbols.tsv), from the pages on disk. Nothing is fetched or
+    rebuilt; each file is backed up (`update --rollback booksymbols:NAME`).
+    Later updates write the same index through the gates."""
+    want = set(args.names)
+    recipes = load_recipes()
+    books = [(slug, spec["dest"]) for slug, spec in sorted(BOOK_BUILDERS.items())
+             if os.path.isdir(os.path.join(DOCS, spec["dest"])) and (not want or slug in want)]
+    sets = []
+    for n in sorted(recipes):
+        if want and n not in want:
+            continue
+        if not any(r["kind"] == "set" for r in recipes[n]) or not os.path.exists(os.path.join(DOCS, n, "index.tsv")):
+            continue
+        kind = symbol_source(n, recipes[n])
+        if kind == BOOK_SYMBOLS or not os.path.exists(os.path.join(DOCS, n, "symbols.tsv")):
+            sets.append((n, kind))
+    keys = ["book:%s" % b for b, _d in books] + ["set:%s" % n for n, _k in sets]
+    lock, holder = (None, None) if args.dry_run else acquire_locks(keys or ["(empty)"], wait=7200)
+    if lock is None and not args.dry_run:
+        log("another docs update is running (lock on %s)" % (holder or "?"))
+        return 3
+    ctx = Ctx(args)
+    results = []
+
+    def put(target, rel, text):
+        r = new_result(target, "booksymbols")
+        old = read_text(os.path.join(DOCS, rel), "") or ""
+        r["symbols_before"], r["symbols_after"] = old.count("\n"), text.count("\n")
+        if not text:
+            r["status"] = "skipped: no headings or code names"
+        elif text == old:
+            r["status"] = "unchanged"
+        elif ctx.dry_run:
+            r["status"] = "updated"
+        else:
+            with ctx.promote_lock:
+                ctx.backup.begin(target)
+                promote_text(ctx.backup, target, "frozen", rel, text)
+                ctx.backup.end(target)
+            r["status"], r["promoted"] = "updated", True
+        log("%s: %s (%d -> %d rows)" % (target, r["status"], r["symbols_before"], r["symbols_after"]))
+        results.append(r)
+
+    for slug, dest in books:
+        root = os.path.relpath(book_root(os.path.join(DOCS, dest)), DOCS)
+        old = os.path.join(dest, "symbols.tsv")
+        if root != dest and os.path.exists(os.path.join(DOCS, old)) and not args.dry_run:
+            # (an index once written beside an mdBook's src/: it lives in src/)
+            with ctx.promote_lock:
+                ctx.backup.begin("booksymbols:" + slug)
+                ctx.backup.save("booksymbols:" + slug, "frozen", old, op="delete")
+                os.remove(os.path.join(DOCS, old))
+                ctx.backup.end("booksymbols:" + slug)
+        put("booksymbols:" + slug, os.path.join(root, "symbols.tsv"), book_symbols_text(os.path.join(DOCS, root)))
+    for n, kind in sets:
+        rows = recipes[n]
+        try:
+            syms = compute_symbols(
+                n, kind, collapse_fragments(set_urls(n), rows)[0],
+                lambda u: os.path.exists(os.path.join(WEBCACHE, sha(u) + ".txt")), _anc, rows, False, 0,
+                text=lambda u: read_text(os.path.join(WEBCACHE, sha(u) + ".txt"), ""))
+        except Exception as e:
+            r = new_result("booksymbols:" + n, "booksymbols")
+            r["status"] = "kept-old: symbols"
+            r["errors"].append(str(e)[:300])
+            log("booksymbols:%s: %s" % (n, e))
+            results.append(r)
+            continue
+        if syms is None:
+            continue
+        put("booksymbols:" + n, os.path.join(n, "symbols.tsv"),
+            symbols_text([x for x in syms if "\t" not in x[0] and "\n" not in x[0]]))
+    ctx.backup.close()
+    write_report(results, ctx, {"time": "booksymbols"}, kind="booksymbols")
+    sys.stdout.write("DOCSBUILD-SUMMARY " + json.dumps([summary_entry(x) for x in results]) + "\n")
+    return 0
+
+
 def cmd_reindex(args):
     """`reindex [NAME|NAME/VERSION ...]`: rewrite every built site's
     index.tsv from the .md files already on disk (each page's own h1, made
@@ -6202,7 +6553,7 @@ def cmd_resymbol(args):
         landed = {(x.split("\t")[2], int(x.split("\t")[3])) for x in syms}
         extra = site_extra_symbols(built, known, landed)
         text = "".join(syms) + "".join("%s\t%s\t%s\t%d\n" % x for x in extra)
-        hook = site_hook_symbols(name, built, syms + ["%s\t%s\t%s\t%d\n" % x for x in extra])
+        hook = site_hook_symbols(name, built, syms + ["%s\t%s\t%s\t%d\n" % x for x in extra], ver)
         text += "".join(hook)
         old = read_text(os.path.join(site, "symbols.tsv"), "") or ""
         r["symbols_before"], r["symbols_after"] = old.count("\n"), text.count("\n")
@@ -6285,6 +6636,9 @@ def main():
     s4.add_argument("--sites-plan", help="JSON [{name, version, sources: [{base, archive}]}]: "
                     "the site versions to keep downloaded (:DocsUpdate's window)")
     s4.add_argument("--offline", action="store_true", help="make no request (test)")
+    s4.add_argument("--no-refresh", action="store_true",
+                    help="use the cached HTML as it is; fetch only pages never fetched "
+                         "(a throttled host: fill the gaps without revalidating everything)")
     s4.add_argument("--wait-lock", type=float, default=0, metavar="SECONDS",
                     help="wait this long for another update / site build to finish")
     s4.add_argument("--no-git", action="store_true", help="leave the git clones alone")
@@ -6309,6 +6663,9 @@ def main():
     s7 = sub.add_parser("reindex", help="rewrite the built sites' index.tsv from the pages on "
                         "disk (titles = each page's own h1), rebuilding nothing")
     s7.add_argument("names", nargs="*")
+    s8b = sub.add_parser("booksymbols", help="write the book symbol index (headings, code names) of "
+                         "the chapter books and of the sets with no other symbol source")
+    s8b.add_argument("names", nargs="*")
     s8 = sub.add_parser("resymbol", help="rewrite the built sites' symbols.tsv from the cached "
                         "objects.inv and the pages on disk, rebuilding nothing")
     s8.add_argument("names", nargs="*")
@@ -6361,6 +6718,8 @@ def main():
         sys.exit(0)
     if args.cmd == "resymbol":
         sys.exit(cmd_resymbol(args))
+    if args.cmd == "booksymbols":
+        sys.exit(cmd_booksymbols(args))
     if args.cmd == "reindex":
         sys.exit(cmd_reindex(args))
     if args.cmd in ("update", "rollback"):

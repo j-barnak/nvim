@@ -18,6 +18,7 @@
 
 stdin HTML -> stdout HTML; argv[1] page URL, argv[2] opt value (unused).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import prefilter_common as P
 from bs4 import Comment
 

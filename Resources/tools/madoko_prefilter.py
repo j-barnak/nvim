@@ -42,6 +42,7 @@ spaces and the recipe needs no clean opt. The --post mode (which removed those
 spaces when display maths was a <br>-separated paragraph) is kept for old
 recipes: `post=madoko_prefilter.py --post` is now a no-op.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import re
 import sys
 from urllib.parse import urljoin

@@ -17,7 +17,7 @@ There are three ways strings and buffers can be converted to C:
 
 - The `es`, `es#`, `et` and `et#` formats allocate the result buffer. **You have to call** [`PyMem_Free()`](memory.md#c.PyMem_Free) after you have finished processing the data (or in any early abort case).
 
-- **`s` ([`str`](../builtins/stdtypes.md#str)) [const char \*]**
+- **`s` ([`str`](../builtins/stdtypes.md#str)) [`const char *`]**
 
   Convert a Unicode object to a C pointer to a character string. A pointer to an existing string is stored in the character pointer variable whose address you pass. The C string is NUL-terminated. The Python string must not contain embedded null code points; if it does, a [`ValueError`](../builtins/exceptions.md#ValueError) exception is raised. Unicode objects are converted to C strings using `'utf-8'` encoding. If this conversion fails, a [`UnicodeError`](../builtins/exceptions.md#UnicodeError) is raised.
 
@@ -30,11 +30,11 @@ There are three ways strings and buffers can be converted to C:
 
   This format accepts Unicode objects as well as bytes-like objects. It fills a [`Py_buffer`](buffer.md#c.Py_buffer) structure provided by the caller. In this case the resulting C string may contain embedded NUL bytes. Unicode objects are converted to C strings using `'utf-8'` encoding.
 
-- **`s#` ([`str`](../builtins/stdtypes.md#str), read-only [bytes-like object](../glossary.md#term-bytes-like-object)) [const char \*, [`Py_ssize_t`](intro.md#c.Py_ssize_t)]**
+- **`s#` ([`str`](../builtins/stdtypes.md#str), read-only [bytes-like object](../glossary.md#term-bytes-like-object)) [`const char *`, [`Py_ssize_t`](intro.md#c.Py_ssize_t)]**
 
   Like `s*`, except that it provides a [borrowed buffer](#c-arg-borrowed-buffer). The result is stored into two C variables, the first one a pointer to a C string, the second one its length. The string may contain embedded null bytes. Unicode objects are converted to C strings using `'utf-8'` encoding.
 
-- **`z` ([`str`](../builtins/stdtypes.md#str) or `None`) [const char \*]**
+- **`z` ([`str`](../builtins/stdtypes.md#str) or `None`) [`const char *`]**
 
   Like `s`, but the Python object may also be `None`, in which case the C pointer is set to `NULL`.
 

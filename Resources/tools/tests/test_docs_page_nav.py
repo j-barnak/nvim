@@ -38,6 +38,13 @@ def run(code, root, timeout=120):
 
 LUA = r"""
 local d = require("config.docs")
+-- a page's lines with each image token (M._delink: "![alt](i:3)") put back
+-- as the destination it stands for
+local function real(lines)
+  return vim.tbl_map(function(l)
+    return (l:gsub("%]%((i:%d+)%)", function(t) return "](" .. (d._img_real(t) or t) .. ")" end))
+  end, lines)
+end
 local function wait_page(src)
   vim.wait(5000, function() return vim.b.docs_src == src end, 20)
 end
@@ -195,10 +202,13 @@ io.stdout:write(vim.json.encode({ shown = shown, src = vim.b.docs_src, line = vi
 local f = %s
 d._open(f) wait_page(f)
 local pv = d._view_lines(f)
-io.stdout:write(vim.json.encode({ page = vim.api.nvim_buf_get_lines(0, 0, -1, false), preview = pv }))
+io.stdout:write(vim.json.encode({ page = real(vim.api.nvim_buf_get_lines(0, 0, -1, false)), preview = real(pv),
+  raw = vim.api.nvim_buf_get_lines(0, 0, -1, false) }))
 """ % json.dumps(f), self.root)
         page = r["page"]
         self.assertEqual(page, r["preview"])
+        # (an image's destination is out of the text: a short token stands in)
+        self.assertFalse([x for x in r["raw"] if x.startswith("![") and "](i:" not in x], r["raw"])
         # (clean_markdown makes the image path absolute)
         i = next(k for k, x in enumerate(page) if x.startswith("![Figure 8.1](") and x.endswith("media/x.png)"))
         self.assertEqual(["", "After."], page[i + 1:i + 3], page)
@@ -244,7 +254,7 @@ io.stdout:write(vim.json.encode({ src = vim.b.docs_src, line = vim.api.nvim_get_
         r = run(LUA + r"""
 local f = %s
 d._open(f) wait_page(f)
-io.stdout:write(vim.json.encode({ page = vim.api.nvim_buf_get_lines(0, 0, -1, false), preview = d._view_lines(f) }))
+io.stdout:write(vim.json.encode({ page = real(vim.api.nvim_buf_get_lines(0, 0, -1, false)), preview = real(d._view_lines(f)) }))
 """ % json.dumps(f), self.root)
         page = r["page"]
         self.assertEqual(9, len(page), "line count changed on an anchored page: %s" % page)
@@ -261,7 +271,7 @@ io.stdout:write(vim.json.encode({ page = vim.api.nvim_buf_get_lines(0, 0, -1, fa
         r = run(LUA + r"""
 local f = %s
 d._open(f) wait_page(f)
-io.stdout:write(vim.json.encode({ n = vim.api.nvim_buf_line_count(0), l117 = vim.api.nvim_buf_get_lines(0, 116, 117, false)[1] }))
+io.stdout:write(vim.json.encode({ n = vim.api.nvim_buf_line_count(0), l117 = real({ vim.api.nvim_buf_get_lines(0, 116, 117, false)[1] })[1] }))
 """ % json.dumps(f), self.root)
         self.assertEqual(len(src) - (1 if src[-1] == "" else 0), r["n"], "anchored page changed its line count")
         m = r["l117"]

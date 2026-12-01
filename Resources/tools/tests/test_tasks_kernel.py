@@ -1412,10 +1412,7 @@ DRV1 = [
     DL("uart", "srcapi:drivers/tty/serial/serial_core.c", "serial_core.c", "drivers/tty/serial/serial_core.c",
        "drivers/tty/serial/serial_core.c", 1, "serial_core.c's exported functions"),
     DL("gpio", "srcapi", "include/linux", "include/linux ", "include/linux", 1,
-       "the directory by its own name at the Source API top level",
-       "viewer: the Source API rows now carry each directory's file list, so with --tiebreak length the "
-       "directory 'include/linux' (the longest row) is row 159 of 159 for its own name; "
-       "include/linux/soc/actions etc. come first (drivers/tty/serial: row 2)"),
+       "the directory by its own name at the Source API top level"),  # (fixed 2026-12-01)
     # ── round 3 (2026-11-30 evening): the generated API reference lists every public declaration, so
     #    the names that had no kernel-doc have :DocsSymbol rows of their own ──
     DL("misc", "sym", "miscdevice", "miscdevice (c:struct) [linux v7.2] api/include/linux/miscdevice.h", "struct miscdevice", 1,

@@ -57,6 +57,7 @@ source-only: found = "api" when the name is in the version's Source API set
              (api/symbols.tsv), else "no"; a zero-row result must point the
              reader to Source API / Explore source in its "No match" header.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import json
 import os
 import re
@@ -79,7 +80,7 @@ SCRATCH = os.environ.get("ORACLE_SCRATCH") or \
     "/tmp/claude-1000/-home-jared--config-nvim/d8d8ee9e-3384-44e1-9293-0c6e8c88c297/scratchpad"
 OUT = os.path.join(SCRATCH, "oracle")
 REPORT = os.path.join(SCRATCH, "reports", "ORACLE.md")
-WORK = os.path.join(SCRATCH, "oracle_work")
+WORK = os.environ.get("ORACLE_WORK") or os.path.join(SCRATCH, "oracle_work")
 GREP_FMT = os.path.join(TOOLS, "docs_grep_fmt.py")
 FZF = shutil.which("fzf")
 TOP = int(os.environ.get("ORACLE_TOP", "5"))
@@ -547,13 +548,33 @@ def row_symbol(row):
 DECL_PREFIX = r"^(?:(?:const|static|inline|extern|unsigned|signed|volatile|struct|union|enum|void|int|long|short|char|bool|float|double|size_t|ssize_t|[a-z_]\w*_t|u8|u16|u32|u64|s8|s16|s32|s64|__\w+|[A-Z][a-z0-9]+[A-Z]\w*|[A-Z][A-Z0-9_]+|\w+_\w+)\s*\**\s+){1,4}\**"
 
 
+QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
 def line_defines(text, name, tre=None):
-    """Is this page line a heading or definition line for `name`?"""
+    """Is this page line a heading or definition line for `name`?
+    Besides headings and leading terms it accepts the shapes generated
+    references use for a definition:
+      * a curly-quoted term (texinfo @samp tables render as ‘combreloc’)
+      * an option-table line naming several spellings ("-v, --verbose",
+        "--start-group archives --end-group")
+      * a table row whose first cell is the name ("| `ELFCLASS32` | 1 |",
+        "ELFCLASS32    1    32-bit objects")"""
     tre = tre or token_re(name)
+    text = text.translate(QUOTES)
     t = text.replace("\\_", "_").replace("\\-", "-").replace("\\*", "*")
+    if _wide_defines(t, name, tre):
+        return True
     m = HEADING.match(t)
     if m:
-        return bool(tre.search(STRIP.sub("", m.group(1))))
+        head = STRIP.sub("", m.group(1))
+        if tre.search(head):
+            return True
+        # ruling 21: rustdoc titles a macro page "Macro libafl::feedback_and"
+        # (no "!"); that heading defines `feedback_and!`
+        if name.endswith("!") and re.match(r"\s*Macro\s", head):
+            return bool(token_re(name[:-1]).search(head))
+        return False
     s = re.sub(r"^(?:>\s?)+", "", t.strip()).strip()   # (a blockquote: an alert / nested list)
     s2 = re.sub(r"^(?:[-*+]|\d+\.)\s+", "", s)          # list item
     s2 = re.sub(r"^\[(.*?)\]\([^)]*\)", r"\1", s2)       # a leading link
@@ -585,10 +606,33 @@ def line_defines(text, name, tre=None):
     return False
 
 
+def _wide_defines(t, name, tre):
+    s = re.sub(r"^\s*(?:>\s?)*(?:[-*+]\s+|\d+\.\s+)?", "", t).strip()
+    plain = re.sub(r"[`*]", "", s)
+    # a quoted term at the start of a list item / definition term
+    if re.match(r"^(['\"])%s\1(?:\s|$|[=,:(\[])" % re.escape(name), plain):
+        return True
+    # an option-table line: starts with an option and names this one too
+    if name.startswith("-") and plain.startswith("-") and len(plain) < 160 and tre.search(plain):
+        return True
+    # a table row: the name in the first cell
+    if re.match(r"^\|\s*[`*]*%s[`*]*\s*\|" % re.escape(name), t.strip()):
+        return True
+    if re.match(r"^%s\s{2,}\S" % re.escape(name), t.strip()):
+        return True
+    return False
+
+
 def row_documents(row, name, tre=None):
     sym = row_symbol(row)
     if sym:
-        return sym[0] == name
+        # an API-index row names the item qualified (libafl::Error,
+        # pwnlib.tubes.process.process): the last path element is the name
+        if sym[0] == name:
+            return True
+        if "::" not in name and "." not in name and re.search(r"(?:::|\.)%s$" % re.escape(name), sym[0]):
+            return True
+        return False
     return line_defines(row[7], name, tre)
 
 

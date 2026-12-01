@@ -4,7 +4,10 @@ gdb-<ver>-release:
   C API    every entry of the PyMethodDef / PyGetSetDef tables of
            gdb/python/py-*.c and python.c, named as the manual names them:
            gdb.<function> for the gdb module, <Type>.<member> for a type
-           whose tp_name is gdb.<Type> (Frame.name, Value.address)
+           whose tp_name is gdb[.<module>].<Type> (Frame.name, Value.address,
+           DisassembleInfo.read_memory); a defined name is also checked in
+           :DocsSymbol under its Python name ("sym": gdb.Frame.name,
+           gdb.disassembler.DisassembleInfo.read_memory)
   Python   every public class / function of gdb/python/lib/gdb/*.py and its
            sub-packages (gdb.printing.RegexpCollectionPrettyPrinter, ...;
            the DAP server is internal and left out)
@@ -52,16 +55,22 @@ def extract(tree):
     defs = set(re.findall(r"^@def(?:un|var|fn|vr|tp|op)x?\s+(?:\{[^}]*\}\s+)?([\w.]+)", texi, re.M))
     rows, seen = [], set()
 
-    def add(name, kind, where):
+    def add(name, kind, where, sym=None):
         if name in seen:
             return
         seen.add(name)
         short = name
         d = name in defs
         m = d or re.search(r"(?<![\w.])%s(?![\w])" % re.escape(short), texi) is not None
-        rows.append({"name": name, "kind": kind, "where": where, "cls": "documented" if m else "source-only",
-                     "need": "def" if d else "mention", "member": True,
-                     "evidence": "python.texi @def" if d else ("python.texi mentions it" if m else "")})
+        row = {"name": name, "kind": kind, "where": where, "cls": "documented" if m else "source-only",
+               "need": "def" if d else "mention", "member": True,
+               "evidence": "python.texi @def" if d else ("python.texi mentions it" if m else "")}
+        if d:
+            # a definition is a :DocsSymbol row under its Python name
+            # (gdb.Block.end for the manual's Block.end): exact-first there too
+            row["api"] = True
+            row["sym"] = sym or name
+        rows.append(row)
 
     for f in sorted(glob.glob(os.path.join(tree, "gdb", "python", "*.c"))):
         rel = os.path.relpath(f, tree)
@@ -70,21 +79,26 @@ def extract(tree):
         owner = {}
         for tm in re.finditer(r"PyTypeObject\s+\w+\s*=\s*\{(.*?)\};", t, re.S):
             body = tm.group(1)
-            tp = re.search(r'"gdb\.(\w+)"', body)
+            tp = re.search(r'"(gdb(?:\.\w+)+)"', body)
             if not tp:
                 continue
+            # (the full tp_name: gdb.disassembler.DisassembleInfo, not
+            # "disassembler")
             for ref in re.findall(r"\b(\w+_(?:methods|getset|object_methods|object_getset))\b", body):
                 owner.setdefault(ref, tp.group(1))
         for tm in re.finditer(r"(?:static\s+)?(?:const\s+)?(PyMethodDef|PyGetSetDef)\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\n\};", t, re.S):
             kind, tab, body = tm.group(1), tm.group(2), tm.group(3)
-            prefix = "gdb" if tab in ("python_GdbMethods", "GdbMethods") or (f.endswith("python.c") and kind == "PyMethodDef") \
+            full = "gdb" if tab in ("python_GdbMethods", "GdbMethods") or (f.endswith("python.c") and kind == "PyMethodDef") \
                 else owner.get(tab)
-            if not prefix:
+            if not full:
                 continue
+            # the manual's name: gdb.<function>, <Type>.<member>
+            prefix = full if full == "gdb" else full.rsplit(".", 1)[1]
             for nm in re.findall(r'\{\s*"(\w+)"', body):
                 if nm.startswith("_"):
                     continue
-                add("%s.%s" % (prefix, nm), "c:" + ("method" if kind == "PyMethodDef" else "attribute"), rel)
+                add("%s.%s" % (prefix, nm), "c:" + ("method" if kind == "PyMethodDef" else "attribute"), rel,
+                    sym="%s.%s" % (full, nm))
     lib = os.path.join(tree, "gdb", "python", "lib", "gdb")
     for f in sorted(glob.glob(os.path.join(lib, "**", "*.py"), recursive=True)):
         rel = os.path.relpath(f, lib)

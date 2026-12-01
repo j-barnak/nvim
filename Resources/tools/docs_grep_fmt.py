@@ -35,6 +35,7 @@ stops after BUDGET seconds or MAX_LINES lines (a one-word query such as
 "the" matches 1.6 million lines); the rows then say they are a partial
 ranking and ask for more words.
 """
+import collections
 import functools
 import json
 import math
@@ -96,8 +97,10 @@ LEAD_MARK_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)+")
 # a call statement on a line of its own: `monitor_printf(mon, "%s", x);`,
 # `DEFINE_PROP_UINT32("acpi-index", PCIDevice, acpi_index, 0),`
 CALL_LINE_RE = re.compile(r"^\s*(?:[\w.\[\]>*-]+\s*=\s*)?[A-Za-z_][\w.:>-]*\s*\(.*\)\s*[,;{]?\s*$")
-FENCED_DEF_RE = re.compile(r"^\s*(?:#\s*define\s+\w+\(|(?:pub\s+)?(?:typedef\s+)?(?:struct|enum|union|class|trait)\s+\w+\s*\{?\s*$)")
+FENCED_DEF_RE = re.compile(r"^\s*(?:#\s*define\s+\w+(?:\(|\s+\S)|(?:pub\s+)?(?:typedef\s+)?(?:struct|enum|union|class|trait)\s+\w+\s*\{?\s*$)")
 CHANGELOG_RE = re.compile(r"(?i)^(?:change[-_ ]?log|changes|news|history|release[-_ ]?notes)(?:[-_.]?\d[\w.-]*)?\.(?:md|rst|txt|markdown)$|^(?:CHANGELOG|ChangeLog|NEWS|CHANGES)$")
+MEMBER_KIND_RE = re.compile(r"(?:^|:)(?:method|tymethod|field|structfield|variant|associatedtype|associatedconstant|attribute|member)$")
+NEWS_TITLE_RE = re.compile(r"(?i)\b(?:NEWS|release notes|change ?log|changes)\b")
 MAINTAINERS_RE = re.compile(r"(?i)^maintainers(?:\.(?:md|rst|txt))?$")
 JOIN_RE = re.compile(r"[A-Za-z]{2,} [A-Za-z]{2,}")
 PROSE_AFTER_RE = re.compile(r"\s+[a-z]+\s+\S+\s+\S")
@@ -115,10 +118,23 @@ def natural_key(v):
     return tuple(int(n) for n in re.findall(r"\d+", v)) or (-1,)
 
 
+def unescape_md(text):
+    """Markdown's backslash escapes removed (Command.\\_\\_init\\_\\_ ->
+    Command.__init__), outside code spans only: a backslash inside `...`
+    is the author's (a C string, a regex, a path) and stays."""
+    if "\\" not in text:
+        return text
+    t = text.replace("\\`", "\x00")
+    parts = t.split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = ESCAPE_RE.sub(r"\1", parts[i])
+    return "`".join(parts).replace("\x00", "`")
+
+
 def clean(text):
     """Text as the reader sees it: no markdown escapes, link targets, roles,
     emphasis or code-span marks."""
-    t = ESCAPE_RE.sub(r"\1", text)
+    t = unescape_md(text)
     t = LINK_RE.sub(r"\1", t)
     # two code spans that now touch read as one: "`launch``(GhidraApplicationLayout ...)`"
     t = re.sub(r"(?<=[^`\s])``(?=[^`\s])", "", t)
@@ -192,6 +208,15 @@ class Query:
         for sep in ("::", ".", " "):
             if sep in n and self.full(n.rsplit(sep, 1)[1]):
                 return True
+        # a dotted tail of more than one part: the query `Value.cast` (or
+        # `DisassembleInfo.address`) names gdb.Value.cast /
+        # gdb.disassembler.DisassembleInfo.address
+        for sep in ("::", "."):
+            if sep in self.norm:
+                parts = n.split(sep)
+                for i in range(1, len(parts) - 1):
+                    if self.full(sep.join(parts[i:])):
+                        return True
         return False
 
     def grade(self, s):
@@ -218,7 +243,7 @@ def sig_name(htext):
     t = re.sub(r"\s*\[source\]\([^)]*\)\s*$", "", htext)
     t = re.sub(r"\s*\{#[^}]*\}\s*$", "", t)
     t = clean(t)
-    m = re.match(r"^(?:[\w\s*&<>:,\[\]]*?[\s*&])?([A-Za-z_~][\w.:~]*)\s*\(", t)
+    m = re.match(r"^(?:[\w\s*&<>:,\[\]]*?[\s*&])?([A-Za-z_~][\w.:~]*)\s*(?:\[[^\]]*\])?\(", t)
     if m:
         return t, m.group(1)
     m = re.match(r"^(-{1,2}[\w.-]+)", t)
@@ -227,7 +252,13 @@ def sig_name(htext):
     m = re.match(r"^(?:class|struct|enum|union|module|function|macro|type|data|exception)\s+([\w.:]+)", t)
     if m:
         return t, m.group(1)
-    return t, t.split(" ")[0] if t else ""
+    # plain text: the name before a separator ("kmalloc — allocate memory",
+    # "EventListener: ..."), else the whole heading ("EventListener Tutorial"
+    # is no heading OF EventListener)
+    m = re.match(r"^(\S+)(?:\s+[\u2014\u2013/-]\s+|:\s+|,\s+)", t)
+    if m:
+        return t, m.group(1)
+    return t, t
 
 
 class Lib:
@@ -449,6 +480,22 @@ class Lib:
                 pass
             self._fence[path] = lines
         return self._fence[path]
+
+    def page_symbol_count(self, symf, where):
+        """How many index rows of `symf` point into page `where` (its API's size)."""
+        cache = self.__dict__.setdefault("_pagecount", {})
+        if symf not in cache:
+            counts = collections.Counter()
+            try:
+                with open(symf, encoding="utf-8", errors="replace") as fh:
+                    for ln in fh:
+                        p = ln.split("\t")
+                        if len(p) >= 3:
+                            counts[p[2]] += 1
+            except OSError:
+                pass
+            cache[symf] = counts
+        return cache[symf].get(where, 0)
 
     def api_entry_documented(self, path, lnum):
         """Whether a generated API page's entry at `lnum` says more than its
@@ -687,7 +734,27 @@ def classify(q, text, title):
     m = HEADING_RE.match(text)
     if m:
         full, name = sig_name(m.group(2))
-        sig = name != full and (name + "(") in full and q.rx is not None and not q.regex
+        # an attribute heading "NAME = VALUE" ("### signed = True") that has
+        # the query only in its value: not a heading about it
+        av = re.match(r"^((?:\w+\s+)?[\w.:]+)\s*(?::[^=(]*)?=\s*(.+)$", full)
+        if av and q.rx is not None and not q.regex and not q.contains(av.group(1)) and q.contains(av.group(2)):
+            return 4, 2, len(m.group(1)) * 1000 + len(full)
+        if av and " " not in av.group(1).strip():
+            name = av.group(1).strip()  # ("Xor = 64": the attribute Xor)
+            if not q.sensitive and re.fullmatch(r"[a-z_][a-z0-9_]*", q.norm or "") \
+                    and name.split(".")[-1] != q.norm and name.split(".")[-1].lower() == q.norm:
+                return 3.5, 0.9, len(m.group(1)) * 1000 + len(full)  # (an attribute of another case)
+        sig = name != full and re.search(re.escape(name) + r"\s*(?:\[[^\]]*\])?\(", full) is not None \
+            and q.rx is not None and not q.regex
+        par = re.search(r"\(([^()]*)\)", full)
+        if sig and par and q.full(par.group(1).strip()):
+            sig = False  # ("Low Level Message Passing (LLMP)": a title with its acronym)
+        if sig and q.rx is not None and (q.full(full) or (
+                re.sub(r"\s+", "", q.norm).lower().startswith(re.sub(r"\s+", "", name).lower() + "(")
+                and q.grade(full) <= 2)):
+            # the signature typed, whole or its start ("propagate(flag=['_noarg_'])",
+            # "from_string(source: str | ..."): that heading
+            return 1, 0 if q.full(full) else 1, len(m.group(1)) * 1000 + len(full)
         if sig and not q.name_eq(name) and q.grade(name) >= 3:
             # a signature heading that has it only among its parameters
             # (`bool qdev_realize(DeviceState *dev, ..., Error **errp)` for
@@ -697,7 +764,10 @@ def classify(q, text, title):
         # (a signature heading is graded by the name it declares, not by the
         # parameters that follow it)
         g = q.grade(name) if sig else min(q.grade(full), q.grade(name) if name != full else 4)
-        if g == 1 and C_NAME_RE.fullmatch(q.norm or "") and not q.name_eq(name):
+        cont = q.rx.match(name) if q.rx is not None else None
+        rest_ = name[cont.end():] if cont else ""
+        if g == 1 and re.fullmatch(r"[A-Za-z_]\w*", q.norm or "") and not q.name_eq(name) and cont \
+                and re.match(r"\w", rest_[:1]) and not re.fullmatch(r"e?s", rest_.split()[0] if rest_.split() else ""):
             # a longer identifier it begins (copy_to_user_nofault for
             # copy_to_user): a related name, after the exact definitions and
             # the generated reference's entry, before mere mentions
@@ -825,8 +895,9 @@ def parse(lib, q, raw, prev):
                 sub = 1  # only the last component (angr's ...pthread.pthread_mutex_lock)
                 if not q.regex and not SYMBOL_VIEW and re.fullmatch(r"[a-z]+", q.norm):
                     # a plain word ("objective"): a member of that name
-                    # (StdFuzzer::objective) after the docs' headings about it
-                    tier, sub = 2, 1
+                    # (StdFuzzer::objective) after the docs' headings named so or
+                    # starting so, before headings that merely contain the word
+                    tier, sub = 1, 1.5
         if tier == 2 and sub >= 2:
             tier = 4  # the query inside a longer name: a related item, not the answer
         if tier == 2 and "/api/" in path:
@@ -838,23 +909,30 @@ def parse(lib, q, raw, prev):
             # page named exactly so, still above any heading that contains it
             # (but after the headings that start with it: QMP Index for qmp)
             tier, sub = 1, 1
+        last = re.split(r"::|\.", sym)[-1]
+        if tier <= 1 and not q.sensitive and re.fullmatch(r"[a-z_][a-z0-9_]*", q.norm or "") and last != q.norm \
+                and last.lower() == q.norm and MEMBER_KIND_RE.search(kindname or ""):
+            # a member of another case (ArithmeticExpression.Xor for xor): a
+            # different thing of that spelling, after the definitions named
+            # as typed (claripy's xor) and the docs' own headings
+            tier, sub = 3.5, 0.9
         dirp = os.path.dirname(path)
-        if where.startswith("@") and os.path.basename(dirp) == "pydoc-names":
-            # pydoc's name index (every module of every Python package):
-            # the page when it is rendered, else the row that renders it
-            m = pydoc_module(dirp, where[1:])
+        if os.path.basename(dirp) == "pydoc-names":
+            # pydoc's name index (every module of every Python package): the
+            # page, rendered or still to be made when it is opened (kind z)
+            m = pydoc_module(dirp, os.path.basename(where)[:-4])
             if not m:
                 return None
             _n, mod, key, title, sha = m[:5]
-            local = os.path.dirname(dirp)
-            cf = os.path.join(local, sha + ".txt")
+            anchor = p[4].strip() if len(p) > 4 and p[4].strip() else sym  # (a re-export: its own place)
+            cf = os.path.normpath(os.path.join(dirp, where))
             if os.path.exists(cf):
-                ln = pydoc_anchor(cf, sym) or 1
+                ln = pydoc_anchor(cf, anchor) or 1
                 return Hit(kind="r", path=cf, lnum=ln, col=1, text="", exact=1, provider="pydoc", title=title,
                            label="[pydoc] %s" % title, tier=tier, sub=sub, aux=len(sym), group=None, prov="pydoc",
                            name="%s  %s(%s, API index)%s" % (sym, C_API, kindname, C_OFF),
                            sym=sym, kindname=kindname, casefit=0 if q.raw in sym else 1)
-            return Hit(kind="z", path="", lnum=1, col=1, text="pydoc:@%s#%s" % (_n, sym), exact=1, provider="pydoc",
+            return Hit(kind="z", path=cf, lnum=1, col=1, text="pydoc:@%s#%s" % (_n, anchor), exact=1, provider="pydoc",
                        title=title, label="[pydoc] %s" % title, tier=tier, sub=sub, aux=len(sym), group=None,
                        prov="pydoc", name="%s  %s(%s, API index, not rendered yet)%s" % (sym, C_API, kindname, C_OFF),
                        sym=sym, kindname=kindname, casefit=0 if q.raw in sym else 1)
@@ -888,7 +966,7 @@ def parse(lib, q, raw, prev):
             # row: the page about KF_ACQUIRE, its "### KF_ACQUIRE flag" heading or
             # the page titled for BPF_MAP_TYPE_PERCPU_HASH, before btf.h's entry;
             # still above every page that only mentions the name)
-            if "/api/" in path and tier <= 1 and kindname.startswith("c:"):
+            if "/api/" in path and tier <= 1 and (kindname.startswith(("c:", "rust:", "py:")) or kindname == "env"):
                 tier = 3
                 bare_decl = not lib.api_entry_documented(os.path.join(dirp, where), sl)
                 if bare_decl and kindname == "c:function":
@@ -896,15 +974,26 @@ def parse(lib, q, raw, prev):
                     # its signature, after the hand-written headings and
                     # definitions, before pages that only mention it
                     tier, sub = 3, 0.5
+                elif bare_decl and MEMBER_KIND_RE.search(kindname) and not re.search(r"\.|::", q.norm or ""):
+                    # a struct member listed bare, found by its last component
+                    # (TypeInfo.class_init for class_init): one of many things
+                    # of that name - after the sentences of the hand-written
+                    # docs that explain it
+                    tier, sub = 4, 0.5
                 elif bare_decl:
                     # an enumerator in its enum, a macro's one-line expansion:
-                    # after the sentences of the hand-written docs that
-                    # mention it, before the lines of their code that use it
-                    tier, sub = 4, 0.5
+                    # still its definition - before pages that only mention it
+                    # when no hand-written page defines it (claripy's true /
+                    # false / xor, IntelPTBuilder), after the hand-written
+                    # headings and definitions
+                    tier, sub = 3, 0.6
             else:
                 bare_decl = False
             return Hit(kind="f", path=os.path.join(dirp, where), lnum=sl, col=1, text="", exact=1,
-                       trans=0.5 if "/api/" in path and not (bare_decl and tier == 4) else 0,
+                       # (the generated reference's definition of the exact name
+                       # goes by its sub among the tier-3 pages: before pages
+                       # that only have the word in their title)
+                       trans=0.5 if "/api/" in path and not (tier == 3 and re.split(r"::|\.", sym)[-1] == q.norm) else 0,
                        title=title or rest, label="%s %s" % (lab, title or rest), tier=tier, sub=sub, aux=len(sym),
                        group=None, prov=prov, ver=ver, name="%s  %s(%s, API index)%s" % (sym, C_API, kindname, C_OFF),
                        sym=sym, kindname=kindname, casefit=0 if q.raw in sym else 1)
@@ -916,9 +1005,18 @@ def parse(lib, q, raw, prev):
             return None
         meta = lib.titles().get(h)
         title = meta[1] if meta else where
+        aux = len(sym)
+        if tier <= 1 and (kindname or "").startswith("rust:") and MEMBER_KIND_RE.search(kindname):
+            # a method / field of that name after an item (struct, trait, fn)
+            # of the name; among the members, the one of a type with a larger
+            # API first (Vec's push before ByteString's)
+            sub += 0.1
+            aux = len(sym) - min(lib.page_symbol_count(os.path.join(dirp, "symbols.tsv"), where), 5000) / 10000.0
         return Hit(kind="w", path=cf, lnum=sl, col=1, provider=fset, title=title, text="", exact=1,
-                   label="[%s] %s" % (fset, title), tier=tier, sub=sub, group=None, prov=fset, aux=len(sym),
-                   trans=1 if TRANSLATION_RE.search(where) else 0,
+                   label="[%s] %s" % (fset, title), tier=tier, sub=sub, group=None, prov=fset, aux=aux,
+                   # (release notes - "glibc NEWS", a changelog - name things,
+                   # they do not document them: after the docs)
+                   trans=1 if TRANSLATION_RE.search(where) else (0.6 if NEWS_TITLE_RE.search(title or "") else 0),
                    name="%s  %s(%s, API index)%s" % (sym, C_API, kindname, C_OFF),
                    sym=sym, kindname=kindname, casefit=0 if q.raw in sym else 1)
     # A hit only inside a link destination (`](...#command-QMP-...)`) or a
@@ -940,7 +1038,8 @@ def parse(lib, q, raw, prev):
             # after the hand-written docs, as an api/ tree's are
             return Hit(kind="w", path=path, lnum=lnum, col=col, provider=prov, title=title, text=text,
                        label="[%s] %s" % (prov, title), tier=tier, sub=sub, aux=aux, group=path, prov=prov,
-                       trans=1 if TRANSLATION_RE.search(url) else (0.5 if prov.endswith("-api") else 0))
+                       trans=1 if TRANSLATION_RE.search(url) else (0.5 if prov.endswith("-api") else
+                                                                    0.6 if NEWS_TITLE_RE.search(title or "") else 0))
         if lib.scope_shas is not None:
             return None
         r = lib.rendered().get(sha)
@@ -1065,6 +1164,7 @@ def pydoc_module(d, n):
                     p = ln.rstrip("\n").split("\t")
                     if len(p) >= 5:
                         t[p[0]] = p
+                        t[p[4]] = p  # (and by its page's sha)
         except OSError:
             pass
         _PYDOC_MODS[d] = t
@@ -1087,13 +1187,128 @@ def pydoc_anchor(cf, name):
     return _PYDOC_ANC[cf].get(name)
 
 
+# ── fitting a row to the picker's width ──
+# fzf cuts a row too long for the list at its right edge ("··"), and rows of
+# one book read the same there: both "A deep dive into QEMU: The Tiny Code
+# Generator (TCG), part 1" and "... part 2" showed as "...(TCG), part··",
+# and a :DocsGrep row lost its line number and the matched text. With the
+# list's width known (fzf gives its commands FZF_COLUMNS) a long title is cut
+# in the MIDDLE, keeping the start and the end that tell titles apart, and
+# the line number and the match always stay in view.
+ROW_QUERY = ""
+
+
+def row_width():
+    try:
+        n = int(os.environ.get("FZF_COLUMNS") or "0")
+        if n <= 0:  # (fzf's first run, before its window is sized: the viewer's estimate)
+            n = int(os.environ.get("DOCS_ROW_COLUMNS") or "0")
+    except ValueError:
+        n = 0
+    return n - 3 if n > 20 else 0  # (fzf's pointer and marker gutter, one spare)
+
+
+def dwidth(s):
+    import unicodedata
+    w = 0
+    for c in s:
+        if unicodedata.combining(c):
+            continue
+        w += 2 if unicodedata.east_asian_width(c) in "WF" else 1
+    return w
+
+
+def _take(s, n, from_end=False):
+    out, w = [], 0
+    for c in (reversed(s) if from_end else s):
+        cw = dwidth(c)
+        if w + cw > n:
+            break
+        out.append(c)
+        w += cw
+    return "".join(reversed(out) if from_end else out)
+
+
+def mid_cut(s, n):
+    """`s` in at most `n` columns, cut in the middle with "…" (the end, which
+    tells "part 1" from "part 2", gets the larger share)."""
+    if dwidth(s) <= n:
+        return s
+    if n < 6:
+        return _take(s, n)
+    tail_n = (n - 1) * 11 // 20
+    head = _take(s, n - 1 - tail_n).rstrip()
+    tail = _take(s, tail_n, True).lstrip()
+    return head + "\u2026" + tail
+
+
+def fit_snippet(text, n):
+    """The matched text in view: a line whose match lies past `n` columns
+    starts a little before it, with a leading "…"."""
+    if n <= 0 or dwidth(text) <= n or not ROW_QUERY:
+        return text
+    i = text.lower().find(ROW_QUERY.lower())
+    if i < 0:
+        w = ROW_QUERY.split()
+        i = text.lower().find(max(w, key=len).lower()) if w else -1
+    if i < 0 or dwidth(text[:i + len(ROW_QUERY)]) <= n:
+        return text
+    start = max(0, i - max(8, (n - len(ROW_QUERY)) // 3))
+    return "\u2026" + text[start:].lstrip()
+
+
+def fit_grep(label, lnum, snip, width):
+    """A :DocsGrep row's label, line number and text in `width` columns: the
+    text keeps at least a third of the row (its match in view), the label
+    gives way, cut in the middle."""
+    if width <= 0:
+        return label, snip
+    fixed = len(":%d  " % lnum)
+    snip = fit_snippet(snip, max(20, width - fixed - min(dwidth(label), width // 2)))
+    if dwidth(label) + fixed + dwidth(snip) <= width:
+        return label, snip
+    keep = min(dwidth(snip), max(20, width // 3))
+    label = mid_cut(label, max(16, width - fixed - keep))
+    return label, snip
+
+
+def fit_list_row(r, width):
+    """A :DocsFile row ("Title  [set] path") in `width` columns: a title too
+    long is cut in the middle, so that the set label after it stays in view
+    when the title alone would fill the row."""
+    if width <= 0:
+        return r
+    tab = r.find("\t")
+    disp, rest = (r, "") if tab < 0 else (r[:tab], r[tab:])
+    plain = ANSI_RE.sub("", disp)
+    if dwidth(plain) <= width or plain != disp:
+        return r
+    title, sep, tail = disp.partition("  [")
+    if not sep:
+        return mid_cut(disp, width) + rest
+    tail = sep + tail
+    budget = max(width - dwidth(tail), width * 7 // 10)
+    if dwidth(title) <= budget:
+        return r
+    return mid_cut(title, budget) + tail + rest
+
+
 def row(h, extra=""):
+    # (no markdown escape is ever shown: titles and names from pages that keep
+    # them, "Command.\\_\\_init\\_\\_", read as the page renders them)
+    h.label = unescape_md(h.label or "")
+    if h.name:
+        h.name = unescape_md(h.name)
     if SYMBOL_VIEW and h.sym:
         disp = "%s  %s(%s)%s  %s%s%s" % (h.sym, C_DIM, h.kindname, C_OFF, C_LABEL, h.label, C_OFF)
     elif h.name:
-        disp = "%s%s%s%s  %s" % (C_LABEL, h.label, C_OFF, "", h.name)
+        label, w = h.label, row_width()
+        if w and dwidth(label) + 2 + dwidth(h.name) > w:
+            label = mid_cut(label, max(16, w - 2 - min(dwidth(h.name), max(20, w // 3))))
+        disp = "%s%s%s%s  %s" % (C_LABEL, label, C_OFF, "", h.name)
     else:
-        disp = "%s%s%s%s:%d%s  %s" % (C_LABEL, h.label, C_OFF, C_LNUM, h.lnum, C_OFF, snippet(clean(h.text) or h.text))
+        label, snip = fit_grep(h.label, h.lnum, snippet(clean(h.text) or h.text), row_width())
+        disp = "%s%s%s%s:%d%s  %s" % (C_LABEL, label, C_OFF, C_LNUM, h.lnum, C_OFF, snip)
     if extra:
         disp += "  " + C_DIM + extra + C_OFF
     if RANK_DEBUG:
@@ -1105,6 +1320,12 @@ def row(h, extra=""):
 
 def message(kind, text):
     return "\t".join([text.replace("\t", " "), kind, "", "0", "0", "", "", "", "0"])
+
+
+def _natural_label(label):
+    """A label as a reader orders it: "6 Character Device drivers" before
+    "10 Talking To Device Files" (numbers by value, not by digit)."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", (label or "").lower())]
 
 
 def rank(lib, hits, q=None):
@@ -1150,7 +1371,11 @@ def rank(lib, hits, q=None):
                     stem = re.sub(r"\.\d\w*$", "", stem)  # ls.1.txt -> ls
                 ns = stem.lower().replace("-", "_")
                 nq = q.norm.lower().replace("-", "_").replace(" ", "_")
-                ext_q = re.fullmatch(r"([A-Za-z][\w-]*)\.[a-z]{2,5}", q.norm)
+                # (a file name - CMakePresets.json - not a module's member: solver.eval)
+                ext_q = re.fullmatch(r"([A-Za-z][\w-]*)\.(?:json|ya?ml|toml|conf|cfg|ini|txt|md|rst|xml|html?|"
+                                     r"service|socket|timer|target|mount|path|slice|scope|network|netdev|link|"
+                                     r"container|pod|volume|kube|image|build|sh|py|rs|c|h|cc|cpp|lua|mk|cmake|in|"
+                                     r"lock|env|d|so|a|o|ld|lds|S|s|asm|bpf|rules|desktop|plist|nix|spec)", q.norm)
                 if ext_q and re.sub(r"[^a-z0-9]", "", re.sub(r"\(\d\w*\)$|\.\d\w*$", "", stem.lower())) \
                         == re.sub(r"[^a-z0-9]", "", ext_q.group(1).lower()) and h.group not in exact_pages:
                     # the page about a file named so: cmake-presets(7) for
@@ -1173,7 +1398,7 @@ def rank(lib, hits, q=None):
                     exact_pages[h.group] = 0
         # (a page whose exact index row is already listed is that row: its
         # own title heading is not a second "page named for it" row)
-        indexed = {h.path for h in hits if h.group is None and h.sym and h.tier <= 1}
+        indexed = {h.path for h in hits if h.group is None and h.sym and h.tier <= 1 and q.name_eq(h.sym)}
         for g in [g for g in exact_pages if g in indexed]:
             del exact_pages[g]
         best = {}
@@ -1214,6 +1439,7 @@ def rank(lib, hits, q=None):
     out = []
     strong_pages = {g for g, hs in pages.items() if any(x.tier == 0 for x in hs)}
     seen_single = set()
+    singles.sort(key=lambda h: (h.tier, h.sub, h.aux))  # (so the best name of a place is the one kept)
     # A query that only begins a family of names (hw_compat -> hw_compat_9_2,
     # hw_compat_9_1, ... 40 of them in boards.h): the family is one row, after
     # the pages that explain it ("the hw_compat_X_Y arrays"), not 40 rows above
@@ -1222,6 +1448,25 @@ def rank(lib, hits, q=None):
         for h in singles:
             if h.sym and h.tier >= 2 and not (q is not None and q.name_eq(h.sym)):
                 family.setdefault(h.path, []).append(h)
+    # An inline-code index row ("code": a name a set's pages show in code
+    # spans): the set that shows it on more pages first (qemu-internals'
+    # three MachineState pages before podman's one)
+    # (and one whose line is the page's heading for it - the Hypercall API's
+    # "### GET_PAYLOAD" - before one whose line merely mentions it)
+    heads = {(h.path, h.lnum) for hs_ in pages.values() for h in hs_ if h.tier <= 1 and HEADING_RE.match(h.text or "")}
+    # (or whose page title shares a word with the name: "kAFL/Nyx Hypercall
+    # API" for HYPERCALL_KAFL_ACQUIRE, before the tutorials that call it)
+    qwords = {w for w in re.split(r"[_\W]+", (q.norm if q is not None else "").lower()) if len(w) >= 4}
+    for h in singles:
+        if h.sym and h.kindname == "code" and (h.path, h.lnum) in heads:
+            h.sub = min(h.sub, -0.5)
+        elif h.sym and h.kindname == "code" and qwords and \
+                qwords & {w for w in re.split(r"[_\W]+", (h.title or "").lower()) if len(w) >= 4}:
+            h.sub = min(h.sub, -0.25)
+    code_count = collections.Counter((h.prov, h.sym) for h in singles if h.sym and h.kindname == "code")
+    for h in singles:
+        if h.sym and h.kindname == "code":
+            h.aux = len(h.sym) - min(code_count[(h.prov, h.sym)], 9) * 0.1
     fam_shown = {}
     # One option of many programs (qemu-img.--trace, qemu-nbd.--trace, ... six
     # std:cmdoption rows): one row for them, after the headings of the docs
@@ -1244,9 +1489,13 @@ def rank(lib, hits, q=None):
             continue
         if h.kind == "m" and h.path in strong_pages:
             continue  # the man page's index row: the page's own NAME line already leads
-        # (one name listed twice for one place: an alias row; or for one page:
-        # Java/C++ overloads, FlatProgramAPI's three constructors)
-        k = (h.path, h.sym) if h.sym else (h.path, h.lnum, h.name)
+        # (one place listed under several names - Vec::push, std::vec::Vec::push,
+        # push; an alias row - is one row, the best-named; a second definition
+        # on the page - an overload, gdb.Value.__init__ (val, type) - is a row
+        # of its own: one row per page and line)
+        # (one row per name, page and line - overloads keep theirs; rustdoc's
+        # path::Type::push, Type::push and push of one place are one name)
+        k = (h.path, h.lnum, re.split(r"::|\.", h.sym)[-1] if h.sym else h.name)
         if k in seen_single:
             continue
         seen_single.add(k)
@@ -1337,11 +1586,31 @@ def rank(lib, hits, q=None):
         # (a translation or a removed feature after every main-docs row, its
         # definition-looking lines included: "- args.filename用来..." in
         # tutorial_one_liners_chinese.md above the English tutorial's)
-        return (1 if h.trans >= 1 else 0, h.tier, h.trans, h.tmatch if h.tier >= 1 else 0, h.sub, h.casefit,
-                0 if (c_name and man_defines(h)) else 1, vrank.get((h.prov, h.ver), 0), h.aux,
-                -h.count, h.label.lower(), h.lnum, size)
+        # (a C name: the man page that defines it before another set's index
+        # row of it - getaddrinfo(3), pthread_mutex_init(3) before glibc's
+        # manual and NEWS rows - within the same tier)
+        return (1 if h.trans >= 1 else 0, h.tier, h.trans, 0 if (c_name and man_defines(h)) else 1,
+                h.tmatch if h.tier >= 1 else 0, h.sub, h.casefit, vrank.get((h.prov, h.ver), 0), h.aux,
+                -h.count, _natural_label(h.label), h.lnum, size)
 
     out.sort(key=key)
+    # The same section heading on many pages ("## Run" in eight fuzzers'
+    # READMEs): the first two lead, the rest follow the other answers
+    seen_heads = collections.Counter()
+    late = []
+    for i, (h, e) in enumerate(out):
+        if h.group is not None and h.tier <= 1 and HEADING_RE.match(h.text or ""):
+            t = clean(HEADING_RE.match(h.text).group(2)).lower()
+            seen_heads[t] += 1
+            if seen_heads[t] > 2:
+                late.append(i)
+    if late:
+        lateset = set(late)
+        moved = [out[i] for i in late]
+        rest = [x for i, x in enumerate(out) if i not in lateset]
+        # (after every row of a better tier than body text)
+        cut = next((j for j, (h, _e) in enumerate(rest) if h.tier >= 3), len(rest))
+        out = rest[:cut] + moved + rest[cut:]
     return out
 
 
@@ -1606,6 +1875,28 @@ def emit(out, rows):
     out.flush()
 
 
+def run_with_lines(ctx, query, lines):
+    """The ranked rows :DocsGrep would show for `query` given ripgrep's
+    output lines (path\x01lnum\x01col\x01text, or the same with ":" as the
+    separator) instead of running ripgrep: the code path of "rank" mode, for
+    the invariant checker (docs_invariants.py). `ctx` is a ctx dict or the
+    path of a ctx file. Returns the rows (tab-separated fields)."""
+    if isinstance(ctx, str):
+        with open(ctx, encoding="utf-8") as fh:
+            ctx = json.load(fh)
+    q = Query(query, bool(ctx.get("regex")))
+    lib = Lib(ctx)
+    coll = Collector(lib, q, time.monotonic() + 30.0, MAX_LINES)
+    data = []
+    for ln in lines:
+        if SEP not in ln:
+            parts = ln.split(":", 3)
+            ln = SEP.join(parts) if len(parts) == 4 else ln
+        data.append(ln.encode("utf-8", "replace") + b"\n")
+    coll.feed(data)
+    return [row(h, extra) for h, extra in rank(lib, coll.hits, q)]
+
+
 # ── the list pickers (:DocsSymbol <set>, :DocsFile): one ranking rule ──
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 ALSO_RE = re.compile(r"\(also ([^)]*)\)")
@@ -1628,16 +1919,35 @@ def _list_names(row, kind):
         title = d.split("  [", 1)[0].strip()
         if title.startswith("API: "):
             title = title[5:]
-        first = title.split("  ")[0]
+        # ("qemu_mode/README.md  High-performance ...", "custom_mutators.md  Custom
+        # Mutators in AFL++": a file name may lead; the page's title is the part
+        # that is not one)
+        parts = [x.strip() for x in title.split("  ") if x.strip()]
+        fileish = [x for x in parts if re.search(r"(/|\.(md|rst|txt|html?|h|adoc)$)", x)]
+        titles = [x for x in parts if x not in fileish] or parts[:1]
+        first = titles[0] if titles else ""
         names.append(first)
+        mm = re.match(r"^(\S+\(\w+\))\s", first)  # a man page's name before its description
+        if mm:
+            names.append(mm.group(1))
         names.append(re.split(r"\s+[\u2014\u2013-]\s+|\s+\(also ", first)[0])
+        names.extend("\x02" + re.sub(r"\.(md|rst|txt|html?)$", "", x) for x in fileish)
         for a in ALSO_RE.findall(d):
             names.extend(x.strip() for x in a.split(","))
         path = f[2] if len(f) > 2 and f[2] else ""
+        if not path:
+            # (a row shown without its fields - "Sysfs files  [linux v7.2]
+            # infiniband/sysfs.md": the path after the set label)
+            mp = re.search(r"\]\s+(\S[^\t]*?)(?:\s+\(also .*)?$", d)
+            path = mp.group(1).strip() if mp and "  [" in d else ""
         base = path.rsplit("/", 1)[-1]
         stem = re.sub(r"(\.\d\w*)?\.(txt|md|rst|html?|adoc)$", "", base)
-        if stem:
-            names.append(stem)
+        if stem and "\u2192" not in first:
+            # (a file's name: after the page's own title / name; an alias row -
+            # "clone3(2) -> clone(2)" - opens another page's file: not its name)
+            names.append("\x02" + stem)
+        if re.fullmatch(r"(?i)(readme|index)(\.(md|rst|txt|html?))?", base) and "/" in path:
+            names.append("\x03" + path.rsplit("/", 2)[-2])  # a directory's README answers to the directory
         m = re.search(r"\((/[^)]*?)/?\)\s*$", d)  # a web page's location: /reference/cli/docker/exec/
         if m:
             segs = [x for x in m.group(1).split("/") if x]
@@ -1648,11 +1958,20 @@ def _list_names(row, kind):
         n = n.strip()
         if not n:
             continue
+        if n[:1] in ("\x02", "\x03"):
+            out.append(n)
+            w = re.sub(r"[_-]+", " ", n[1:])
+            if w != n[1:]:
+                out.append(n[0] + w)
+            continue
         out.append(n)
         n2 = re.sub(r"\(\d\w*\)$", "", n)  # bash(1) -> bash
         n2 = re.sub(r"(!|\(\))$", "", n2)  # tuple_list! -> tuple_list, foo() -> foo
         leaf = re.split(r"::|\.|/", n2)[-1] if re.search(r"::|\.|/", n2) else n2
-        out.extend(x for x in (n2, leaf) if x and x != n)
+        words = re.sub(r"[_-]+", " ", n2) if kind == "file" else n2  # custom_mutators -> custom mutators
+        out.extend(x for x in (n2, words) if x and x != n)
+        if leaf and leaf != n and leaf != n2:
+            out.append("\x01" + leaf)  # (a last component: weaker than the whole name - afl-cmin.bash(8) for bash)
     return shown, out
 
 
@@ -1667,9 +1986,20 @@ def list_grade(q, names, shown, sens):
     ql = cmpf(qq)
     best = None
     for i, n in enumerate(names):
+        weak = n.startswith("\x01")
+        fname = n.startswith("\x02")
+        dirname = n.startswith("\x03")
+        if weak or fname or dirname:
+            n = n[1:]
         c = cmpf(n)
         if c == ql:
-            g = 0 if i == 0 else 1
+            g = 0 if i == 0 else 1 + i * 0.001  # (an earlier form - title, stem - first)
+            if fname:
+                g = 1.2 + i * 0.001
+            if dirname:
+                g = 1.3 + i * 0.001
+            if weak:
+                g = 1.5 + i * 0.001
             if not sens and n != qq and n.lower() == qq and any(ch.isupper() for ch in n):
                 # equal only in another case (QMP for qmp): after the names
                 # that start with it as typed ("qmp ref", "qmp-shell")
@@ -1689,11 +2019,68 @@ def list_grade(q, names, shown, sens):
     if ql in s:
         return (6, 0 if qq in shown else 1)
     if all(t in s for t in ql.split()):
-        return (7, 1)
+        # (the rows that have the words as words first: "Implementing
+        # Deserialize [serde-guide]" before serdeany::DeserializeCallback)
+        part = sum(1 for t in ql.split() if not re.search(r"(?<![^\W_])" + re.escape(t) + r"(?![^\W_])", s))
+        return (7 + 0.1 * part, 1)
     return None
 
 
-def rank_list(rows, query, kind):
+def _list_page_sizes(path):
+    """{page: rows} of a symbol list (the size of each type's API: Vec's push
+    before ByteString's), cached beside the list by its mtime."""
+    cache = path + ".pages.json"
+    try:
+        st = os.stat(path)
+        try:
+            with open(cache, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if d.get("mtime") == st.st_mtime and d.get("size") == st.st_size and "ends" in d:
+                return d
+        except (OSError, ValueError, KeyError):
+            pass
+        pages = collections.Counter()
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                f = ln.split("\t", 5)
+                if len(f) > 4 and "(rust:" in f[1]:
+                    pages[f[3]] += 1
+        # where each page's own methods end ("## Methods from `Deref<...>`",
+        # "## Trait Implementations"): a member listed after it is another
+        # type's (slice::windows on Vec's page) or a trait's
+        roots = {"@F": os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")),
+                 "@D": os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "nvim", "docs")}
+        real = {}
+        for pg in pages:
+            pre = pg[:2]
+            real[roots[pre] + pg[2:] if pre in roots else pg] = pg
+        ends = {}
+        files = [f for f in real if os.path.exists(f)]
+        import subprocess
+        for k in range(0, len(files), 2000):
+            try:
+                o = subprocess.run(["rg", "--no-config", "-n", "-m", "1", "--with-filename", "--field-match-separator", SEP,
+                                    "-e", r"^## (?:Methods from|Trait Implementations|Auto Trait|Blanket Impl)", "--"]
+                                   + files[k:k + 2000], capture_output=True, text=True, errors="replace").stdout
+            except OSError:
+                break
+            for ln in o.split("\n"):
+                f = ln.split(SEP, 2)
+                if len(f) == 3 and f[1].isdigit() and f[0] in real:
+                    ends[real[f[0]]] = int(f[1])
+        try:
+            tmp = cache + ".%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"mtime": st.st_mtime, "size": st.st_size, "pages": pages, "ends": ends}, fh)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+        return {"pages": pages, "ends": ends}
+    except OSError:
+        return None
+
+
+def rank_list(rows, query, kind, sizes=None):
     """The rows of a list picker that match `query`, best first: the shared
     rule of :DocsSymbol <set> and :DocsFile (and the tests' helper). Ties keep
     the list's own order (shortest name first)."""
@@ -1706,22 +2093,71 @@ def rank_list(rows, query, kind):
         shown, names = _list_names(r, kind)
         g = list_grade(q, names, shown, sens)
         if g is not None:
-            scored.append((g, i, r))
-    scored.sort(key=lambda x: x[:2])
-    return [x[2] for x in scored]
+            # (a file that is no document - "\u00b7 frida.map" - after the pages)
+            # (and a generated API page - "API: cmplog.h" - after the guides)
+            plain = ANSI_RE.sub("", r)
+            nondoc = (2 if plain.startswith("\u00b7 ") else 1 if plain.startswith("API: ") else 0) if kind == "file" else 0
+            if kind == "sym":
+                # (a method / field named so after the item of that name:
+                # std::os::windows before ByteStr::windows)
+                mk = re.match(r"[^\t]*\t\s*\(([^)]*)\)", plain)
+                if mk and mk.group(1).startswith("rust:") and MEMBER_KIND_RE.search(mk.group(1)):
+                    # (its bare form "push" counts as Type::push, a last component)
+                    g = (max(g[0], 1.5) + 0.05,) + tuple(g[1:])
+                    if sizes:
+                        # (among the members: the type's own methods before those
+                        # it has from Deref or a trait impl; then the type with
+                        # the larger API first)
+                        f = plain.split("\t", 6)
+                        pg = f[3] if len(f) > 4 else ""
+                        end = sizes["ends"].get(pg)
+                        own = 1 if (end and f[4].isdigit() and int(f[4]) > end) else 0
+                        g = g + (own, -min(sizes["pages"].get(pg, 0), 5000))
+            scored.append((nondoc, g, i, r))
+    scored.sort(key=lambda x: x[:3])
+    if kind == "sym":
+        # rustdoc indexes a member three times (std::vec::Vec::push,
+        # Vec::push, push): one row per place, the Type::member form, which
+        # says whose member it is
+        seen, kept = {}, []
+        for x in scored:
+            f = ANSI_RE.sub("", x[3]).split("\t")
+            mk = re.match(r"\s*\(([^)]*)\)", f[1]) if len(f) > 4 else None
+            if mk and mk.group(1).startswith("rust:") and MEMBER_KIND_RE.search(mk.group(1)):
+                place = (f[3], f[4])
+                if place in seen:
+                    continue
+                seen[place] = len(kept)
+            kept.append(x)
+        # (shown in the Type::member form when that row also matched)
+        byplace = {}
+        for x in scored:
+            f = ANSI_RE.sub("", x[3]).split("\t")
+            if len(f) > 4 and f[0].count("::") == 1:
+                byplace.setdefault((f[3], f[4]), x[3])
+        out = []
+        for x in kept:
+            f = ANSI_RE.sub("", x[3]).split("\t")
+            out.append(byplace.get((f[3], f[4]), x[3]) if len(f) > 4 and "::" not in f[0] else x[3])
+        return out
+    return [x[3] for x in scored]
 
 
 def list_kind(rows):
     """"sym" / "file" for rows of a list picker (tab fields: a symbol row's
     second field is "  (kind) ...", a file row's is a one-letter kind), else
     None (menus, plain lists)."""
+    plain = 0
     for r in rows[:20]:
         f = r.split("\t")
         if len(f) >= 4 and f[1].startswith("  ("):
             return "sym"
         if len(f) >= 4 and len(f[1]) == 1 and f[1] in "fwrmyuz":
             return "file"
-    return None
+        if len(f) == 1 and re.search(r"  \[[^\]]+\]", ANSI_RE.sub("", r)):
+            plain += 1
+    # (:DocsFile rows shown without their fields: "title  [set] path")
+    return "file" if rows and plain >= min(len(rows), 20) * 0.8 else None
 
 
 def rank_rows_auto(rows, query):
@@ -1735,10 +2171,11 @@ def list_main(path, kind, query):
     """list FILE KIND QUERY: the picker's live command. ripgrep picks the
     candidate lines (the longest word, a fixed string), Python ranks them."""
     q = " ".join(query.split())
+    width = row_width()
     if not q:
         with open(path, encoding="utf-8", errors="replace") as fh:
             for ln in fh:
-                sys.stdout.write(ln)
+                sys.stdout.write(fit_list_row(ln.rstrip("\n"), width) + "\n" if width else ln)
         return 0
     import subprocess
     if kind == "auto":
@@ -1746,7 +2183,12 @@ def list_main(path, kind, query):
             kind = list_kind([next(fh, "") for _ in range(20)]) or "file"
     term = max(q.split(), key=len)
     sens = any(c.isupper() for c in q)
-    argv = ["rg", "--no-filename", "--no-line-number", "-F", "-s" if sens else "-i", "-e", term, "--", path]
+    if len(q) <= 2:
+        # (one or two characters: the names that start with them, as the
+        # symbol search does; a substring of 500,000 rows is no answer)
+        argv = ["rg", "--no-filename", "--no-line-number", "-s" if sens else "-i", "-e", "^" + re.escape(q), "--", path]
+    else:
+        argv = ["rg", "--no-filename", "--no-line-number", "-F", "-s" if sens else "-i", "-e", term, "--", path]
     try:
         out = subprocess.run(argv, capture_output=True, text=True, errors="replace").stdout
     except OSError:
@@ -1754,8 +2196,10 @@ def list_main(path, kind, query):
     lines = out.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
+    del lines[(8000 if len(q) <= 2 else 60000):]  # (the list is shortest name first: the best come early)
     try:
-        sys.stdout.write("".join(r + "\n" for r in rank_list(lines, q, kind)))
+        sizes = _list_page_sizes(path) if kind == "sym" and any("(rust:" in ln for ln in lines[:2000]) else None
+        sys.stdout.write("".join(fit_list_row(r, width) + "\n" for r in rank_list(lines, q, kind, sizes)))
         sys.stdout.flush()
     except BrokenPipeError:
         os._exit(0)
@@ -1784,6 +2228,8 @@ def main(argv):
     with open(argv[2], encoding="utf-8") as fh:
         ctx = json.load(fh)
     q = Query(query, bool(ctx.get("regex")))
+    global ROW_QUERY
+    ROW_QUERY = query.strip()
     lib = Lib(ctx)
     start = time.monotonic()
     deadline = start + float(ctx.get("budget", BUDGET))
@@ -1836,7 +2282,10 @@ def main(argv):
                 [h for h in coll.hits if h.tier == 0 and h.sub == 0 and h.casefit == 0 and not h.trans and h.kind != "m"]
             # (a C name waits for the man pages when they are searched: the one
             # that defines it leads; a scope without them - linux, qemu - shows
-            # its index's exact row at once while ripgrep reads the pages)
+            # its index's exact row at once while ripgrep reads the pages, when
+            # there is exactly one: several are ordered with the pages' help)
+            if len(early) > 1:
+                early = []
             for h, extra in rank(lib, early, q):
                 r = row(h, extra)
                 first.append(r)
@@ -1886,6 +2335,29 @@ def main(argv):
             if (h.path, h.lnum) not in seen4 and h.group is not None:
                 h.tier, h.sub = 4, 3
                 coll.hits.append(h)
+    # Pass 5: a qualified name the docs write bare on its module's page
+    # (enum.CONFORM: "CONFORM" in enum's page; inspect.AGEN_CLOSED): the leaf,
+    # on the pages whose title or path names the module
+    mq = re.fullmatch(r"([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)", q.norm) if not ctx.get("regex") else None
+    if mode == "run" and mq and not coll.hits:
+        mod, leaf = mq.group(1), mq.group(2)
+        lq = Query(leaf, False)
+        c5 = Collector(lib, lq, time.monotonic() + 0.8, max_lines)
+        run_rg(rg_argv(ctx, leaf, small + big if (small or big) else paths), c5)
+        # (the module, else its parent: multiprocessing.dummy.Lock on the
+        # multiprocessing page, os.stat_result.st_creator on os's)
+        parts = mod.split(".")
+        for k in range(len(parts), 0, -1):
+            modl = ".".join(parts[:k]).lower()
+            for h in c5.hits:
+                where = ((h.title or "") + " " + (h.label or "") + " " + h.path).lower()
+                if (modl in where or modl.replace(".", "/") in where) and lq.word(clean(h.text) or h.text):
+                    coll.hits.append(h)
+            if coll.hits:
+                mod = ".".join(parts[:k])
+                break
+        if coll.hits:
+            case_note = "No match for %s as written: showing %s on %s's pages." % (query, leaf, mod)
     rows = []
     for m in list(dict.fromkeys(coll.msgs))[:20]:  # (each pass reports an invalid regex)
         rows.append(message("x", m))
@@ -1906,8 +2378,10 @@ def main(argv):
         if mode == "run" and ctx.get("source_rg_args") and ctx.get("paths"):
             n_src = count_files(ctx, query, ctx["source_rg_args"], ctx["paths"], deadline + 1.5)
             if n_src:
-                head = "%d source file%s match \u201c%s\u201d: ctrl-s includes source files. %s" % (
-                    n_src, "" if n_src == 1 else "s", query, head)
+                where = (":Docs %s > Source API / Explore source" % ctx["label"].split()[0]) \
+                    if ctx.get("scoped") and ctx.get("label") else "Source API / Explore source"
+                head = "%d source file%s match \u201c%s\u201d: ctrl-s includes source files, or %s. %s" % (
+                    n_src, "" if n_src == 1 else "s", query, where, head)
         if ctx.get("no_header"):
             rows.append(message("n", head))
     if not header_done and not ctx.get("no_header"):
@@ -1992,11 +2466,11 @@ def none_line(ctx, query, elsewhere=""):
     if not ctx.get("source"):
         # (a code name the docs never mention - AFL_NYX_HANDLE_INVALID_WRITE -
         # lives in the source: say where to look)
-        where = (":Docs %s > Explore source" % ctx["label"].split()[0]) if ctx.get("scoped") and ctx.get("label") \
-            else "Explore source"
+        where = (":Docs %s > Source API / Explore source" % ctx["label"].split()[0]) if ctx.get("scoped") and ctx.get("label") \
+            else "Source API / Explore source"
         steps.append("ctrl-s: include source files" + (" (or %s)" % where if code_name else ""))
     elif code_name:
-        steps.append("Explore source for names only the code has")
+        steps.append("Source API / Explore source for names only the code has")
     if not ctx.get("versions"):
         steps.append("ctrl-v: all versions")
     if not ctx.get("translations"):

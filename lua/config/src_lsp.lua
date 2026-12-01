@@ -26,6 +26,8 @@
 -- This module is required at startup by config/lsp.lua; everything heavy is
 -- inside functions, so loading it costs nothing measurable.
 local M = {}
+-- one row, never "Press ENTER" (lua/config/docs/msg.lua)
+local notify = require("config.docs.msg").notify
 
 local uv = vim.uv
 local root = vim.fs.normalize(vim.fn.stdpath("data") .. "/src")
@@ -340,9 +342,25 @@ function BUILD.ty(tree)
 	c.settings = { ty = { diagnosticMode = "off" } }
 	-- a registered site-packages tree: ty resolves imports in the
 	-- environment the package is installed in
+	-- (that interpreter, named in ty's configuration; and never the venv or
+	-- conda environment Neovim itself was started in: a system package
+	-- browsed from inside a venv resolves against the system's packages)
 	local ex = M.extra[tree]
-	if ex and ex.venv then
-		c.cmd_env = { VIRTUAL_ENV = ex.venv, CONDA_PREFIX = ex.conda and ex.venv or nil }
+	if ex then
+		if ex.venv then
+			c.cmd_env = { VIRTUAL_ENV = ex.venv, CONDA_PREFIX = ex.conda and ex.venv or nil }
+		elseif vim.fn.executable("env") == 1 then
+			c.cmd = { "env", "-u", "VIRTUAL_ENV", "-u", "CONDA_PREFIX", "ty", "server" }
+		end
+		if ex.python then
+			local conf = { environment = { python = ex.venv or ex.python } }
+			c.settings.ty.configuration = conf
+			-- (only `configuration` here: ty rejects an initializationOptions
+			-- `settings` key with a multi-line "unknown options" message,
+			-- a hit-enter prompt on every Browse source; diagnosticMode
+			-- reaches it through workspace/configuration, c.settings)
+			c.init_options = { configuration = conf }
+		end
 	end
 	return c
 end
@@ -379,7 +397,7 @@ local function evict_for(tree)
 			return (last_used[a.id] or 0) < (last_used[b.id] or 0)
 		end)
 		local victim = table.remove(alive, 1)
-		vim.notify(("Src: stopped clangd for %s (at most %d run at once); it restarts when you go back there")
+		notify(("Src: stopped clangd for %s (at most %d run at once); it restarts when you go back there")
 			:format(vim.fn.fnamemodify(victim.root_dir or "?", ":~"), M.MAX_CLANGD))
 		victim:stop()
 	end
@@ -520,7 +538,7 @@ local function fallback_def(buf, w, why)
 		end
 	end
 	if why and via then
-		vim.notify(("src: %s; used %s"):format(why, via), vim.log.levels.INFO)
+		notify(("src: %s; used %s"):format(why, via), vim.log.levels.INFO)
 	end
 	return via
 end
@@ -572,9 +590,19 @@ function M.goto_definition()
 	end
 	vim.defer_fn(give_up, M.GD_TIMEOUT)
 	local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
-	client:request("textDocument/definition", params, function(err, result)
+	local ask
+	ask = function() client:request("textDocument/definition", params, function(err, result)
 		if done or tok ~= pending then
 			return
+		end
+		-- ContentModified (-32801): the server's analysis moved on while it
+		-- answered (ty right after a file opens); the spec says ask again
+		if err and err.code == -32801 then
+			return vim.defer_fn(function()
+				if not done and tok == pending then
+					ask()
+				end
+			end, 300)
 		end
 		done = true
 		local locs = (not err and result) and (vim.islist(result) and result or { result }) or {}
@@ -596,7 +624,8 @@ function M.goto_definition()
 		if not M._follow_forward_typedef(w) then
 			M._follow_prototype(w)
 		end
-	end, buf)
+	end, buf) end
+	ask()
 end
 
 -- clangd answers a function's DECLARATION (a prototype in a header, often a
@@ -748,7 +777,7 @@ function M.references(opts)
 		vim.fn.setqflist({}, " ", { title = title, items = items })
 		if not opts.no_ui then
 			if #items == 0 then
-				return vim.notify("src: no references to " .. w, vim.log.levels.INFO)
+				return notify("src: no references to " .. w, vim.log.levels.INFO)
 			end
 			fzf().quickfix({ prompt = "refs " .. w .. "> " })
 		end
@@ -759,7 +788,7 @@ function M.references(opts)
 		vim.b[buf].src_gr_via = "ripgrep"
 		local why = not_ready_reason(buf)
 		if why then
-			vim.notify(("src: %s; references from ripgrep"):format(why), vim.log.levels.INFO)
+			notify(("src: %s; references from ripgrep"):format(why), vim.log.levels.INFO)
 		end
 		return show(items, "references to " .. w .. " (ripgrep)")
 	end
@@ -787,7 +816,7 @@ function M.references(opts)
 				end
 			end
 			vim.b[buf].src_gr_via = "lsp+ripgrep"
-			vim.notify(("src: %s still indexing: %d references from the server + %d more from ripgrep ([rg])")
+			notify(("src: %s still indexing: %d references from the server + %d more from ripgrep ([rg])")
 				:format(client.name:sub(5), n_lsp, added), vim.log.levels.INFO)
 			show(items, "references to " .. w .. " (server + ripgrep)")
 		end)
@@ -810,7 +839,7 @@ function M.hover()
 		end
 		vim.lsp.util.open_floating_preview(lines, "c", { border = "rounded" })
 	else
-		vim.notify("No source server here yet, and no tag for " .. w, vim.log.levels.INFO)
+		notify("No source server here yet, and no tag for " .. w, vim.log.levels.INFO)
 	end
 end
 
@@ -831,7 +860,7 @@ local function symbols(workspace)
 end
 
 local function readonly_note()
-	vim.notify("Source trees are read-only (no formatting or edits here)", vim.log.levels.INFO)
+	notify("Source trees are read-only (no formatting or edits here)", vim.log.levels.INFO)
 end
 
 --- Everything a source-tree buffer gets: read-only, no diagnostics, the
@@ -871,7 +900,7 @@ function M.setup_buffer(buf)
 				if vim.fn.bufnr("#") > 0 and vim.fn.bufnr("#") ~= buf then
 					vim.cmd("buffer #")
 				else
-					vim.notify("src: nothing to go back to", vim.log.levels.INFO)
+					notify("src: nothing to go back to", vim.log.levels.INFO)
 				end
 			end, "back (alternate file)")
 		end
@@ -1099,7 +1128,7 @@ function M.prepare(project, tree, opts, cb)
 		local now = uv.now()
 		if force or now - last_note > 4000 then
 			last_note = now
-			vim.notify("Src prepare " .. label .. ": " .. msg, level or vim.log.levels.INFO)
+			notify("Src prepare " .. label .. ": " .. msg, level or vim.log.levels.INFO)
 		end
 	end
 	local ok, job = pcall(vim.system, argv, {
@@ -1148,22 +1177,22 @@ function M.prepare_cmd(arg)
 	local buf = vim.api.nvim_get_current_buf()
 	local tree = M.tree_of(vim.api.nvim_buf_get_name(buf)) or M.tree_of(vim.fn.getcwd() .. "/x")
 	if not tree then
-		return vim.notify("Not in a source tree", vim.log.levels.WARN)
+		return notify("Not in a source tree", vim.log.levels.WARN)
 	end
 	if arg == "cancel" then
-		if kjobs[tree] then
-			kjobs[tree]:kill(15)
-			vim.notify("KernelCompileDb cancelled (resumes on the next open)")
+		if M._kjobs[tree] then
+			M._kjobs[tree]:kill(15)
+			notify("KernelCompileDb cancelled (resumes on the next open)")
 		end
 		if jobs[tree] then
 			jobs[tree]:kill(15)
-			return vim.notify("Src prepare cancelled")
+			return notify("Src prepare cancelled")
 		end
-		return vim.notify("No prepare running for this tree")
+		return notify("No prepare running for this tree")
 	elseif arg == "status" or arg == "" then
 		local rec = prep_record(tree)
 		if not rec then
-			return vim.notify("Not prepared yet" .. (jobs[tree] and " (running)" or ""))
+			return notify("Not prepared yet" .. (jobs[tree] and " (running)" or ""))
 		end
 		local lines = { ("%s  %s  %s"):format(rec.describe or "?", rec.status or "?", table.concat(rec.kinds or {}, ",")) }
 		for k, r in pairs(rec.results or {}) do
@@ -1180,7 +1209,7 @@ function M.prepare_cmd(arg)
 				lines[#lines + 1] = "  client: " .. c.name .. " (id " .. c.id .. ")"
 			end
 		end
-		return vim.notify(table.concat(lines, "\n"))
+		return require("config.docs.msg").report(lines, "Src prepare")
 	end
 	local project = tree:sub(#root + 2):match("^[^/]+")
 	M.prepare(project, tree, { force = arg == "force" })
@@ -1247,7 +1276,7 @@ M._kjobs = kjobs
 function M.kernel_cdb(tree, opts, cb)
 	opts = opts or {}
 	if kjobs[tree] then
-		return vim.notify("KernelCompileDb: already running for " .. tree)
+		return notify("KernelCompileDb: already running for " .. tree)
 	end
 	local argv = { "python3", tools_dir() .. "/kernel_cdb.py", tree }
 	if opts.arches and opts.arches ~= "" then
@@ -1268,7 +1297,7 @@ function M.kernel_cdb(tree, opts, cb)
 						local now = uv.now()
 						if opts.verbose ~= false and (now - last > 3000 or msg:match("^done") or msg:match("entries recorded")) then
 							last = now
-							vim.notify("KernelCompileDb " .. label .. ": " .. msg)
+							notify("KernelCompileDb " .. label .. ": " .. msg)
 						end
 					end)
 				end
@@ -1278,9 +1307,9 @@ function M.kernel_cdb(tree, opts, cb)
 		vim.schedule(function()
 			kjobs[tree] = nil
 			if res.code == 3 then
-				vim.notify("KernelCompileDb: missing tools:\n" .. (res.stderr or ""), vim.log.levels.WARN)
+				notify("KernelCompileDb: missing tools:\n" .. (res.stderr or ""), vim.log.levels.WARN)
 			elseif res.code ~= 0 and res.signal == 0 then
-				vim.notify("KernelCompileDb failed for " .. label .. " (see " .. tree .. "/.cdb/make-*.log)",
+				notify("KernelCompileDb failed for " .. label .. " (see " .. tree .. "/.cdb/make-*.log)",
 					vim.log.levels.WARN)
 			end
 			if cb then
@@ -1301,14 +1330,14 @@ function M.kernel_cdb_cmd(fargs)
 	local arg = table.concat(fargs or {}, ",")
 	local tree = M.kernel_root(vim.api.nvim_buf_get_name(0)) or M.kernel_root(vim.fn.getcwd() .. "/x")
 	if not tree then
-		return vim.notify("KernelCompileDb: not in a kernel tree", vim.log.levels.WARN)
+		return notify("KernelCompileDb: not in a kernel tree", vim.log.levels.WARN)
 	end
 	if arg == "cancel" then
 		if kjobs[tree] then
 			kjobs[tree]:kill(15)
-			return vim.notify("KernelCompileDb cancelled (finished arches are kept; rerun resumes)")
+			return notify("KernelCompileDb cancelled (finished arches are kept; rerun resumes)")
 		end
-		return vim.notify("KernelCompileDb: nothing running for " .. tree)
+		return notify("KernelCompileDb: nothing running for " .. tree)
 	end
 	local dest = tree .. "/compile_commands.json"
 	local out
@@ -1323,9 +1352,9 @@ function M.kernel_cdb_cmd(fargs)
 			local bak = dest .. ".bak-" .. os.date("%Y%m%d-%H%M%S")
 			local okc = uv.fs_copyfile(dest, bak)
 			if not okc then
-				return vim.notify("KernelCompileDb: could not back up " .. dest, vim.log.levels.ERROR)
+				return notify("KernelCompileDb: could not back up " .. dest, vim.log.levels.ERROR)
 			end
-			vim.notify("KernelCompileDb: backed up to " .. bak)
+			notify("KernelCompileDb: backed up to " .. bak)
 		else
 			out = tree .. "/.cdb/compile_commands.json"
 		end

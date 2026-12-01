@@ -739,8 +739,9 @@ MENUS = [
     ("nyx", "AFL++ / Nyx companion repos > KVM-Nyx", [
         ("cmd", "Docs aflpp-repos"), ("pick", "kvm-nyx", ["KVM-Nyx", "kvm-nyx"]), ("pick", "", None),
         ("page", r"KVM-Nyx|KVM-PT"), ("D",)]),
-    ("nyx", "AFL++ / Nyx companion repos > QEMU-Nyx > v6.1.0 > Explore source + gd", [
-        ("cmd", "Docs aflpp-repos"), ("pick", "qemu-nyx", ["QEMU-Nyx"]), ("pick", "v6.1.0", ["v6.1.0"]),
+    # the fork's code is on the qemu-nyx-4.2.0 branch; its v* tags are upstream QEMU's
+    ("nyx", "AFL++ / Nyx companion repos > QEMU-Nyx > qemu-nyx-4.2.0 > Explore source + gd", [
+        ("cmd", "Docs aflpp-repos"), ("pick", "qemu-nyx", ["QEMU-Nyx"]), ("pick", "qemu-nyx-4.2.0", ["qemu-nyx-4.2.0"]),
         ("pick", "explore", ["Explore source"]),
         ("src", "nyx/hypercall/hypercall.c", ["nyx/hypercall/hypercall.c"]),
         ("gd", "handle_hypercall_kafl_acquire", r"hypercall\.c"), ("D",)]),

@@ -44,6 +44,7 @@ Language servers are slow to index big trees: every wait is bounded
 most 2 language-server sessions run at once (a semaphore across --jobs).
 Result: <out>/<slug>.json, column "Src" (docs_check_common.py).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import glob
 import json
@@ -318,12 +319,14 @@ def leaf_ident(n):
     return n if IDENT.match(n) else None
 
 
-def use_sites(tree, name, defs, rnd, limit=400):
-    """[(file, line, col0)] whole-word uses of `name` in server-language files,
-    not on a definition line."""
+def use_sites(tree, name, defs, rnd, lang=None, limit=400):
+    """[(file, line, col0)] whole-word uses of `name` in files of the
+    definition's language, not on a definition line; None when the word is
+    too common to be a symbol (≥ limit hits)."""
     argv = ["rg", "--no-heading", "-n", "--column", "-w", "-F", "-m", "3", "--max-filesize", "2M"]
-    for e in SERVER_EXT:
-        argv += ["-g", "*" + e]
+    for e, l in SERVER_EXT.items():
+        if lang is None or l == lang:
+            argv += ["-g", "*" + e]
     for d in SKIP_DIRS:
         argv += ["-g", "!%s/" % d]
     argv += ["--", name, tree]
@@ -346,7 +349,9 @@ def use_sites(tree, name, defs, rnd, limit=400):
                 continue
             out.append((rel, l, c - 1))
             if len(out) >= limit:
-                break
+                p.kill()
+                p.wait()
+                return None
         p.kill()
         p.wait()
     except OSError:
@@ -389,7 +394,15 @@ def pick_cases(key, tree, tags, n, rnd, cache_dir, col, extract_timeout, rows=No
             col.count("names_overloaded_skipped")
             continue
         defset = {(f, l) for f, l, _ in rowsT}
-        sites = use_sites(tree, leaf, defset, rnd)
+        langs = [SERVER_EXT.get(os.path.splitext(f)[1]) for f, _, _ in defs]
+        lang = next((x for x in langs if x), None)
+        if not lang:
+            col.count("names_defined_outside_server_languages")
+            continue
+        sites = use_sites(tree, leaf, defset, rnd, lang)
+        if sites is None:
+            col.count("names_too_common_skipped")
+            continue
         if not sites:
             col.count("names_without_use_site")
             continue
@@ -629,8 +642,9 @@ def run_session(key, srcname, ver, tree, cases, args, work, do_back, timeout):
     if os.path.exists(fout):
         os.unlink(fout)
     env = {"SRCINV_IN": fin, "SRCINV_OUT": fout, "NVIM_APPNAME": os.environ.get("NVIM_APPNAME", "nvim")}
-    with LSP_SEM:
-        rc, tail = DV.run(["nice", "-n", "10", "nvim", "--headless", "-c", "luafile " + fl], "nv-" + tag, timeout,
+    with LSP_SEM, K.ls_lock():
+        K.wait_mem(3072, "nvim for " + srcname)
+        rc, tail = DV.run(K.LAUNCH + ["nvim", "--headless", "-c", "luafile " + fl], "nv-" + tag, timeout,
                           os.path.join(work, tag + ".log"), env=env, cwd=CONFIG)
     try:
         rec = json.load(open(fout))

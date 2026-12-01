@@ -70,11 +70,13 @@ MUST_BE_ZERO = [
     "rst_role",          # :func:`x` and the rest of Sphinx's roles
     "sig_not_heading",   # a Sphinx signature left as an emphasised paragraph
     "bare_version",      # "3.3" alone on a line, then text (versionchanged)
+    "unneeded_escape",   # a backslash the reader would see that markdown does not need (ruling 13)
 ]
 
 # Every category, in display order: (key, column header, what it is).
 CATEGORIES = [
     ("escape", "esc", "backslash escapes of pandoc's set (also broken down by character)"),
+    ("unneeded_escape", "esc!", "escapes markdown does not need or identifier tokens left escaped (md_unescape's safe rules, ruling 13)"),
     ("link_title", "title", "link or image titles"),
     ("bracket_link", "[src]", "links whose text is an escaped [word]"),
     ("permalink", "perma", "[¶](...) / [#](...) heading permalinks"),
@@ -111,6 +113,11 @@ CATEGORIES = [
     ("no_cached_page", "norow", "index rows with no cached page"),
 ]
 KEYS = [c[0] for c in CATEGORIES]
+
+try:
+    import md_unescape as _UNESC
+except ImportError:          # (the category then reads 0)
+    _UNESC = None
 # Informational: reported, not part of the score.
 UNSCORED = {"bang_code"}
 
@@ -192,6 +199,23 @@ def lint_text(text, path):
 
     lines = text.split("\n")
     cls = mdnorm.classify(lines)
+    # unneeded_escape agrees with the pandoc check: a file with a candidate
+    # line goes through md_unescape itself, and every backslash it takes off
+    # a line is counted there (the cheap pre-check keeps a clean file free
+    # of pandoc calls)
+    unneeded = None
+    if _UNESC is not None and "\\" in text and any(
+            c not in "fci" and "\\" in ln and not _UNESC._code_like(ln) and
+            _UNESC._edit_line(ln, aggressive=True) != ln
+            for ln, c in zip(lines, cls)):
+        try:
+            new, k = _UNESC.unescape(text)
+        except Exception:
+            new, k = text, 0
+        if k:
+            nl = new.split("\n")
+            if len(nl) == len(lines):
+                unneeded = [max(0, a.count("\\") - b.count("\\")) for a, b in zip(lines, nl)]
     notprose = [c != "p" for c in cls]
     n = len(lines)
     opening = True
@@ -259,6 +283,8 @@ def lint_text(text, path):
             prose = "".join(parts)
         else:
             prose = line
+        if unneeded is not None and unneeded[i]:
+            hit("unneeded_escape", no, unneeded[i])
         if "\\" in prose:
             for m in ESC_RE.finditer(prose):
                 ch = m.group(1)

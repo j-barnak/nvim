@@ -31,6 +31,7 @@ The set is built under docsbuild's staging root (docs-stage/ghidra/<tag>), check
 docs_lint MUST_BE_ZERO categories are zero, every symbol line holds its
 name) and swapped in by rename; a failed check keeps the old set.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import argparse
 import html
 import io

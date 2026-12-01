@@ -1,5 +1,8 @@
--- GDB's Python API manual (the "Extending GDB using Python" node of the GDB
--- manual and every node under it), one frozen set per GDB release:
+-- GDB's documentation, one frozen set per GDB release and family:
+--   gdb-manual-<version>  the whole user manual ("Debugging with GDB"), one
+--                         page per node (Resources/tools/gdbman_set_idx.py)
+--   gdb-python-<version>  its Python API part (gdbpy_set_idx.py)
+-- (the same pages: the Python nodes are shared). The Python API, as before:
 -- Resources/docs/gdb-python-<version> (Resources/tools/gdbpy_set_idx.py,
 -- docsbuild.py; the newest release from its own HTML, older ones rendered
 -- from their Texinfo with makeinfo).
@@ -34,83 +37,92 @@ function G.setup(M, E)
 		return false
 	end
 
-	M._gdbpy = {}
-	-- The versions on disk, newest first.
-	M._gdbpy.versions = function()
-		local out = {}
-		for _, f in ipairs(vim.fn.glob(frozen_root .. "/gdb-python-*/index.tsv", false, true)) do
-			local v = vim.fs.basename(vim.fs.dirname(f)):match("^gdb%-python%-(%d[%d.]*)$")
-			if v then
-				out[#out + 1] = v
+	-- One family of frozen sets kept per release (gdb-python-<v>, gdb-manual-<v>):
+	-- versions newest first, a version's menu, the version picker.
+	local function family(prefix, label, browse_row)
+		local F = {}
+		F.versions = function()
+			local out = {}
+			for _, f in ipairs(vim.fn.glob(frozen_root .. "/" .. prefix .. "-*/index.tsv", false, true)) do
+				local v = vim.fs.basename(vim.fs.dirname(f)):sub(#prefix + 2)
+				if v:match("^%d[%d.]*$") then
+					out[#out + 1] = v
+				end
 			end
+			table.sort(out, newer)
+			return out
 		end
-		table.sort(out, newer)
-		return out
+		F.installed = function()
+			return M._gdb_installed()
+		end
+		F.MENU = { browse_row, "API index (every documented name)", "Search this version" }
+		F.menu = function(ver)
+			local set = prefix .. "-" .. ver
+			local function run()
+				E.set_last_picker(run)
+				E.docs_fzf_exec(F.MENU, {
+					prompt = "GDB " .. ver .. " " .. label .. "> ",
+					fzf_opts = { ["--no-multi"] = true },
+					actions = {
+						["default"] = function(sel)
+							local s = sel and sel[1]
+							if not s then
+								return
+							end
+							if s:match("^Browse") then
+								return E.frozen_nested(set, "GDB " .. ver .. " " .. label .. "> ")()
+							elseif s:match("^API index") then
+								return M.symbols(set)
+							end
+							return M._docs_grep({ scope = frozen_root .. "/" .. set })
+						end,
+					},
+				})
+			end
+			run()
+		end
+		F.pick = function()
+			local vers = F.versions()
+			if #vers == 0 then
+				return vim.notify("GDB " .. label .. ": no " .. prefix .. "-<version> set in " .. frozen_root, vim.log.levels.WARN)
+			end
+			local inst = F.installed()
+			local rows = {}
+			for i, v in ipairs(vers) do
+				rows[i] = v .. (i == 1 and "  (newest release)" or "") .. (v == inst and "  (installed gdb)" or "")
+			end
+			local function run()
+				E.set_last_picker(run)
+				E.docs_fzf_exec(rows, {
+					prompt = "GDB " .. label .. " version> ",
+					fzf_opts = { ["--no-multi"] = true },
+					actions = {
+						["default"] = function(sel)
+							local v = sel and sel[1] and sel[1]:match("^(%S+)")
+							if v then
+								F.menu(v)
+							end
+						end,
+					},
+				})
+			end
+			run()
+		end
+		return F
 	end
 	-- The installed gdb's version ("17.1"), once.
-	M._gdbpy.installed = function()
-		if M._gdbpy._installed == nil then
-			M._gdbpy._installed = false
+	M._gdb_installed = function()
+		if M._gdb_inst == nil then
+			M._gdb_inst = false
 			if vim.fn.executable("gdb") == 1 then
 				local out = vim.fn.system({ "gdb", "--version" })
-				M._gdbpy._installed = (out or ""):match("^GNU gdb[^\n]-(%d+%.%d+)") or false
+				M._gdb_inst = (out or ""):match("^GNU gdb[^\n]-(%d+%.%d+)") or false
 			end
 		end
-		return M._gdbpy._installed or nil
+		return M._gdb_inst or nil
 	end
-	M._gdbpy.MENU = { "Browse nodes (chapter -> node)", "API index (every documented name)", "Search this version" }
-	M._gdbpy.menu = function(ver)
-		local set = "gdb-python-" .. ver
-		local function run()
-			E.set_last_picker(run)
-			E.docs_fzf_exec(M._gdbpy.MENU, {
-				prompt = "GDB " .. ver .. " Python API> ",
-				fzf_opts = { ["--no-multi"] = true },
-				actions = {
-					["default"] = function(sel)
-						local s = sel and sel[1]
-						if not s then
-							return
-						end
-						if s:match("^Browse") then
-							return E.frozen_nested(set, "GDB " .. ver .. " Python API> ")()
-						elseif s:match("^API index") then
-							return M.symbols(set)
-						end
-						return M._docs_grep({ scope = frozen_root .. "/" .. set })
-					end,
-				},
-			})
-		end
-		run()
-	end
-	M._gdbpy.pick = function()
-		local vers = M._gdbpy.versions()
-		if #vers == 0 then
-			return vim.notify("GDB Python API: no gdb-python-<version> set in " .. frozen_root, vim.log.levels.WARN)
-		end
-		local inst = M._gdbpy.installed()
-		local rows = {}
-		for i, v in ipairs(vers) do
-			rows[i] = v .. (i == 1 and "  (newest release)" or "") .. (v == inst and "  (installed gdb)" or "")
-		end
-		local function run()
-			E.set_last_picker(run)
-			E.docs_fzf_exec(rows, {
-				prompt = "GDB Python API version> ",
-				fzf_opts = { ["--no-multi"] = true },
-				actions = {
-					["default"] = function(sel)
-						local v = sel and sel[1] and sel[1]:match("^(%S+)")
-						if v then
-							M._gdbpy.menu(v)
-						end
-					end,
-				},
-			})
-		end
-		run()
-	end
+	M._gdbpy = family("gdb-python", "Python API", "Browse nodes (chapter -> node)")
+	M._gdbman = family("gdb-manual", "manual", "Browse the manual (chapter -> node)")
 end
 
 return G

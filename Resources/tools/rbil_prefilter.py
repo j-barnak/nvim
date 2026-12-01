@@ -37,6 +37,7 @@ with no article element (the recipe's selector is `body`) and no end tags:
             written with that one address, so that a link reaches the stored
             page whichever way the page spelled it.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import html
 import re
 import sys

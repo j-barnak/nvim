@@ -38,6 +38,8 @@
 -- their offsets, and a changed source cache rebuilds the key file in the
 -- background.
 local M = {}
+-- one row, never "Press ENTER" (lua/config/docs/msg.lua)
+local notify = require("config.docs.msg").notify
 
 local uv = vim.uv
 local CACHE = vim.fn.stdpath("cache") .. "/docs-ls"
@@ -353,21 +355,8 @@ function M._build_index()
 			end
 		end
 	end
-	-- 1b. pydoc's name index: every name of every installed Python package
-	-- (rows already in this form; opening one renders its page at the name)
-	local plist = D._pydoc_names_dir and (D._pydoc_names_dir .. "/list.tsv")
-	if plist and uv.fs_stat(plist) then
-		for ln in io.lines(plist) do
-			local name, kind = ln:match("^([^\t]+)\t  %(([^)]*)%)")
-			if name then
-				local row = ln .. "\n"
-				emit(name, "x", xoff, "pydoc", kind, false)
-				extra:write(row)
-				xoff = xoff + #row
-			end
-		end
-	end
-	-- 1c. the names on pydoc's rendered pages, at their lines
+	-- 1b. the names on pydoc's rendered pages, at their lines (first: an equal
+	-- name of the name index below ranks after them)
 	local psym = D._fly_symbol_index and D._fly_symbol_index(nil)
 	if psym then
 		local reg = D._rendered()
@@ -381,6 +370,20 @@ function M._build_index()
 					"", "", "", "markdown", "",
 				}, "\t") .. "\n"
 				emit(sym, "x", xoff, "pydoc", kind, false)
+				extra:write(row)
+				xoff = xoff + #row
+			end
+		end
+	end
+	-- 1c. pydoc's name index: every name of every installed Python package
+	-- (rows already in this form; opening one renders its page at the name)
+	local plist = D._pydoc_names_dir and (D._pydoc_names_dir .. "/list.tsv")
+	if plist and uv.fs_stat(plist) then
+		for ln in io.lines(plist) do
+			local name, kind = ln:match("^([^\t]+)\t  %(([^)]*)%)")
+			if name then
+				local row = ln .. "\n"
+				emit(name, "x", xoff, "pydoc", kind, false)
 				extra:write(row)
 				xoff = xoff + #row
 			end
@@ -462,7 +465,7 @@ function M.build(on_done)
 		vim.schedule(function()
 			state.building, state.job = false, nil
 			if r.code ~= 0 then
-				vim.notify("DocsLsp: index build failed: " .. vim.trim((r.stderr or "") .. (r.stdout or "")), vim.log.levels.WARN)
+				notify("DocsLsp: index build failed: " .. vim.trim((r.stderr or "") .. (r.stdout or "")), vim.log.levels.WARN)
 			end
 			if on_done then
 				on_done(r.code == 0)
@@ -831,7 +834,9 @@ function M.hover_markdown(found)
 	md[#md + 1] = ""
 	md[#md + 1] = "---"
 	md[#md + 1] = ""
-	if is_man then
+	if top.kl == "z" and (not body or #body == 0) then
+		md[#md + 1] = "*(its page is made when opened: <leader>dd)*"
+	elseif is_man then
 		md[#md + 1] = "```man"
 		for i = 1, math.min(#body, 24) do
 			md[#md + 1] = body[i]
@@ -866,6 +871,12 @@ end
 local function location(row)
 	local r = row_fields(row)
 	if not r.path or r.path == "" then
+		-- a page made when opened (pydoc's name index: kind z): a stand-in
+		-- place, which M.definition maps back to the row and opens
+		if r.kl == "z" then
+			return { uri = "file:///docs-unrendered/" .. vim.fn.sha256(row):sub(1, 16),
+				range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } } }
+		end
 		return nil
 	end
 	return { uri = vim.uri_from_fname(r.path), range = { start = { line = r.lnum - 1, character = 0 }, ["end"] = { line = r.lnum - 1, character = 0 } } }
@@ -1008,15 +1019,15 @@ end
 local function docs_request(buf, method, cb)
 	local c = vim.lsp.get_clients({ name = NAME, bufnr = buf })[1]
 	if not c then
-		return vim.notify("DocsLsp: not attached to this buffer", vim.log.levels.WARN)
+		return notify("DocsLsp: not attached to this buffer", vim.log.levels.WARN)
 	end
 	if not index_ready() then
-		return vim.notify("DocsLsp: the docs index is still being built", vim.log.levels.INFO)
+		return notify("DocsLsp: the docs index is still being built", vim.log.levels.INFO)
 	end
 	local params = vim.lsp.util.make_position_params(0, c.offset_encoding)
 	c:request(method, params, function(err, result)
 		if err then
-			return vim.notify("DocsLsp: " .. (err.message or vim.inspect(err)), vim.log.levels.WARN)
+			return notify("DocsLsp: " .. (err.message or vim.inspect(err)), vim.log.levels.WARN)
 		end
 		cb(result)
 	end, buf)
@@ -1057,7 +1068,7 @@ function M.open_row(row)
 		open = M._open_entry
 	end
 	if not open then
-		return vim.notify("DocsLsp: could not reach the :Docs opener", vim.log.levels.WARN)
+		return notify("DocsLsp: could not reach the :Docs opener", vim.log.levels.WARN)
 	end
 	open({ row })
 end
@@ -1065,7 +1076,7 @@ end
 function M.hover()
 	docs_request(vim.api.nvim_get_current_buf(), "textDocument/hover", function(result)
 		if not (result and result.contents) then
-			return vim.notify("DocsLsp: no :Docs entry for this symbol", vim.log.levels.INFO)
+			return notify("DocsLsp: no :Docs entry for this symbol", vim.log.levels.INFO)
 		end
 		local lines = vim.split(result.contents.value or "", "\n", { plain = true })
 		vim.lsp.util.open_floating_preview(lines, "markdown", {
@@ -1074,12 +1085,47 @@ function M.hover()
 	end)
 end
 
+-- The docs lookup without the language server, for buffers it never
+-- attaches to (a :Docs page itself: pydoc's pages bind <leader>dk /
+-- <leader>dd to these). `lang` is the language of the names there.
+local function here(lang)
+	if not index_ready() then
+		if not state.building then
+			M.build()
+		end
+		notify("DocsLsp: the docs index is being built; try again in a moment", vim.log.levels.INFO)
+		return nil
+	end
+	local line = vim.api.nvim_get_current_line()
+	local tok = M.token(line, vim.api.nvim_win_get_cursor(0)[2], lang)
+	local found = tok and M.resolve(tok, lang, vim.api.nvim_get_current_buf(), 5) or {}
+	if #found == 0 then
+		notify("DocsLsp: no :Docs entry for " .. (tok or "this"), vim.log.levels.INFO)
+		return nil
+	end
+	return found
+end
+function M.hover_here(lang)
+	local found = here(lang)
+	if found then
+		vim.lsp.util.open_floating_preview(vim.split(M.hover_markdown(found), "\n", { plain = true }), "markdown", {
+			border = "rounded", focus_id = "docs_ls_hover", max_width = 100, max_height = 30, title = " :Docs ",
+		})
+	end
+end
+function M.definition_here(lang)
+	local found = here(lang)
+	if found then
+		M.open_row(found[1].row)
+	end
+end
+
 function M.definition()
 	docs_request(vim.api.nvim_get_current_buf(), "textDocument/definition", function(result)
 		local loc = result and result[1]
 		local row = loc and M._def_rows[loc.uri .. ":" .. loc.range.start.line]
 		if not row then
-			return vim.notify("DocsLsp: no :Docs entry for this symbol", vim.log.levels.INFO)
+			return notify("DocsLsp: no :Docs entry for this symbol", vim.log.levels.INFO)
 		end
 		M.open_row(row)
 	end)
@@ -1205,7 +1251,7 @@ function M.status()
 	if M.enabled and why then
 		msg[#msg + 1] = "this buffer: not attached (" .. why .. ")"
 	end
-	vim.notify(table.concat(msg, "\n"), vim.log.levels.INFO)
+	require("config.docs.msg").report(msg, "DocsLsp")
 	return msg
 end
 
@@ -1216,15 +1262,15 @@ function M.command(args)
 		M.status()
 	elseif a == "off" then
 		M.disable()
-		vim.notify("DocsLsp: off", vim.log.levels.INFO)
+		notify("DocsLsp: off", vim.log.levels.INFO)
 	elseif a == "status" then
 		M.status()
 	elseif a == "rebuild" then
 		M.build(function(ok)
-			vim.notify("DocsLsp: index " .. (ok and "rebuilt" or "rebuild failed"), vim.log.levels.INFO)
+			notify("DocsLsp: index " .. (ok and "rebuilt" or "rebuild failed"), vim.log.levels.INFO)
 		end)
 	else
-		vim.notify("DocsLsp: on | off | status | rebuild", vim.log.levels.WARN)
+		notify("DocsLsp: on | off | status | rebuild", vim.log.levels.WARN)
 	end
 end
 

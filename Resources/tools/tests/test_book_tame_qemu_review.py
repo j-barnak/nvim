@@ -37,13 +37,13 @@ SHOW = 15
 
 
 def find_book():
-    """Locate the book through the BOOKS table in docs.lua (title 'Tame The QEMU')."""
+    """Locate the book through the BOOKS table in docs.lua (title 'Tame the (Q)emu')."""
     key, line = None, None
     for l in open(os.path.join(ROOT, "lua", "config", "docs.lua"), encoding="utf-8"):
         m = re.search(r'\{\s*module\s*=\s*"[^"]*",\s*key\s*=\s*"([^"]+)"', l)
         if m:
             key = m.group(1)
-        if re.search(r'title\s*=\s*"Tame The QEMU', l, re.I):
+        if re.search(r'title\s*=\s*"Tame the \(Q\)emu', l, re.I):
             line = l.strip()
             break
     if not line or not key:
@@ -150,13 +150,14 @@ MD_ALT = {"`dcauquil@quarkslab.com`": "<dcauquil@quarkslab.com>", "`ObjectClass)
 @unittest.skipIf(False, "")
 class TameQemuBook(unittest.TestCase):
     def setUp(self):
-        self.assertIsNotNone(BOOK_LINE, "no BOOKS item titled 'Tame The QEMU' in lua/config/docs.lua")
+        self.assertIsNotNone(BOOK_LINE, "no BOOKS item titled 'Tame the (Q)emu' in lua/config/docs.lua")
         self.assertIsNotNone(BOOK, "book directory not found for: %s" % BOOK_LINE)
 
     # ---- table of contents -------------------------------------------------
     def test_books_menu_title(self):
         t = re.search(r'title\s*=\s*"([^"]+)"', BOOK_LINE).group(1)
-        self.assertTrue(t.startswith("Tame The QEMU"), t)
+        # the owner's title (2026-12-01)
+        self.assertEqual("Tame the (Q)emu: debug firmware on custom emulated board (SSTIC 2024)", t)
 
     def test_heading_tree(self):
         got = []
@@ -388,13 +389,14 @@ class TameQemuBook(unittest.TestCase):
         t = book_text()
         bad = []
         for F in TRUTH["figures"]:
-            if "*Fig. %d.* %s" % (F["n"], F["caption_md"]) not in t:
+            # ruling 20: the label as the PDF sets it, bold
+            if "**Fig. %d.** %s" % (F["n"], F["caption_md"]) not in t:
                 bad.append("Fig. %d caption" % F["n"])
             for alt in re.findall(r"!\[([^\]]*)\]\([^)]*p0*%d-[^)]*\)" % F["page"], t):
                 if norm(F["caption_md"]) in alt:
                     bad.append("Fig. %d alt repeats the caption" % F["n"])
         for L in TRUTH["listings"]:
-            if L["n"] and not re.search(r"(?m)^\*Listing %d\.\* %s$" % (L["n"], re.escape(L["caption_md"])), t):
+            if L["n"] and not re.search(r"(?m)^\*\*Listing %d\.\*\* %s$" % (L["n"], re.escape(L["caption_md"])), t):
                 bad.append("Listing %d caption" % L["n"])
         self.assertEqual(bad, [])
 
@@ -437,7 +439,7 @@ class TameQemuBook(unittest.TestCase):
                         body.append(l.expandtabs(8).rstrip())
                     ok = at.startswith("```") and "\n".join(body) == lst.get(num)
                 elif kind == "fig":
-                    ok = at.startswith("![Fig. %s]" % num) or at.startswith("*Fig. %s.*" % num)
+                    ok = at.startswith("![Fig. %s]" % num) or at.startswith(("*Fig. %s.*" % num, "**Fig. %s.**" % num))
                 else:
                     ok = re.match(r"^#+ (.*)$", at) is not None and norm(at.lstrip("#")) == heads.get(num)
                 if not ok:
@@ -490,9 +492,96 @@ class TameQemuBook(unittest.TestCase):
                                capture_output=True, text=True, timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
             m = re.search(r"escapes by character: (.*)", r.stdout)
-            # the only escape this paper needs is the literal * in *qdev_prop_set\*()*; the ruling-1
-            # citation form [[N]](target) needs none
-            self.assertIn(m.group(1).strip() if m else "", ("\\* 1",), "backslash escapes in prose")
+            # ruling 13 (2026-12-01): no escape at all; the italic identifier qdev_prop_set*() is a
+            # code span, and the ruling-1 citation form [[N]](target) needs none
+            self.assertIn(m.group(1).strip() if m else "", ("", "none"), "backslash escapes in prose")
+
+
+class TameQemuFinalReview(unittest.TestCase):
+    """Defects found by the final independent review (2026-12-01), each checked
+    against the PDF (pdftoppm render + mutool stext fonts)."""
+
+    def setUp(self):
+        self.assertIsNotNone(BOOK, "book directory not found")
+
+    def test_r13_no_escape_backslash_in_prose(self):
+        """Ruling 13: no markdown escape backslash on disk outside code.  PDF p.3:
+        'various qdev_prop_set*() functions' (italic identifier).  Expected the
+        identifier as a code span `qdev_prop_set*()`; actual (003 2 The QEMU Object
+        Model.md:13) '*qdev_prop_set\\*()*'."""
+        bad = []
+        for p in chapters():
+            fence = False
+            for i, line in enumerate(open(p, encoding="utf-8"), 1):
+                if re.match(r"^\s*(`{3,}|~{3,})", line):
+                    fence = not fence
+                    continue
+                if fence:
+                    continue
+                prose = re.sub(r"`[^`]*`", "", line)
+                if "\\" in prose:
+                    bad.append("%s:%d: %s" % (os.path.basename(p), i, line.strip()[:120]))
+        self.assertEqual(bad, [], "escape backslashes visible on disk (ruling 13)")
+
+    def test_r13_qdev_prop_set_is_code_span(self):
+        t = open(os.path.join(BOOK, "003 2 The QEMU Object Model.md"), encoding="utf-8").read()
+        self.assertTrue("various `qdev_prop_set*()` functions" in t,
+                        "003 2 The QEMU Object Model.md:13 expected `qdev_prop_set*()` as a code span, got %r"
+                        % re.search(r"various (\S+) functions", t).group(1))
+
+    def test_ctrl_o_after_citation_gd_returns_to_citation(self):
+        """Real book, headless viewer: 002 1 Introduction.md:15 'Android Emulator[3]'
+        gd -> 015 References.md:5 (ok).  Expected: one <C-o> returns to
+        002 1 Introduction.md line 15.  Actual (tmux, 2026-12-01): the first <C-o>
+        lands on 015 References.md:1 (the anchor jump's jumplist entry at the top of
+        the new page), a second <C-o> is needed.  Viewer (docs.lua M._page_jump)."""
+        sys.path.insert(0, HERE)
+        from test_docs_page_nav import LUA, run
+        intro = os.path.join(BOOK, "002 1 Introduction.md")
+        refs = os.path.join(BOOK, "015 References.md")
+        r = run(LUA + r"""
+local a, b = %s, %s
+d._open(a) wait_page(a)
+local ln = find("Android Emulator[3]")
+put(ln, "[3]") local col = vim.api.nvim_win_get_cursor(0)[2] key("gd") wait_page(b) vim.wait(300)
+local at = { vim.b.docs_src, vim.api.nvim_win_get_cursor(0)[1] }
+key("<C-o>") vim.wait(800)
+io.stdout:write(vim.json.encode({ ln = ln, col = col, at = at, back = { vim.b.docs_src, vim.api.nvim_win_get_cursor(0)[1], vim.api.nvim_win_get_cursor(0)[2] } }))
+""" % (json.dumps(intro), json.dumps(refs)), DOCS)
+        self.assertEqual([refs, 5], r["at"], r)
+        # the exact line and column of the citation (coordinator, 2026-12-01)
+        self.assertEqual([intro, r["ln"], r["col"]], r["back"], "one <C-o> after gd to a reference: %s" % r)
+
+    def test_fig5_does_not_split_the_list(self):
+        """PDF p.11-12: '...QEMU already provides the following components:' is ONE
+        two-item list (Cortex-M0+ CPU; M25P80 SPI Flash); Fig. 5 is a float at the
+        top of p.12.  Expected: both items in one list, Fig. 5 after it.  Actual
+        (004 3 Methodology.md:34-39): item 1, Fig. 5 + caption, item 2 (two lists)."""
+        t = open(os.path.join(BOOK, "004 3 Methodology.md"), encoding="utf-8").read()
+        self.assertRegex(t, r"(?m)^- A Cortex-M0\+ ARM CPU[^\n]*\n- A compatible SPI Flash",
+                         "004 3 Methodology.md:34-39 list split by Fig. 5")
+
+    def test_raster_figures_keep_source_resolution(self):
+        """Fig. 7 (p.38, MPLabX listing screenshot, embedded 831x439) and Fig. 10
+        (p.41, datasheet table, embedded 1034x307) are re-rendered at 110 dpi and
+        quantised to 64 colours: 493x264 / 493x154 px, their small text is barely
+        legible.  Expected: at least the embedded image's width.  Converter
+        (pdf2md.render_png dpi=110)."""
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("PIL")
+        want = {"tame-the-qemu-sstic-2024-p038-79-93.png": 831, "tame-the-qemu-sstic-2024-p041-79-93.png": 1034}
+        bad = []
+        for name, w in want.items():
+            p = os.path.join(BOOK, "media", name)
+            if not os.path.exists(p):
+                cand = glob.glob(os.path.join(BOOK, "media", "*-p%s-*" % name.split("-p")[1][:3]))
+                p = cand[0] if cand else p
+            got = Image.open(p).size[0] if os.path.exists(p) else 0
+            if got < w:
+                bad.append("%s: %d px wide, embedded source %d px" % (os.path.basename(p), got, w))
+        self.assertEqual(bad, [], "figures below the PDF's own image resolution")
 
 
 if __name__ == "__main__":

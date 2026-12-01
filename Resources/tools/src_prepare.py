@@ -53,6 +53,7 @@ Progress goes to stdout as `::step <name> <message>` lines, read by
 src_lsp.lua for its notifications. Exit status 0 = ok or degraded (usable),
 1 = failed, 2 = usage, 3 = another run holds the lock.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import fcntl
 import json

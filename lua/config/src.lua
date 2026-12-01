@@ -3,6 +3,8 @@
 -- builds a ctags index once, scopes &tags per-buffer so <C-]>/<C-t> work, and
 -- opens fzf-lua rooted there (files, and ctrl-g grep / ctrl-t symbol tags).
 local M = {}
+-- one row, never "Press ENTER" (lua/config/docs/msg.lua)
+local notify = require("config.docs.msg").notify
 
 local data_root = vim.fn.stdpath("data") .. "/src"
 local util = require("config.util")
@@ -151,7 +153,7 @@ end
 local function build_tags(dir, excl, cb)
 	local tagfile = dir .. "/.srctags"
 	local tmp = tagfile .. ".tmp"
-	vim.notify("Indexing " .. vim.fs.basename(dir) .. " with ctags …")
+	notify("Indexing " .. vim.fs.basename(dir) .. " with ctags …")
 	-- 10 min cap: the kernel index is the slow case (~30-60s), so a wedged ctags
 	-- would otherwise never fire the callback and the "Indexing …" notice would
 	-- hang forever. A timeout SIGKILLs the child, which surfaces as res.code ~= 0.
@@ -167,7 +169,7 @@ local function build_tags(dir, excl, cb)
 				cb(tagfile)
 			else
 				pcall(vim.fn.delete, tmp)
-				vim.notify("ctags failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				notify("ctags failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			end
 		end)
 	end)
@@ -196,13 +198,13 @@ local function ensure_clone(name, url, cb, ref, sub, sparse)
 	if parent ~= data_root and vim.fn.isdirectory(parent .. "/.git") == 1 then
 		local mb = tonumber((vim.fn.system({ "du", "-sm", parent }) or ""):match("^(%d+)"))
 		if not mb or mb > 1024 then -- unknown size or > 1 GB: too big to delete silently
-			return vim.notify(
+			return notify(
 				("Src: %s is a large old unversioned clone. Remove it to use per-version trees:\n  rm -rf %s")
 					:format(parent, parent),
 				vim.log.levels.ERROR
 			)
 		end
-		vim.notify(("Src: replacing old unversioned %s clone (%d MB) with per-version trees …")
+		notify(("Src: replacing old unversioned %s clone (%d MB) with per-version trees …")
 			:format(vim.fs.basename(parent), mb))
 		vim.fn.delete(parent, "rf")
 	end
@@ -210,9 +212,9 @@ local function ensure_clone(name, url, cb, ref, sub, sparse)
 	-- an E739 traceback instead of a message. Make the PARENT, not data_root,
 	-- so a "<project>/<version>" name does not fail on the missing middle dir.
 	if vim.fn.isdirectory(parent) == 0 and not pcall(vim.fn.mkdir, parent, "p") then
-		return vim.notify("Src: cannot create " .. parent, vim.log.levels.ERROR)
+		return notify("Src: cannot create " .. parent, vim.log.levels.ERROR)
 	end
-	vim.notify("Cloning " .. name .. " source (shallow, first time) …")
+	notify("Cloning " .. name .. " source (shallow, first time) …")
 	local tmp = dir .. ".tmp"
 	local steps
 	if sparse and sparse ~= "" then
@@ -249,7 +251,7 @@ local function ensure_clone(name, url, cb, ref, sub, sparse)
 	vim.system({ "sh", "-c", script }, { text = true, timeout = 900000 }, function(res)
 		vim.schedule(function()
 			if res.code ~= 0 or vim.fn.isdirectory(dir .. "/.git") == 0 then
-				return vim.notify("Source clone failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				return notify("Source clone failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			end
 			cb(dir)
 		end)
@@ -261,7 +263,7 @@ end
 -- kernel); ctags indexes in the background and <C-]> lights up when ready.
 function M.open(name, url, restore_fn, excl, ref, sub, sparse)
 	if not (have("git") and have("ctags")) then
-		return vim.notify("git and ctags are needed for source exploration", vim.log.levels.WARN)
+		return notify("git and ctags are needed for source exploration", vim.log.levels.WARN)
 	end
 	local win = vim.api.nvim_get_current_win()
 	-- Entered from a menu (the version picker's "Explore source", :Src)
@@ -279,13 +281,13 @@ function M.open(name, url, restore_fn, excl, ref, sub, sparse)
 		open_picker(win, dir, dir .. "/.srctags", restore_fn)
 		M._index(name, dir, excl)
 		if vim.uv.fs_stat(dir .. "/.gitmodules") then
-			watch_submodules(dir)
+			M._watch_submodules(dir) -- defined below this function (a local here would be nil)
 			local n = 0
 			for _, sm in ipairs(M.submodules(dir)) do
 				n = n + (sm.fetched and 0 or 1)
 			end
 			if n > 0 then
-				vim.notify(("Src: %d submodule%s not fetched (opening a path inside one fetches it; :SrcSubmodules lists them)")
+				notify(("Src: %d submodule%s not fetched (opening a path inside one fetches it; :SrcSubmodules lists them)")
 					:format(n, n > 1 and "s" or ""))
 			end
 		end
@@ -337,7 +339,7 @@ end
 function M._index(name, dir, excl, cb)
 	if M.tags_stale(dir) then
 		build_tags(dir, excl, function(tagfile)
-			vim.notify("ctags index ready: " .. vim.fs.basename(dir))
+			notify("ctags index ready: " .. vim.fs.basename(dir))
 			if cb then
 				cb(tagfile)
 			end
@@ -393,7 +395,7 @@ function M.fetch_submodules(dir, paths, cb)
 		return cb and cb(true)
 	end
 	local list = vim.tbl_map(function(s) return s.path end, todo)
-	vim.notify("Src: fetching submodule" .. (#todo > 1 and "s " or " ") .. table.concat(list, ", ") .. " (shallow) …")
+	notify("Src: fetching submodule" .. (#todo > 1 and "s " or " ") .. table.concat(list, ", ") .. " (shallow) …")
 	local argv = { "git", "-C", dir, "-c", "protocol.file.allow=always", "submodule", "update", "--init",
 		"--depth", "1", "--filter=blob:none", "--" }
 	vim.list_extend(argv, list)
@@ -403,9 +405,9 @@ function M.fetch_submodules(dir, paths, cb)
 				fetching[s.abs] = nil
 			end
 			if res.code ~= 0 then
-				vim.notify("Src: submodule fetch failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+				notify("Src: submodule fetch failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
 			else
-				vim.notify("Src: fetched " .. table.concat(list, ", "))
+				notify("Src: fetched " .. table.concat(list, ", "))
 				-- the new files need tags (and the database, for C)
 				pcall(vim.fn.delete, dir .. "/.srctags.version")
 			end
@@ -449,7 +451,7 @@ vim.api.nvim_create_user_command("SrcSubmodules", function(o)
 	local cur = vim.api.nvim_buf_get_name(0)
 	local dir = require("config.src_lsp").tree_of(cur ~= "" and cur or (vim.fn.getcwd() .. "/x"))
 	if not dir then
-		return vim.notify("Not in a source tree", vim.log.levels.WARN)
+		return notify("Not in a source tree", vim.log.levels.WARN)
 	end
 	if o.args == "all" then
 		return M.fetch_submodules(dir)
@@ -459,7 +461,7 @@ vim.api.nvim_create_user_command("SrcSubmodules", function(o)
 		rows[#rows + 1] = (s.fetched and "fetched  " or "-        ") .. s.path
 	end
 	if #rows == 0 then
-		return vim.notify("No submodules in " .. dir)
+		return notify("No submodules in " .. dir)
 	end
 	fzf().fzf_exec(rows, {
 		prompt = "submodules (enter fetches)> ",

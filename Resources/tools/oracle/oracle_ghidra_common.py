@@ -7,7 +7,8 @@ javadoc (gradle/root/distribution.gradle createJavadocs) covers exactly the
 modules whose build.gradle applies gradle/javadoc.gradle; javadoc lists
 every public top-level type of their src/main/java (comment or not), so:
   documented  = a public top-level class / interface / enum / record /
-                annotation type of a javadoc'd module (need=def: its class
+                annotation type of a javadoc'd module, outside the
+                createJavadocs.exclude globs its build.gradle sets (need=def: its class
                 page heading or API-index row; api: the exact :DocsSymbol
                 row first)
   source-only = public types of modules the javadoc does not include
@@ -46,13 +47,34 @@ def javadoc_modules(tree):
     return mods
 
 
+def javadoc_excludes(tree):
+    """The `rootProject.createJavadocs.exclude '<glob>'` patterns of every
+    module (Base excludes ghidra/app/plugin/core/**, SoftwareModeling
+    pcodeCPort/** ...)."""
+    pats = []
+    for bg in glob.glob(os.path.join(tree, "Ghidra", "*", "*", "build.gradle")):
+        try:
+            txt = open(bg, errors="replace").read()
+        except OSError:
+            continue
+        pats += re.findall(r"createJavadocs\.exclude\s*\(?\s*['\"]([^'\"]+)['\"]", txt)
+    return pats
+
+
+def excluded(rel_in_src, pats):
+    import fnmatch
+    p = "x/" + rel_in_src
+    return any(fnmatch.fnmatch(p, pat) or fnmatch.fnmatch(rel_in_src, pat.lstrip("*/")) for pat in pats)
+
+
 def extract(tree):
     rows, seen = [], set()
     doc_mods = set(javadoc_modules(tree))
+    pats = javadoc_excludes(tree)
     for src in sorted(glob.glob(os.path.join(tree, "Ghidra", "*", "*", "src", "main", "java"))):
         mod = os.path.dirname(os.path.dirname(os.path.dirname(src)))
-        in_doc = mod in doc_mods
         for f in U.walk(src, (".java",)):
+            in_doc = mod in doc_mods and not excluded(os.path.relpath(f, src), pats)
             try:
                 txt = open(f, errors="replace").read()
             except OSError:

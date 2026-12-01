@@ -51,6 +51,7 @@ hashes of the upstream HTML and our page, so a re-run only redoes what
 changed (resumable: an interrupted run keeps every finished page).
 """
 
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import argparse
 import collections
 import concurrent.futures as cf

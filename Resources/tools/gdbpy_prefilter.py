@@ -4,13 +4,17 @@ run before the `texinfo` prefilter (docsbuild.convert: stdin HTML -> stdout
 HTML, argv[1] = page URL, argv[2] = the version).
 
   examples      Texinfo has no language on @smallexample, so every example
-                is a bare <pre>. Each is classified from its text and becomes
+                is a bare <pre> (an @group example is several adjacent
+                <pre>s: separate fences, ruling 7). Each is classified from its text and becomes
                 <pre><code class="language-X">, the text untouched:
                   console  a GDB session ("(gdb) ..." prompts, a python
                            block typed at the prompt, MI input)
                   python   Python source (it parses, or it is a class/def/
                            import skeleton with "..." placeholders)
                   c / cpp  C or C++ declarations of the inferior program
+                  sh       commands typed at a shell (gdb -help, objcopy ...)
+                  xml      target descriptions, memory maps, their DTDs
+                  scheme   the Guile API's examples
                   text     program output, backtraces, MI records, the
                            disassembler's output, anything else
   definitions   makeinfo 5/6.0 (the release HTML on sourceware) writes a
@@ -29,10 +33,21 @@ HTML, argv[1] = page URL, argv[2] = the version).
   footnotes     makeinfo 5/6.0's <a name="FOOTn"> notes and <sup> references
                 are given the 6.8/7 shape the texinfo prefilter turns into
                 GFM footnotes (the note sat outside the article: a dead link)
+  index5        makeinfo 5/6.0 index letter rows (<th><a name>) get the id
+                on the <th>, so they become the letter headings
+  contents      the Top node's Table of Contents is dropped (ruling 5)
+  bullets       makeinfo 5/6.0 "no-bullet" lists that type their mark ("- ")
+                lose the typed mark (markdown draws the bullet)
+  pre anchors   an anchor inside an example moves before it
+  extent ids    makeinfo 7 sub-section ids (on nested extent boxes) go onto
+                their headings
+  identifiers   a link whose text is a dotted name with underscores
+                (Command.__init__) gets that text as a code span (ruling 13)
   links         in a set rendered from Texinfo (texi2html=, no page online
                 under its base URL) a link to a node outside the set points
                 at the published manual instead, so it opens.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import ast
 import os
 import re
@@ -74,6 +89,16 @@ def classify(text):
         return "console"
     if BACKTRACE.search(body) and BACKTRACE.match(body.lstrip()):
         return "text"
+    if re.match(r"^\s*\$ \S", body):
+        return "console"     # a shell session: "$ gdb --args ls *.c"
+    if re.match(r"^\s*<(?:[!?]|[A-Za-z][\w:-]*[\s>/])", body) and re.search(r"</|/>|<!", body):
+        return "xml"         # target descriptions, memory maps, their DTDs
+    if re.match(r"^\s*(?:scheme@\(|\((?:define|use-modules|let|lambda|display)\b)", body):
+        return "scheme"      # the Guile API's examples
+    if re.match(r"^\s*(?:gdb|gdbserver|gcore|gstack|gdb-add-index|objcopy|objdump|readelf|strip|nm|gcc|cc|"
+                r"make|cd|\./configure|configure|ld|as|eu-\w+|debuginfod\S*|export|env|ulimit)"
+                r"(?: |$)", body) and not GDB_PROMPT.search(body):
+        return "sh"          # commands typed at a shell
     lines = [l for l in body.split("\n") if l.strip()]
     clines = [l for l in lines if C_LINE.match(l)]
     if lines and not PY_HINT.search(body) and len(clines) * 2 >= len(lines):
@@ -189,10 +214,15 @@ def merge_groups(soup):
 
 
 def examples(soup):
-    merge_groups(soup)
+    # (ruling 7: the <pre>s makeinfo splits an @group example into stay
+    # separate fences; merge_groups is kept for reference, not called)
     for pre in soup.find_all("pre"):
-        if pre.find("code") is not None:
+        kids = [k for k in pre.children if not (isinstance(k, NavigableString) and not k.strip())]
+        if len(kids) == 1 and getattr(kids[0], "name", None) == "code" and \
+                any(c.startswith("language-") for c in (kids[0].get("class") or [])):
             continue
+        # (a <pre> holding <code>/<var> pieces, "$<var>packet-data</var>#...",
+        # is one block of its text all the same)
         text = _shown(pre)
         lang = classify(text)
         code = soup.new_tag("code")
@@ -203,15 +233,20 @@ def examples(soup):
 
 
 def set_pages(version):
-    """The node files of the set (its index.tsv), or None."""
+    """The node files of the release's sets (gdb-python-<v>, gdb-manual-<v>
+    index.tsv), or None."""
     root = os.environ.get("NVIM_DOCS_FROZEN") or os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
-    idx = os.path.join(root, "gdb-python-" + version, "index.tsv")
-    try:
-        with open(idx, encoding="utf-8") as fh:
-            return {l.rstrip("\n").split("\t")[-1].rsplit("/", 1)[-1] for l in fh if "\t" in l}
-    except OSError:
-        return None
+    out = set()
+    # the Python API set and the whole manual of the same release (they
+    # share these pages): a node of either is a page of the library
+    for name in ("gdb-python-", "gdb-manual-"):
+        try:
+            with open(os.path.join(root, name + version, "index.tsv"), encoding="utf-8") as fh:
+                out |= {l.rstrip("\n").split("\t")[-1].rsplit("/", 1)[-1] for l in fh if "\t" in l}
+        except OSError:
+            pass
+    return out or None
 
 
 def outside_links(soup, url, version):
@@ -251,13 +286,107 @@ def footnotes5(soup):
         a.string = "(%s)" % sup.get_text(strip=True)
 
 
+IDENT_LINK = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
+
+
+def identifier_links(soup):
+    """Ruling 13: a link whose whole text is a dotted Python name that
+    markdown would have to escape (Command.__init__) shows it as code, so
+    the page and :DocsGrep read `Command.__init__`, not Command.\\_\\_init..."""
+    for a in soup.find_all("a", href=True):
+        if a.find(True) is not None or a.find_parent(["code", "pre", "h1", "h2", "h3", "h4", "h5", "h6"]):
+            continue
+        t = a.get_text()
+        if "_" in t and IDENT_LINK.match(t):
+            code = soup.new_tag("code")
+            code.string = t
+            a.clear()
+            a.append(code)
+
+
+def index5(soup):
+    """makeinfo 5/6.0 index tables name each letter row with
+    <th><a name="Concept-Index_cp_letter-A">A</a></th>; the texinfo
+    prefilter turns a letter row into a heading when the <th> carries the id
+    (6.8/7), so the "Jump to:" strip's links had nothing to land on."""
+    for th in soup.find_all("th"):
+        a = th.find("a", attrs={"name": re.compile(r"_(?:letter|symbol)-")})
+        if a is not None and not th.get("id"):
+            th["id"] = a["name"]
+            a.unwrap()
+
+
+def pre_anchors(soup):
+    """An anchor inside an example (@anchor{A code overlay} in the overlay
+    diagram) cannot be recorded inside a fence: it moves to just before the
+    <pre>, so a link to it lands on the example."""
+    for pre in soup.find_all("pre"):
+        for a in pre.find_all("a"):
+            ident = a.get("id") or a.get("name")
+            if ident and not a.get("href") and not a.get_text(strip=True):
+                a.extract()
+                mark = soup.new_tag("a")
+                mark["id"] = ident
+                pre.insert_before(mark)
+
+
+def extent_ids(soup):
+    """makeinfo 7 gives a node's sub-sections (a @subsubsection with no
+    node of its own) their ids on further <div class="...-level-extent"
+    id=...> boxes, siblings of the node's own; the id goes onto the box's
+    heading (the Table of Contents links to them: DLL-Name-Prefixes)."""
+    boxes = soup.select("div[id][class*=-level-extent]")
+    for box in boxes[1:]:
+        h = box.find(re.compile(r"^h[1-6]$"))
+        if h is None:
+            continue
+        if not h.get("id"):
+            h["id"] = box["id"]
+        elif h["id"] != box["id"]:
+            mark = soup.new_tag("a")
+            mark["id"] = box["id"]
+            h.insert(0, mark)
+        del box["id"]
+
+
+def no_bullet_marks(soup):
+    """makeinfo 5/6.0 writes @itemize @minus (or @bullet) as
+    <ul class="no-bullet"> with the mark as text ("<li>- x0 through x30");
+    a markdown list draws its own bullet, so the typed mark goes (else the
+    page read "- \\- x0")."""
+    for ul in soup.find_all("ul", class_="no-bullet"):
+        for li in ul.find_all("li", recursive=False):
+            first = li.contents[0] if li.contents else None
+            if isinstance(first, NavigableString):
+                m = re.match(r"^(\s*)(?:-|\u2022|\*)\s", str(first))
+                if m:
+                    first.replace_with(NavigableString(str(first)[m.end():]))
+
+
+def top_contents(soup):
+    """The Top node's Table of Contents (and short contents) is the
+    manual's own in-article table of contents (ruling 5): the set's chapter
+    and node pickers and <leader>fs are that."""
+    for box in soup.select("div.contents, div.region-contents, div.shortcontents, div.region-shortcontents, "
+                           "div.shortcontents-heading"):
+        box.decompose()
+    for h in soup.select("h2.contents-heading, h2.shortcontents-heading"):
+        h.decompose()
+
+
 def main():
     url = sys.argv[1] if len(sys.argv) > 1 else ""
     version = sys.argv[2] if len(sys.argv) > 2 else ""
     soup = BeautifulSoup(sys.stdin.read(), "lxml")
     mark_definitions(soup)
     footnotes5(soup)
+    index5(soup)
+    no_bullet_marks(soup)
+    top_contents(soup)
+    pre_anchors(soup)
+    extent_ids(soup)
     cplusplus(soup)
+    identifier_links(soup)
     examples(soup)
     if version:
         outside_links(soup, url, version)

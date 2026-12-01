@@ -2,6 +2,9 @@
 Rustonomicon and the Cargo Book at the commits rust 1.100.1 pins as
 submodules (book 1500248d, nomicon 5791ca9f, cargo 3acc79c0), and of the
 Async Book (master), from each book's own src/SUMMARY.md.
+Source-derived: the four SUMMARY.md files in the fetched tree are byte-equal
+to the books' own src/SUMMARY.md at those commits (cargo: doc/book/src/
+SUMMARY.md at 3acc79c0; checked 2026-12-01 against raw.githubusercontent).
 Each chapter title must be the first :DocsFile rust-books row (file) and
 its heading must be found by :DocsGrep rust-books (need=def).
 """

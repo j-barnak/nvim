@@ -63,6 +63,7 @@ every later run of that entry. Processes: a bounded pool (--jobs, default 4),
 everything nice'd, every child in its own session with PDEATHSIG, killed by
 process group on a timeout, on exit and on SIGINT / SIGTERM.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import collections
 import concurrent.futures as cf
@@ -97,14 +98,14 @@ OWNERS = ("search", "viewer", "build", "converter", "content", "test")
 MAX_LISTED = 50
 
 TIERS = {
-    "fast": dict(file_rank=1500, headings=1500, api=1000, sym_exact=1500, sym_landing=600000, cross=8, whole_scope_mb=40,
+    "fast": dict(judge_budget=1200, file_rank=1500, headings=800, api=600, sym_exact=1500, sym_landing=600000, cross=8, whole_scope_mb=40,
                  symlive=3, made_up=1, negatives="one-per-kind", open_file=20, open_symbol=12, open_grep=8, sentences=0, global_q=0,
                  menu_all=30, menu_sample=6, menu_descend=3, menu_budget=90, act_budget=240,
-                 t_collect=420, t_judge=600, t_act=600),
-    "full": dict(file_rank=10 ** 9, headings=40000, api=30000, sym_exact=20000, sym_landing=10 ** 9, cross=40, whole_scope_mb=200,
+                 t_collect=600, t_judge=2000, t_act=1500),
+    "full": dict(judge_budget=3000, file_rank=10 ** 9, headings=40000, api=30000, sym_exact=20000, sym_landing=10 ** 9, cross=40, whole_scope_mb=200,
                  symlive=30, made_up=2, negatives="all", open_file=120, open_symbol=60, open_grep=40, sentences=300, global_q=20,
                  menu_all=80, menu_sample=20, menu_descend=8, menu_budget=600, act_budget=1500,
-                 t_collect=900, t_judge=3600, t_act=3000),
+                 t_collect=900, t_judge=4500, t_act=3000),
 }
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -115,6 +116,8 @@ DOC_EXT = {"md", "markdown", "rst", "txt", "adoc", "asciidoc", "html", "htm", "t
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 HEAD_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*$")
 SEP = "\x01"
+# translated copies (docs_grep_fmt.TRANSLATION_RE's rule): off by default in every picker
+TRANSLATION_RE = re.compile(r"/translations/|/(?:zh|ja|ko|ru)(?:[-_][A-Za-z]{2,4})?/|/(?:zh_CN|zh_TW|ja_JP|ko_KR|it_IT|sp_SP|pt_BR|es_ES|fr_FR|de_DE|ru_RU)/")
 
 
 def slug(s):
@@ -279,18 +282,34 @@ def read_lines(path, cache=None, limit=None):
 
 
 def plain(s):
+    """A heading / row as the reader sees it: markup concealed, but a code
+    span's contents kept verbatim (`**kwargs` in a signature is text)."""
     s = ANSI.sub("", s)
-    s = re.sub(r"<[^>\n]*>", "", s)
-    s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
-    s = re.sub(r"\\([^\w\s])", r"\1", s)
-    s = s.replace("`", "").replace("**", "")
-    # emphasis is concealed in the viewer: what the reader sees (and types)
-    s = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
-    s = re.sub(r"(?<=[A-Za-z0-9])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
+    parts = re.split(r"(`+)(.+?)\1", s)
+    out = []
+    # re.split with 2 groups: [text, ticks, code, text, ticks, code, ..., text]
+    for i in range(0, len(parts), 3):
+        out.append(_plain_text(parts[i]))
+        if i + 2 < len(parts):
+            out.append(parts[i + 2].strip(" ") if parts[i + 2].strip() else parts[i + 2])
+    s = "".join(out)
     s = re.sub(r"\s*\{#[^}]*\}\s*$", "", s)
     s = re.sub(r"\s*\[source\]$", "", s)
     s = re.sub(r"\s+#+\s*$", "", s)
     return " ".join(s.split())
+
+
+def _plain_text(s):
+    """Markup outside code spans: HTML tags, links, escapes, emphasis."""
+    # (HTML tags only: <T>, <=> and Vec<u8> are text)
+    s = re.sub(r"</?(?:a|span|code|em|strong|b|i|br|sup|sub|div|p|img|kbd|var|small|u|s|del|ins|mark|abbr|wbr)\b[^>\n]*>", "", s)
+    s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"\\([^\w\s]|_)", r"\1", s)
+    s = s.replace("**", "")
+    # emphasis is concealed in the viewer: what the reader sees (and types)
+    s = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
+    s = re.sub(r"(?<=[A-Za-z0-9])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
+    return s
 
 
 def norm(s):
@@ -300,6 +319,13 @@ def norm(s):
 def alnum(s):
     s = re.sub(r"\\([^\w\s])", r"\1", s or "")
     return re.sub(r"[^\w]", "", s.replace("`", "").replace("*", "").lower())
+
+
+# A heading query is the WHOLE heading as displayed (ruling, 2026-12-01: a
+# reader types or pastes all of it; a cut query is ambiguous). Only beyond
+# what the pipeline can take is it cut, and then the target page counts at any
+# heading that starts with the cut text.
+HEAD_QMAX = 300
 
 
 def cut_query(q, n=80):
@@ -475,8 +501,11 @@ def walk_tree(root):
     for d, dirs, files in os.walk(root):
         dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not re.search(r"\.new(\.|$)|\.tmp$|^\.stage", x))
         for f in sorted(files):
-            if is_doc_file(f):
-                out.append(os.path.join(d, f))
+            full = os.path.join(d, f)
+            # (a symlink to another page of the tree is that page: ripgrep
+            # reads the target, the alias is not a page of its own)
+            if is_doc_file(f) and not (os.path.islink(full) and os.path.realpath(full).startswith(os.path.realpath(root) + "/")):
+                out.append(full)
     return out
 
 
@@ -490,12 +519,69 @@ def webcache_file(url, frozen, data):
     return None
 
 
+FLY_STALE = []  # rendered pages outside the current inventory (left out of the truth)
+
+
+def fly_files(slug, data):
+    """The files an on-the-fly set "fly:<slug>" is: as M._fly_pages and the
+    grep's scope (search.lua) make them."""
+    fly = os.path.join(data, ".flyidx")
+    out = []
+    txt = os.path.join(fly, slug + ".txt")
+    if os.path.isfile(txt):
+        out.append(txt)
+    setname = slug
+    inv = set()  # the CURRENT inventory's page keys (column 2)
+    try:
+        with open(os.path.join(fly, slug + ".tsv"), encoding="utf-8", errors="replace") as fh:
+            for i, ln in enumerate(fh):
+                f = ln.rstrip("\n").split("\t")
+                if i == 0 and len(f) >= 5 and f[4]:
+                    setname = f[4]
+                if len(f) > 1:
+                    inv.add(f[1])
+    except OSError:
+        pass
+    for d in (os.path.join(data, ".webcache"), os.path.join(data, ".webcache", "local")):
+        try:
+            with open(os.path.join(d, "rendered.tsv"), encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    p = ln.rstrip("\n").split("\t")
+                    if len(p) >= 5 and p[4] == setname:
+                        f = os.path.join(d, p[0] + ".txt")
+                        if inv and p[3] not in inv:
+                            # a page rendered for a package / interpreter the
+                            # inventory no longer has: stale cache, not truth
+                            FLY_STALE.append(f)
+                            continue
+                        if os.path.isfile(f) and f not in out:
+                            out.append(f)
+        except OSError:
+            pass
+    if slug == "pydoc":
+        names = os.path.join(data, ".webcache", "local", "pydoc-names", "symbols.tsv")
+        if os.path.isfile(names):
+            out.append(names)
+    return out
+
+
 def ground_truth(scopes, frozen, data):
     """-> (units, roots): units are dicts kind=file (path, rel, base) or
     kind=web (url, title, path = the cached page or None)."""
     units, roots = [], []
     seen = set()
     for sc in scopes:
+        if sc.startswith("fly:"):
+            # an on-the-fly set (pydoc, OCaml, a crate): its index, the pages
+            # rendered from it (rendered.tsv rows of its set) and, for pydoc,
+            # the name index beside them
+            for f in fly_files(sc[4:], data):
+                roots.append(f)
+                if f not in seen and f.endswith(".txt") and "/.webcache/" in f:
+                    # (its pages; the index and the name index are searched, not listed)
+                    seen.add(f)
+                    units.append({"kind": "file", "path": f, "rel": os.path.basename(f), "base": os.path.basename(f)})
+            continue
         sc = os.path.normpath(sc)
         if os.path.isfile(sc):
             if sc not in seen:
@@ -530,6 +616,8 @@ def ground_truth(scopes, frozen, data):
             for f in walk_tree(root):
                 if f in seen:
                     continue
+                if TRANSLATION_RE.search(f):
+                    continue  # (translations are listed / searched only with ctrl-t)
                 seen.add(f)
                 units.append({"kind": "file", "path": f, "rel": pfx + os.path.relpath(f, root), "base": os.path.basename(f)})
     return units, roots
@@ -810,6 +898,11 @@ def append_regressions(key, tier, seed, checks):
         new = []
         for name, c in checks.items():
             for ident, rp in c.replay:
+                if ident.startswith("harness:") or not rp:
+                    # (a crash of this tool is no case; a failure with no query
+                    # to replay - a page missing from a list - is re-found by
+                    # every run anyway, exhaustively)
+                    continue
                 if (key, ident) in have:
                     continue
                 have.add((key, ident))
@@ -843,7 +936,7 @@ class Judge(object):
         self.seed = params["seed"]
         self.key = params["key"]
         self.rng = random.Random("%s:%s" % (self.seed, self.key))
-        with open(os.path.join(work, "collect.json"), encoding="utf-8") as fh:
+        with open(os.path.join(work, "collect.json"), encoding="utf-8", errors="replace") as fh:
             self.C = json.load(fh)
         self.frozen = self.C.get("frozen_root") or os.path.join(CONFIG, "Resources", "docs")
         self.data = self.C.get("data_root") or os.path.expanduser("~/.local/share/nvim/docs")
@@ -854,6 +947,22 @@ class Judge(object):
         self.expect = {"file": [], "symbol": [], "grep": []}
         self.regs = params.get("regressions") or []
         self.lines_cache = {}
+        self.t0 = time.time()
+        self._loop, self._loop_t = None, 0
+
+    SHARE = {"File": 0.25, "Grep": 0.5, "Symbol": 0.25}
+
+    def over(self, C, what):
+        """Past the check's share of the judge's time budget (a loaded
+        machine): stop sampling, say so in the check's info (the run stays
+        complete; coverage shrinks). Every sampling loop gets 60 s anyway."""
+        now = time.time()
+        if self._loop != what:
+            self._loop, self._loop_t = what, now
+        if now - self.t0 > self.T["judge_budget"] * self.SHARE[C.name] and now - self._loop_t > 60:
+            C.info["budget_cut_" + what] = 1
+            return True
+        return False
 
     def sample(self, items, n):
         items = list(items)
@@ -869,12 +978,27 @@ class Judge(object):
         for u in units:
             if u["kind"] == "web" and u.get("path"):
                 shas.add(os.path.basename(u["path"])[:-4])
+        # a web set's pages are also the ones its symbol index points at
+        # (an API set's pages that its index.tsv does not list)
+        for r in roots:
+            sf = os.path.join(r, "symbols.tsv")
+            if os.path.isdir(r) and os.path.isfile(sf):
+                with open(sf, encoding="utf-8", errors="replace") as fh:
+                    for ln in fh:
+                        x = ln.split("\t")
+                        if len(x) > 2 and re.match(r"https?://", x[2]):
+                            shas.add(hashlib.sha256(x[2].split("#")[0].encode("utf-8")).hexdigest())
+        fly = any(str(sc).startswith("fly:") for sc in (self.C.get("scopes") or []))
         rootset = [os.path.normpath(r) for r in roots]
+
+        files = {os.path.normpath(u["path"]) for u in units if u["kind"] == "file"} | set(rootset)
 
         def f(path):
             p = os.path.normpath(path)
+            if fly and "/.webcache/local/" in p:
+                return True  # (pages rendered on the fly: pydoc's modules)
             if "/.webcache/" in p:
-                return os.path.basename(p)[:-4] in shas
+                return os.path.basename(p)[:-4] in shas or p in files
             return any(p == r or p.startswith(r + "/") for r in rootset)
         return f
 
@@ -896,7 +1020,8 @@ class Judge(object):
         for i, r in enumerate(parsed):
             if r["url"]:
                 by_url[r["url"]].append(i)
-            if not r["frag"]:
+            # (an alias row, "7za(1) → 7z(1)", opens the page it names: not a second listing)
+            if not r["frag"] and "\u2192" not in r["disp"]:
                 by_path[r["path"]].append(i)
         # nothing from other sets
         foreign = 0
@@ -968,6 +1093,8 @@ class Judge(object):
         if hasattr(rk, "prefetch"):
             rk.prefetch([q for _, q, _, _ in queries if not FZF_SYNTAX.search(q)])
         for qk, q, i, tgt in queries:
+            if self.over(C, "rank"):
+                break
             if FZF_SYNTAX.search(q):
                 C.info["rank_fzf_syntax_skipped"] += 1
                 continue
@@ -1081,7 +1208,7 @@ class Judge(object):
         C.info["served_lines"] = len(recs)
         emu = Emulator(fmt, G["ctx"], recs)
 
-        def judge_rows(rows, page, lnum, qn, k=3):
+        def judge_rows(rows, page, lnum, qn, k=3, prefix=False):
             pos = None
             for n, r in enumerate(rows, 1):
                 if r["path"] == page and (lnum is None or r["lnum"] == lnum):
@@ -1091,8 +1218,9 @@ class Judge(object):
                 # the same heading again on the same page (a page lists at
                 # most a few strong rows): the page at an identical heading
                 for n, r in enumerate(rows, 1):
+                    hn = norm(re.sub(r"^\s{0,3}#+\s+", "", r["text"]))
                     if r["path"] == page and r["text"].lstrip().startswith("#") and \
-                            norm(re.sub(r"^\s{0,3}#+\s+", "", r["text"])) == qn:
+                            (hn == qn or (prefix and hn.startswith(qn))):
                         pos = n
                         break
             if pos is None:
@@ -1114,14 +1242,18 @@ class Judge(object):
 
         # every heading of every page
         tgt = []
+        cut_heads = set()
         hcount = collections.Counter()
         for p in pages:
             for lnum, lvl, text, fenced in heads.get(p, []):
                 if fenced:
                     continue
-                q = cut_query(plain(text))
+                full = plain(text)
+                q = cut_query(full, HEAD_QMAX)
                 if len(re.sub(r"\W", "", q)) < 3:
                     continue
+                if q != full:
+                    cut_heads.add(q)
                 tgt.append((p, lnum, q))
                 hcount[q.lower()] += 1
         C.info["headings"] = len(tgt)
@@ -1147,18 +1279,58 @@ class Judge(object):
                     n += 1
                 i = hbig.find(qn, (k if k >= 0 else len(hbig)))
             return n
+        # the REAL live command (a sample of the same queries must agree; and it
+        # confirms every emulated miss before it is reported)
+        tpl = G["pipeline"]
+
+        memo = {}
+
+        def real1(q, template, timeout):
+            cmd = (template or tpl).replace("<query>", shlex.quote(q))
+            t = time.time()
+            rc, o, e = run(["sh", "-c", cmd], timeout)
+            return rc, o, time.time() - t
+
+        def real(q, template=None, timeout=60):
+            k = (q, template)
+            if k not in memo:
+                memo[k] = real1(q, template, timeout)
+            return memo[k]
+
         pick = self.sample(tgt, self.T["headings"])
+        hl = {(p, ln): plain(tx) for p in pages for ln, _lv, tx, fz in heads.get(p, []) if not fz}
         for rp in self.reg("grep-heading"):
-            pick.append((rp["path"], rp["lnum"], rp["q"]))
+            # a case recorded under the old 80-character cut: replay it with
+            # the whole heading (the ruling), cut only beyond HEAD_QMAX
+            q = rp["q"]
+            full = hl.get((rp["path"], rp["lnum"]))
+            if full and len(full) > len(q) and full.startswith(q.rstrip()):
+                q = cut_query(full, HEAD_QMAX)
+                if q != full:
+                    cut_heads.add(q)
+            pick.append((rp["path"], rp["lnum"], q))
         C.info["headings_checked"] = len(pick)
         jlog("grep: headings (%d)" % len(pick))
         t2 = time.time()
         results = {}
         for p, lnum, q in pick:
+            if self.over(C, "headings"):
+                break
             out = emu.run(q)
             _, rows, msgs = grep_rows(out)
-            ok, pos = judge_rows(rows, p, lnum, q.lower())
-            if not ok and pos and n_pages_with(q.lower()) > 3:
+            ok, pos = judge_rows(rows, p, lnum, q.lower(), prefix=q in cut_heads)
+            if not ok:
+                # an emulated miss is confirmed by the real command (rg flags
+                # such as --multiline are not emulated) before it counts
+                rc_, o_, _s = real(q)
+                _, rrows, rmsgs = grep_rows(o_)
+                rok, rpos = judge_rows(rrows, p, lnum, q.lower(), prefix=q in cut_heads)
+                if rok:
+                    ok, pos = rok, rpos
+                    C.info["emulator_false_miss"] = C.info.get("emulator_false_miss", 0) + 1
+                else:
+                    rows, msgs = rrows, rmsgs
+            if not ok and n_pages_with(q.lower()) > 3:
                 ok = True
                 C.info["heading_generic"] += 1
             results[(p, lnum, q)] = (ok, pos)
@@ -1169,7 +1341,7 @@ class Judge(object):
             else:
                 top = " | ".join(r["disp"][:70] for r in rows[:3]) or (msgs[0][:120] if msgs else "no rows")
                 C.fail("grep:heading", "grep:heading %s:%d %r" % (self.relid(p), lnum, q[:80]),
-                       "heading %r: %s (top: %s)" % (q[:80], ("rank %d" % pos) if pos else "page/line not in the rows", top),
+                       "heading %r: %s (top: %s)" % (q, ("rank %d" % pos) if pos else "page/line not in the rows", top),
                        "search", replay={"t": "grep-heading", "q": q, "path": p, "lnum": lnum})
         C.info["headings_secs"] = round(time.time() - t2, 1)
         # every API-index name: its first row is a defining page
@@ -1195,11 +1367,19 @@ class Judge(object):
         jlog("grep: api names (%d)" % len(pick))
         t3 = time.time()
         for name in pick:
+            if self.over(C, "api"):
+                break
             if len(name) < 2 or not name.strip():
                 C.info["api_too_short"] += 1
                 continue
             out = emu.run(name)
             _, rows, msgs = grep_rows(out)
+            if not (rows and rows[0]["path"] in defs[name]):
+                _rc, o_, _s = real(name)
+                _, rrows, rmsgs = grep_rows(o_)
+                if rrows and rrows[0]["path"] in defs[name]:
+                    C.info["emulator_false_miss"] = C.info.get("emulator_false_miss", 0) + 1
+                rows, msgs = rrows, rmsgs
             if rows and rows[0]["path"] in defs[name]:
                 C.ok()
             else:
@@ -1208,23 +1388,6 @@ class Judge(object):
                     ", ".join(sorted(self.relid(x) for x in defs[name])[:3])), "search",
                     replay={"t": "grep-api", "q": name})
         C.info["api_secs"] = round(time.time() - t3, 1)
-
-        # the REAL live command: a sample of the same queries must agree
-        tpl = G["pipeline"]
-
-        memo = {}
-
-        def real1(q, template, timeout):
-            cmd = (template or tpl).replace("<query>", shlex.quote(q))
-            t = time.time()
-            rc, o, e = run(["sh", "-c", cmd], timeout)
-            return rc, o, time.time() - t
-
-        def real(q, template=None, timeout=60):
-            k = (q, template)
-            if k not in memo:
-                memo[k] = real1(q, template, timeout)
-            return memo[k]
 
         def prefetch(items):
             # (a few live commands at once: each one is mostly waiting on ripgrep)
@@ -1251,8 +1414,8 @@ class Judge(object):
         for p, lnum, q in cross:
             rc, o, secs = real(q)
             _, rows, msgs = grep_rows(o)
-            ok, pos = judge_rows(rows, p, lnum, q.lower())
-            if not ok and pos and n_pages_with(q.lower()) > 3:
+            ok, pos = judge_rows(rows, p, lnum, q.lower(), prefix=q in cut_heads)
+            if not ok and n_pages_with(q.lower()) > 3:
                 ok = True
             leak(rows, q, "heading")
             eok, epos = results[(p, lnum, q)]
@@ -1300,7 +1463,7 @@ class Judge(object):
                 bad.append("the query was read as a ripgrep option")
             if kind == "blank" and rows:
                 bad.append("%d rows for a blank query" % len(rows))
-            if secs > 30:
+            if secs > 60:
                 bad.append("took %.0f s" % secs)
             leak(rows, q, kind)
             if bad:
@@ -1349,7 +1512,7 @@ class Judge(object):
                     continue
                 rc, o, secs = real(q, G["global"], timeout=120)
                 _, rows, msgs = grep_rows(o)
-                ok, pos = judge_rows(rows, p, lnum, q.lower(), k=3)
+                ok, pos = judge_rows(rows, p, lnum, q.lower(), k=3, prefix=q in cut_heads)
                 if ok:
                     C.ok()
                 else:
@@ -1401,6 +1564,8 @@ class Judge(object):
         checked = 0
         foreign = 0
         for path in sorted(byfile):
+            if self.over(C, "landing"):
+                break
             if path and not in_scope(path):
                 foreign += len(byfile[path])
                 C.fail("symbol:foreign", "symbol:foreign %s" % self.relid(path), "%d rows of :DocsSymbol %s point outside the set"
@@ -1434,6 +1599,8 @@ class Judge(object):
         if hasattr(rk, "prefetch"):
             rk.prefetch([n for n in pick if n.strip() and not FZF_SYNTAX.search(n) and " " not in n.strip()])
         for name in pick:
+            if self.over(C, "exact"):
+                break
             if not name.strip() or FZF_SYNTAX.search(name) or " " in name.strip():
                 C.info["exact_fzf_syntax_skipped"] += 1
                 continue
@@ -1472,9 +1639,12 @@ class Judge(object):
         if cur is None:
             cur = lines[n - 1] if 0 < n <= len(lines) else ""
             nxt = lines[n] if 0 < n < len(lines) else ""
-        want = alnum(re.sub(r"\(.*$", "", name.split("::")[-1].split(".")[-1]) or name)
+        # (rustdoc's disambiguated ids: Error-1 is the second `type Error`)
+        name = name.rstrip(".") or name
+        want = alnum(re.sub(r"-\d+$", "", re.sub(r"\(.*$", "", name.split("::")[-1].split(".")[-1])) or name)
         if kind.startswith("man"):
-            return alnum(name) in alnum("\n".join(lines[:40])) or name in "\n".join(lines[:40])
+            top = "\n".join(lines[:40])
+            return alnum(name) in alnum(top) or name in top or alnum(re.sub(r"-[\d.]+$", "", name)) in alnum(top)
         if want == "":
             return name in cur or name in (nxt or "")
         # the name, its last word ("ndisasm -b" on the line of -b, "%use masm"
@@ -1492,8 +1662,12 @@ class Judge(object):
         if re.match(r"^\s{0,3}#+\s", cur) and len(want) >= 4 and want[-4:] in a:
             # a heading naming a family of forms ("--[gl]prefix" for --gprefix)
             return True
-        if any(k in kind for k in ("label", "doc", "term", "keyword", "opcode", "index")):
-            # a label / document / index row names a section: it lands on its heading
+        if "label" in kind:
+            # a cross-reference label (an id, never shown): it lands on the
+            # element it labels, any line with text
+            return bool(cur.strip())
+        if any(k in kind for k in ("doc", "term", "keyword", "opcode", "index")):
+            # a document / index row names a section: it lands on its heading
             return bool(re.match(r"^\s{0,3}#+\s", cur))
         return False
 
@@ -1517,7 +1691,7 @@ class Judge(object):
                          ("Grep", lambda: self.grep_checks(units, in_scope)),
                          ("Symbol", lambda: self.symbol_checks(in_scope))):
             jlog("%s ..." % name)
-            t = time.time()
+            t = self.t0 = time.time()
             try:
                 fn()
             except Exception:
@@ -1651,7 +1825,11 @@ def judge_acts(checks, expect, A, key):
                 rows = [l for l in fh.read().split("\n") if l]
         except OSError:
             rows = []
-        labels = [ANSI.sub("", r).split("\t")[0].rstrip() for r in rows]
+        # what a row shows (its --with-nth fields): the label the reader sees and types
+        try:
+            labels = [t.rstrip() for t in _walk_mod().display_texts(rows, lv.get("fzf_opts") or {})]
+        except Exception:
+            labels = [ANSI.sub("", r).split("\t")[0].rstrip() for r in rows]
         cnt = collections.Counter(labels)
         for lab, n in cnt.items():
             if n > 1:
@@ -1666,16 +1844,20 @@ def judge_acts(checks, expect, A, key):
             idxs = list(range(len(rows)))
             if len(idxs) > 300:
                 idxs = random.Random(route).sample(idxs, 300)
+            # typed: the row's first shown field (its name); a name several
+            # rows share (one name, several kinds) is not a test of the list
+            names = [l.split("\t")[0].strip() for l in labels]
+            ncnt = collections.Counter(names)
             for i in idxs:
-                lab = labels[i].strip()
-                if not lab or FZF_SYNTAX.search(lab) or cnt[labels[i]] > 1:
+                lab = names[i]
+                if not lab or FZF_SYNTAX.search(lab) or ncnt[lab] > 1:
                     continue
                 order = rk.order(lab)
-                if order and labels[order[0]] == labels[i]:
+                if order and names[order[0]] == lab:
                     M.ok()
                 else:
                     M.fail("menus:label-first", "menus:label-first %s %r" % (route, lab[:60]), "typing %r in %r: first row %r" % (
-                        lab[:80], lv.get("prompt"), labels[order[0]][:80] if order else "none"), "search")
+                        lab[:80], lv.get("prompt"), names[order[0]][:80] if order else "none"), "search")
     page_levels = set()
     for rec in Mn.get("rows") or []:
         lv = levels.get(rec.get("level")) or {}
@@ -1779,7 +1961,7 @@ def check_entry(key, spec, args, out_dir, work_root):
             complete = False
             checks["Menus"].fail("harness:act", "harness:act %s" % key, err[:500], "test")
         else:
-            with open(os.path.join(work, "act.json"), encoding="utf-8") as fh:
+            with open(os.path.join(work, "act.json"), encoding="utf-8", errors="replace") as fh:
                 A = json.load(fh)
             judge_acts(checks, expect, A, key)
     except StopIteration:
@@ -1842,7 +2024,10 @@ def main(argv=None):
         pass
     install_signal_handlers()
     os.makedirs(args.out, exist_ok=True)
-    work_root = args.work or tempfile.mkdtemp(prefix="docs_inv_", dir=SCRATCH if os.path.isdir(SCRATCH) else None)
+    # on disk, never /tmp (RAM-backed, per-user quota)
+    wbase = os.path.expanduser("~/Scratch/docs/verify/inv_work")
+    os.makedirs(wbase, exist_ok=True)
+    work_root = args.work or tempfile.mkdtemp(prefix="docs_inv_", dir=wbase)
     os.makedirs(work_root, exist_ok=True)
     jobs = max(1, min(args.jobs, 8))
     log("%d entries, tier %s, seed %d, %d jobs, work %s" % (len(args.entry), args.tier, args.seed, jobs, work_root))

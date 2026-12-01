@@ -44,6 +44,10 @@ local function sh_lines(cmd)
 	local out = vim.fn.tempname()
 	os.execute(cmd .. " > " .. vim.fn.shellescape(out))
 	local f = io.open(out, "r")
+	-- Unlink at once: the open handle stays readable, and a caller that stops
+	-- iterating early (break on the first hit) no longer leaves the file behind
+	-- (800 such queries filled /tmp, a RAM-backed tmpfs, with 7.2 GB).
+	os.remove(out)
 	if not f then
 		return function() return nil end
 	end
@@ -51,7 +55,6 @@ local function sh_lines(cmd)
 		local line = f:read("*l")
 		if line == nil then
 			f:close()
-			os.remove(out)
 		end
 		return line
 	end
@@ -306,6 +309,18 @@ local function audit_frozen(set, symf)
 		-- meaningful text search; its anchor landing in the page is the proof.
 		if page(r):find(short, 1, true) or (#short <= 2 and r.line > 1) then
 			inpage[r] = true
+		elseif r.kind:match(":command$") and r.sym:find(" ", 1, true) then
+			-- a subcommand documented under its prefix's entry (GDB's
+			-- "catch exec" is the item "exec" under "catch event"): every
+			-- word of it is on the page
+			local all = true
+			for w in r.sym:lower():gmatch("%S+") do
+				if not page(r):find(w, 1, true) then
+					all = false
+					break
+				end
+			end
+			inpage[r] = all
 		end
 		-- A name expanded from a pattern the page writes (NASM's JNE from the
 		-- `Jcc` family row): its kind names the family, e.g. "nasm:insn-cc(Jcc)",

@@ -42,10 +42,12 @@ its --listen socket (test_navigation.Pane's helper). Every wait is bounded.
 
 Result: <out>/<slug>.json, column "UI" (docs_check_common.py).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -69,6 +71,21 @@ SERVERS = set()
 _SLOCK = threading.Lock()
 
 
+def UI_TMP():
+    """Short-lived files of a run (sockets, stubs, scratch files): on disk, not
+    in RAM-backed /tmp (DOCS_UI_TMP, default ~/Scratch/docs/sweep/t)."""
+    d = os.environ.get("DOCS_UI_TMP") or os.path.expanduser("~/Scratch/docs/sweep/t")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def p_is_dir(d):
+    return os.path.isdir(d)
+
+
 def server_socket(name):
     return os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp", "tmux-%d" % os.getuid(), name)
 
@@ -89,6 +106,14 @@ def kill_servers():
         names = list(SERVERS)
     for s in names:
         kill_server(s)
+    # any server of this process (one being started while we stop included)
+    d = os.path.dirname(server_socket("x"))
+    try:
+        for x in os.listdir(d):
+            if x.startswith("docsui-%d-" % os.getpid()):
+                kill_server(x)
+    except OSError:
+        pass
 
 
 K.CLEANUPS.append(kill_servers)
@@ -97,7 +122,7 @@ K.CLEANUPS.append(kill_servers)
 class PrivPane(tn.Pane):
     """test_navigation.Pane on a private tmux server (`tmux -L`)."""
 
-    def __init__(self, tag, tmp, width=220, height=55):
+    def __init__(self, tag, tmp, width=220, height=55, env=None):
         with _NLOCK:
             _N[0] += 1
             n = _N[0]
@@ -110,7 +135,26 @@ class PrivPane(tn.Pane):
                 fh.write(tn.HELPER)
         with _SLOCK:
             SERVERS.add(self.server)
-        cmd = "env -u DISPLAY -u WAYLAND_DISPLAY BROWSER=true nice -n 10 nvim --listen %s; echo NVIM-EXITED; sleep 600" % self.sock
+        # nothing may open on the owner's desktop: no DISPLAY, a BROWSER that
+        # does nothing, xdg-open & co. stubbed first on PATH, vim.ui.open stubbed
+        stub = os.path.join(tmp, "stubbin")
+        os.makedirs(stub, exist_ok=True)
+        self.opened_log = os.path.join(tmp, "opened.log")
+        for exe in ("xdg-open", "gio", "open", "sensible-browser", "x-www-browser", "firefox", "evince", "zathura",
+                    "okular", "eog", "display", "feh", "wslview"):
+            f = os.path.join(stub, exe)
+            with open(f, "w") as fh:
+                fh.write("#!/bin/sh\necho \"%s $*\" >> %s\nexit 0\n" % (exe, shlex.quote(self.opened_log)))
+            os.chmod(f, 0o755)
+        e = dict(env or {})
+        e["PATH"] = stub + ":" + e.get("PATH", os.environ.get("PATH", ""))
+        envs = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in sorted(e.items()))
+        uiopen = ("lua vim.ui.open = function(p) local f = io.open(%s, 'a'); if f then f:write('vim.ui.open ' .. "
+                  "tostring(p) .. '\\n'); f:close() end; return { wait = function() return { code = 0 } end }, nil end"
+                  % json.dumps(self.opened_log))
+        cmd = ("env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS BROWSER=true %s %s nvim --cmd %s --listen %s; "
+               "echo NVIM-EXITED; sleep 600" % (envs, " ".join(K.LAUNCH), shlex.quote(uiopen), self.sock))
+        K.wait_mem(3072, "nvim in tmux")
         subprocess.run(["tmux", "-L", self.server, "-f", "/dev/null", "new-session", "-d", "-s", self.name,
                         "-x", str(width), "-y", str(height), "-c", os.path.expanduser("~"), cmd], check=True)
         t0 = time.monotonic()
@@ -573,8 +617,7 @@ def src_checks(c, tmp):
 def check_entry(key, args, col, deadline):
     rnd = random.Random("%s:%s" % (args.seed, key))
     # a short directory: the nvim --listen socket path must fit in sun_path (108 bytes)
-    tmp = tempfile.mkdtemp(prefix="dui", dir=os.environ.get("XDG_RUNTIME_DIR") if os.path.isdir(
-        os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent") else None)
+    tmp = tempfile.mkdtemp(prefix="dui", dir=UI_TMP() if p_is_dir(UI_TMP()) else None)
     title = book_title(key)
     p = PrivPane(key, tmp)
     c = Ctx(key, col, p, deadline)
@@ -695,7 +738,32 @@ def check_entry(key, args, col, deadline):
 
 def main(argv=None):
     ap = K.base_args("Real-terminal :Docs smoke checks per entry (tmux)", jobs=3, timeout=1100)
+    for a in ap._actions:
+        if a.dest == "entry":
+            a.required = False
+    ap.add_argument("--entries", help="comma list: the error SWEEP (docs_ui_sweep.py) of these entries, one at a time")
+    ap.add_argument("--venv", nargs="?", const=os.path.join(DV.SCRATCH, "plainvenv"), default=None,
+                    help="sweep with this venv first on PATH and VIRTUAL_ENV set (default <scratch>/plainvenv)")
+    ap.add_argument("--allow-clone", action="store_true", help="sweep: Explore source may clone a tree not on disk")
     args = ap.parse_args(argv)
+    if args.entries:
+        import docs_ui_sweep as SW
+        args.entry = [x.strip() for x in args.entries.split(",") if x.strip()]
+        if args.timeout == 1100:
+            args.timeout = 3600
+        args.jobs = 1  # one at a time
+        if args.venv:
+            args.venv = os.path.abspath(args.venv)
+            args.out = os.path.join(args.out, "venv")
+        if not shutil.which("tmux"):
+            return 2
+        K.setup_token("uisweep")
+        os.makedirs(args.out, exist_ok=True)
+        rc = K.run_entries(args, "docs_ui_sweep", "UI", SW.sweep_entry)
+        print(SW.table(args.out, args.entry, args.venv))
+        return rc
+    if not args.entry:
+        ap.error("--entry or --entries is required")
     if not shutil.which("tmux"):
         print("tmux not installed", file=sys.stderr)
         return 2

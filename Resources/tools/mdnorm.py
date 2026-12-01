@@ -1625,8 +1625,19 @@ PLACEHOLDER_RE = re.compile(r"\\<[A-Za-z][\w.+-]*(?: [\w.+…-]+){1,3}\\>")
 
 def stage_u_units(lines, skip, kept, math=None):
     units = []
+    try:
+        from md_unescape import _code_like, _ACPI
+    except ImportError:
+        _code_like, _ACPI = None, None
     for i, line in enumerate(lines):
         if skip[i] or "\\" not in line:
+            continue
+        if _code_like is not None and (_code_like(line) or _ACPI.search(line)):
+            # a code statement written as prose (an API page's example,
+            # 'Aml *sb = aml_scope("\\_SB");'): its backslashes may be the
+            # author's own (ruling 13: they survive every pass); an ACPI name
+            # ("\\_SB.PCI0") is left for md_unescape, which makes it code
+            kept["escape kept: code-like prose line"] += line.count("\\")
             continue
         spans = code_spans(line)
         table = is_table_row(line)
@@ -2532,6 +2543,29 @@ def collect(paths):
                 plain = True
         out.append((f, plain))
     return out
+
+
+# Ruling 13 (owner, 2026-12-01): no escape backslash is ever visible. What
+# stage U proved removable is gone; md_unescape takes the rest (identifier
+# tokens to code spans, link text included; escapes the bare character does
+# not need), verified against pandoc the same way.
+_normalise_stages = normalise
+
+
+def normalise(text, plain_text=False, paranoid=False):
+    new, rep = _normalise_stages(text, plain_text=plain_text, paranoid=paranoid)
+    if plain_text or rep.get("skipped") in ("plain text, not markdown", "CR line endings"):
+        return new, rep
+    try:
+        import md_unescape
+        new2, k = md_unescape.unescape(new)
+    except Exception as e:          # never lose the page over this pass
+        rep["failed"] = ((rep.get("failed") or "") + "; md_unescape: %s" % e).lstrip("; ")
+        return new, rep
+    if k:
+        rep["rules"]["unescape_visible"] = rep["rules"].get("unescape_visible", 0) + k
+        rep["changed"] = True
+    return new2, rep
 
 
 def main():

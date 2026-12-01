@@ -31,7 +31,7 @@ import oracle_common as C  # noqa: E402
 # other modules' tests run when ORACLE_REST_ALL=1.
 FOCUS = {"python", "pydoc", "rust_std", "rust_reference", "rust_books", "cppstd", "cstd", "cppreference",
          "man", "osdev", "docker", "cmake", "qemu_qmp", "qemu_internals", "tame_qemu", "cilium",
-         "gdb_python"}
+         "gdb_python", "cppreference_std"}
 
 DEPS = ("oracle_common.py", "oracle_run.py", "oracle_rest_run.py", "oracle_rest_common.py")
 

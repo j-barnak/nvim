@@ -15,6 +15,8 @@
     such as private tmux servers) before exiting.
 """
 import argparse
+import contextlib
+import fcntl
 import concurrent.futures as cf
 import datetime
 import json
@@ -31,8 +33,68 @@ sys.path.insert(0, HERE)
 import docs_verify_all as DV  # noqa: E402  (process control: run, kill_all, tokens)
 
 OWNERS = DV.OWNERS
+# /tmp is RAM-backed with a small per-user quota: every child (nvim, servers,
+# tmux) puts its temporary files on disk
+_T = os.path.expanduser("~/Scratch/tmp")
+try:
+    os.makedirs(_T, exist_ok=True)
+    os.environ["TMPDIR"] = _T
+    import tempfile as _tf
+    _tf.tempdir = _T
+except OSError:
+    pass
 CLEANUPS = []          # callables run on exit / signal (before the token sweep)
 _CLEAN_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def ls_lock():
+    """One language-server session at a time across the check tools (the
+    machine is shared): an flock on <scratch>/ls.lock."""
+    f = open(os.path.join(DV.SCRATCH, "ls.lock"), "a+")
+    try:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if DV.STOP.is_set():
+                    raise KeyboardInterrupt
+                time.sleep(1)
+        yield
+    finally:
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
+
+
+def mem_available_mb():
+    try:
+        with open("/proc/meminfo") as fh:
+            for ln in fh:
+                if ln.startswith("MemAvailable:"):
+                    return int(ln.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return 1 << 30
+
+
+def wait_mem(min_mb=3072, what="nvim"):
+    """Start nothing big while the machine is short of memory (the kernel
+    OOM killer took a whole session down once)."""
+    t0 = time.time()
+    while mem_available_mb() < min_mb:
+        if DV.STOP.is_set():
+            raise KeyboardInterrupt
+        if time.time() - t0 > 5 and int(time.time() - t0) % 60 < 2:
+            DV.log("waiting for %d MB available before starting %s (now %d MB)" % (min_mb, what, mem_available_mb()))
+        time.sleep(2)
+
+
+# every nvim the tools start: the first the OOM killer takes, low priority
+LAUNCH = ["choom", "-n", "1000", "--", "nice", "-n", "10"] if os.path.exists("/usr/bin/choom") else ["nice", "-n", "10"]
 
 
 def slug(key):

@@ -161,8 +161,8 @@ If something like this TeX to wiki syntax conversion ever needs to be done again
 - %s/\\\subsection{\\([^}]*\\)}/==\1==/gc
 - %s/^ \*\\\item /\r\* /gc
 - %s/---/—/gc
-- %s/\\\$\\([^\$]*\\)\\\$/\<math\>\1\\\ \<\\/math\>/gc *Appending “\ ” forces images to be rendered. Otherwise, Mediawiki would go back and forth between one font for short \<math\> tags, and another more TeX-like font for longer tags (containing more than a few characters)""*
-- %s/|\\([^|]*\\)|/\<code\>\1\<\\/code\>/gc
+- %s/\\\$\\([^\$]*\\)\\\$/`<math>`\1\\\ <\\/math>/gc *Appending “\ ” forces images to be rendered. Otherwise, Mediawiki would go back and forth between one font for short `<math>` tags, and another more TeX-like font for longer tags (containing more than a few characters)""*
+- %s/|\\([^|]*\\)|`/<code>`\1<\\/code>/gc
 - %s/\\\dots/.../gc
 - %s/^\\\label{.*$//gc
 - %s/\\\emph{\\([^}]*\\)}/''\1''/gc

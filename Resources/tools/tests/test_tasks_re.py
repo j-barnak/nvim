@@ -54,6 +54,9 @@ local d = require("config.docs")
 local req = vim.json.decode(table.concat(vim.fn.readfile(arg[1]), "\n"))
 -- the picker's own matching options (--exact, --delimiter, --with-nth ...)
 local function fzf_filter(lines, q, o)
+  -- (symbol / file rows: the list pickers' own ranking, docs_grep_fmt.rank_list)
+  local ranked = d._rank_rows and d._rank_rows(lines, q)
+  if ranked then return ranked end
   local tmp = vim.fn.tempname()
   vim.fn.writefile(lines, tmp)
   local args = { "fzf", "--filter", q }
@@ -102,6 +105,8 @@ for _, q in ipairs(req) do
     if not scache[q.set] then
       captured, copts = nil, nil
       pcall(d.symbols, q.set)
+      -- (a list picker hands fzf a file of rows since 2026-12-01: cat it)
+      if type(captured) == "string" then captured = vim.fn.systemlist({ "sh", "-c", captured }) end
       scache[q.set] = { type(captured) == "table" and captured or {}, copts }
     end
     list = #scache[q.set][1] > 0 and fzf_filter(scache[q.set][1], q.query, scache[q.set][2]) or { "NOSYMBOLS" }
@@ -1163,7 +1168,6 @@ class TasksRE2(unittest.TestCase):
         if self.r("r2p_sym")[:1] != ["NOSYMBOLS"]:
             self.assertEqual(name_position(self.r("r2p_sym"), ["pwnlib.rop.rop.ROP.find_gadget"]), 1)
 
-    @unittest.expectedFailure
     def test_r2_pydoc_docsfile_lists_rendered_venv_pages(self):
         """:DocsFile pydoc 'pwnlib.rop.rop' shows 0 rows although the page is
         rendered (rendered.tsv: 'pydoc pwnlib.rop.rop (pwntools 4.15.1)') and

@@ -28,8 +28,10 @@ import re
 
 import oracle_common as C
 
-PROJECT = "qemu"
-SCOPE = "qemu"
+# another version :Docs shows: ORACLE_QEMU_VERSION=v10.2.4
+# ORACLE_QEMU_SCOPE=qemu/v10.2.4 ORACLE_QEMU_PROJECT=qemu-v10.2.4
+PROJECT = os.environ.get("ORACLE_QEMU_PROJECT") or "qemu"
+SCOPE = os.environ.get("ORACLE_QEMU_SCOPE") or "qemu"
 URL = "https://gitlab.com/qemu-project/qemu.git"
 SPARSE = ["/qapi/", "/qga/", "/docs/", "/include/", "/hw/", "/*.hx", "trace-events", "/util/log.c",
           "/storage-daemon/qapi/", "/migration/", "/qom/", "/system/", "/plugins/", "/target/"]
@@ -200,6 +202,8 @@ def _defines(tree, pattern, paths, kind):
 
 def _plugin(tree):
     rel = "include/plugins/qemu-plugin.h"
+    if not os.path.exists(os.path.join(tree, rel)):
+        rel = "include/qemu/qemu-plugin.h"   # (before v11: include/qemu/)
     rows, seen = [], set()
     with open(os.path.join(tree, rel), encoding="utf-8", errors="replace") as fh:
         lines = fh.read().split("\n")

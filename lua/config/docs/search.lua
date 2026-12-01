@@ -39,7 +39,10 @@ function S.setup(M, E)
 	}
 	-- (no wrap in the preview: a page hard-wrapped at 80 columns, wrapped
 	-- again in a narrower pane, was unreadable)
-	M._docs_winopts = { preview = { layout = "horizontal", horizontal = "right:50%", wrap = false } }
+	-- (no scrollbar: fzf-lua's thumb is a one-column float of reversed
+	-- blanks laid over the preview's right border, so on those rows the
+	-- border looked missing, a blank where "│" belongs)
+	M._docs_winopts = { preview = { layout = "horizontal", horizontal = "right:50%", wrap = false, scrollbar = false } }
 
 	-- ── every docs picker's matching (docs_fzf_exec in docs.lua delegates here)
 
@@ -90,6 +93,11 @@ function S.setup(M, E)
 		-- every row puts first), then the shorter row, then list order. A list of
 		-- versions keeps its own (newest-first) order instead of shortest-first,
 		-- or `0.1` would put 0.1.0 above 0.16.1.
+		-- (a menu with no previewer of its own: M._menu_previewer, docs.lua)
+		if opts.previewer == nil and M._menu_previewer then
+			opts.previewer = M._menu_previewer(entries, opts)
+		end
+		opts.preview_row, opts.preview_dir = nil, nil
 		opts.fzf_opts = M._list_fzf_opts(entries, opts.fzf_opts)
 		M._fit_prompt(opts)
 		opts.winopts = vim.tbl_deep_extend("keep", opts.winopts or {}, M._docs_winopts)
@@ -239,14 +247,32 @@ function S.setup(M, E)
 		return not DOC_EXT[ext:lower()]
 	end
 	-- A long prompt ("Docs files (libafl 0.16.1 + libafl-api, +source)> ")
-	-- pushed fzf's match counter out of the input line: the prompt is cut to
-	-- 32 columns and the counter kept at the line's right end; and a long
-	-- row is not scrolled sideways to its match (that hid the file name at
-	-- the row's start).
+	-- pushed fzf's match counter out of the input line: a prompt longer than
+	-- 40 columns is cut to about 30, at a word boundary (a book's title cut
+	-- mid-word read "Tame The QEMU (SSTIC 2024, Ca…>"), and the counter kept
+	-- at the line's right end; and a long row is not scrolled sideways to its
+	-- match (that hid the file name at the row's start).
 	M._fit_prompt = function(opts)
+		-- The list's width for docs_grep_fmt.py, which fits its rows to it: fzf
+		-- tells its commands FZF_COLUMNS, but as 0 for the first run (before
+		-- its window is sized), so the list of an empty query came out uncut.
+		-- (the docs layout: the picker's share of the editor, the list half of
+		-- it beside the preview)
+		pcall(function()
+			if #vim.api.nvim_list_uis() == 0 then
+				return -- (headless: rows as stored, as the harnesses read them)
+			end
+			local w = require("fzf-lua.config").globals.winopts.width
+			w = type(w) == "number" and w or 0.8
+			local total = w <= 1 and math.floor(vim.o.columns * w) or w
+			vim.env.DOCS_ROW_COLUMNS = tostring(math.floor((total - 2) / 2) - 1)
+		end)
 		local p = opts.prompt
-		if type(p) == "string" and vim.fn.strdisplaywidth(p) > 32 then
-			opts.prompt = vim.fn.strcharpart(p, 0, 29) .. "\u{2026}> "
+		if type(p) == "string" and vim.fn.strdisplaywidth(p) > 40 then
+			local body = vim.fn.strcharpart((p:gsub(">%s*$", "")), 0, 31)
+			body = body:match("^(.*%S)%s+%S*$") or body
+			body = body:gsub("[%s,;:(+/-]+$", "")
+			opts.prompt = body .. "\u{2026}> "
 		end
 		opts.fzf_opts = opts.fzf_opts or {}
 		if opts.fzf_opts["--info"] == nil then
@@ -256,6 +282,32 @@ function S.setup(M, E)
 			opts.fzf_opts["--no-hscroll"] = true
 		end
 		return opts
+	end
+	-- Is `path` a translation (a page :DocsGrep / :DocsSymbol keep after the
+	-- main docs, hidden unless ctrl-t)? The same rule as docs_grep_fmt.py's
+	-- TRANSLATION_RE: a language-suffixed file (tutorial_one_liners_chinese.md,
+	-- index.ja.rst), a language directory (/zh/, /ja-JP/, /zh_CN/), or a
+	-- translations / locale / i18n tree.
+	local TRANS_RE = vim.regex(
+		"\\v[._-](zh|ja|ko|ru|fr|de|es|pt|it|cn|chinese|japanese|korean|russian|french|german|spanish|portuguese)([-_][A-Za-z]{2,4})?\\.(md|rst|txt|markdown)$"
+		.. "|/(zh|ja|ko|ru)([-_][A-Za-z]{2,4})?/"
+		.. "|/(translations|locale|i18n)/|/(zh_CN|zh_TW|ja_JP|ko_KR|it_IT|sp_SP|pt_BR|es_ES|fr_FR|de_DE|ru_RU)/"
+		.. "|//[^/]+/(zh|ja|ko|fr|de|es|pt|ru|it)([-_][a-zA-Z]+)?/")
+	M._is_translation = function(path)
+		return type(path) == "string" and TRANS_RE:match_str(path) ~= nil
+	end
+	-- Markdown's backslash escapes removed outside code spans (the rows'
+	-- twin of docs_grep_fmt.unescape_md)
+	M._unescape_md = function(t)
+		if type(t) ~= "string" or not t:find("\\", 1, true) then
+			return t
+		end
+		local out, inside = {}, false
+		for part in (t .. "`"):gmatch("(.-)`") do
+			out[#out + 1] = inside and part or (part:gsub("\\([\\`%*_{}%[%]()#+%-%.!<>|~%$%^=&])", "%1"))
+			inside = not inside
+		end
+		return table.concat(out, "`")
 	end
 	M._typo_rows = function(entries, opts)
 		if type(entries) ~= "table" then
@@ -1221,6 +1273,9 @@ function S.setup(M, E)
 			-- (typographic quotes shown plain, so they can be typed; the title
 			-- field keeps the page's own)
 			disp = M._typo_plain(disp)
+			-- (no markdown escape is shown: "Command.\_\_init\_\_" reads
+			-- Command.__init__; a backslash inside a code span is the author's)
+			disp = M._unescape_md(disp)
 			-- A title that opens with a quoted name ("'virt' generic virtual
 			-- platform"): the name unquoted, so it starts the row the way the
 			-- name typed matches best (fzf scores a match at a word start after
@@ -1419,7 +1474,7 @@ function S.setup(M, E)
 					end
 					local ft = entry._docs_ft
 					local prose = ft == "" or ft == "markdown" or ft == "rst" or ft == "text"
-					for k, v in pairs({ wrap = prose, linebreak = prose, number = false, relativenumber = false,
+					for k, v in pairs({ wrap = prose, linebreak = prose, breakindent = prose, number = false, relativenumber = false,
 						conceallevel = ft == "markdown" and 2 or 0, concealcursor = "nvic", signcolumn = "no", foldenable = false }) do
 						pcall(vim.api.nvim_set_option_value, k, v, { scope = "local", win = win })
 					end
@@ -1672,7 +1727,7 @@ function S.setup(M, E)
 				end
 			end
 			if not have("rg") then
-				return vim.notify("Docs grep needs ripgrep (rg)", vim.log.levels.WARN)
+				return M.notify("Docs grep needs ripgrep (rg)", vim.log.levels.WARN)
 			end
 			-- Scope to the project the reader is in (its viewer's docs_dir), if any.
 			local scope = o.scope
@@ -1685,7 +1740,7 @@ function S.setup(M, E)
 			local paths, label = grep_search_paths(scope)
 			local code_docs = grep_code_docs -- this picker's, whatever runs meanwhile
 			if #paths == 0 then
-				return vim.notify("Docs: no library to grep (is Resources/docs present?)", vim.log.levels.WARN)
+				return M.notify("Docs: no library to grep (is Resources/docs present?)", vim.log.levels.WARN)
 			end
 			local ctxfile = grep_ctx(label or "the whole library", scope ~= nil, paths, code_docs, true)
 			local flags = {}
@@ -1806,7 +1861,7 @@ function S.setup(M, E)
 			local info = sel and (grep_row(sel) or grep_entry_map[sel])
 			if not info then return end
 			if info.missing then
-				return vim.notify(
+				return M.notify(
 					"Docs: this page has not been downloaded yet. Run :DocsUpdate " .. (info.provider or "") .. " to fetch it.\n" .. (info.url or ""),
 					vim.log.levels.WARN
 				)
@@ -2309,8 +2364,8 @@ function S.setup(M, E)
 				file = FILE_CACHE_DIR .. "/list-" .. key:sub(1, 20) .. ".tsv"
 				if not vim.uv.fs_stat(file) then
 					vim.fn.mkdir(FILE_CACHE_DIR, "p")
-					pcall(vim.fn.writefile, rows, file .. ".tmp")
-					vim.uv.fs_rename(file .. ".tmp", file)
+					pcall(vim.fn.writefile, rows, file .. ".tmp" .. vim.uv.os_getpid())
+					vim.uv.fs_rename(file .. ".tmp" .. vim.uv.os_getpid(), file) -- (a writer's own temp file: two nvims may build it at once)
 				end
 			end
 			if M._list_capture then
@@ -2327,7 +2382,9 @@ function S.setup(M, E)
 				.. " <query> 2>/dev/null", M._fit_prompt({
 				prompt = opts.prompt,
 				query = opts.query,
-				exec_empty_query = true,
+				-- (an empty query lists everything - a set's pages to browse -
+				-- except the whole library's 260,000 rows: those wait for a key)
+				exec_empty_query = (vim.uv.fs_stat(file) or { size = 0 }).size < 8 * 1024 * 1024,
 				file_icons = false,
 				git_icons = false,
 				previewer = opts.previewer,
@@ -2373,7 +2430,7 @@ function S.setup(M, E)
 			end
 			st(data_root .. "/.webcache/rendered.tsv")
 			st(data_root .. "/.webcache/local/rendered.tsv")
-			return vim.fn.sha256("rows-v27;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v28;" .. table.concat(parts, ";"))
 		end
 		local function file_cache_paths()
 			return FILE_CACHE_DIR .. "/all-docs.tsv", FILE_CACHE_DIR .. "/all-source.tsv", FILE_CACHE_DIR .. "/stamp"
@@ -2421,7 +2478,7 @@ function S.setup(M, E)
 			local docs_f, src_f, stamp_f = file_cache_paths()
 			local f = with_source and src_f or docs_f
 			if vim.fn.filereadable(f) ~= 1 then
-				vim.notify("Docs: indexing the library for :DocsFile (once; later opens are instant)...", vim.log.levels.INFO)
+				M.notify("Docs: indexing the library for :DocsFile (once; later opens are instant)...", vim.log.levels.INFO)
 				M._file_cache_build()
 			else
 				local ok, old = pcall(vim.fn.readfile, stamp_f)
@@ -2482,7 +2539,7 @@ function S.setup(M, E)
 			E.set_last_picker(function() docs_file(scope_arg, all) end)
 			if not scope then
 				if vim.fn.isdirectory(frozen_root) ~= 1 and vim.fn.isdirectory(data_root) ~= 1 then
-					return vim.notify("Docs: nothing to search (is Resources/docs present?)", vim.log.levels.WARN)
+					return M.notify("Docs: nothing to search (is Resources/docs present?)", vim.log.levels.WARN)
 				end
 				opts.prompt = "Docs files (all" .. (file_state.source and ", +source" or "") .. ")> "
 				return M._list_live("cat " .. shq(file_cache(file_state.source)), "file", opts)
@@ -2496,7 +2553,7 @@ function S.setup(M, E)
 				return M._list_live("cat " .. shq(cachef), "file", opts)
 			end
 			if #rows == 0 then
-				return vim.notify("Docs: nothing to list here", vim.log.levels.WARN)
+				return M.notify("Docs: nothing to list here", vim.log.levels.WARN)
 			end
 			opts.prompt = "Docs files (" .. (label or "all") .. (file_state.source and ", +source" or "") .. ")> "
 			M._list_live(rows, "file", opts)
@@ -2507,7 +2564,7 @@ function S.setup(M, E)
 		-- -> (cache file) when cached, else (nil, rows, label)
 		M._scope_file_cache = function(scope, source, build_only)
 			local scopes = type(scope) == "table" and scope or { scope }
-			local parts = { "scope-v20", tostring(source) }
+			local parts = { "scope-v21", tostring(source) }
 			for _, sc in ipairs(scopes) do
 				parts[#parts + 1] = sc
 				if sc:match("^fly:") then
@@ -2532,8 +2589,8 @@ function S.setup(M, E)
 			local rows, label = file_rows(scope, source)
 			if #rows > 3000 then
 				vim.fn.mkdir(FILE_CACHE_DIR, "p")
-				pcall(vim.fn.writefile, rows, cachef .. ".tmp")
-				vim.uv.fs_rename(cachef .. ".tmp", cachef)
+				pcall(vim.fn.writefile, rows, cachef .. ".tmp" .. vim.uv.os_getpid())
+				vim.uv.fs_rename(cachef .. ".tmp" .. vim.uv.os_getpid(), cachef) -- (a writer's own temp file: two nvims may build it at once)
 				if build_only then
 					return cachef
 				end
@@ -2577,7 +2634,7 @@ function S.setup(M, E)
 				local st = vim.uv.fs_stat(f)
 				parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.size) or "-")
 			end
-			return vim.fn.sha256("rows-v27;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v28;" .. table.concat(parts, ";"))
 		end
 		M._symbol_cache_build = function()
 			vim.fn.mkdir(FILE_CACHE_DIR, "p")
@@ -2609,7 +2666,7 @@ function S.setup(M, E)
 					end
 					local p, v = scope_prov_ver(sc)
 					if p then
-						want_site[#want_site + 1] = { p, v }
+						want_site[#want_site + 1] = { p, v, sc }
 					end
 					local fset = sc:match("^" .. vim.pesc(frozen_root) .. "/([^/]+)$")
 					if fset then
@@ -2634,7 +2691,7 @@ function S.setup(M, E)
 			if want_site == nil and not _build then
 				local f = FILE_CACHE_DIR .. "/symbols.tsv"
 				if vim.fn.filereadable(f) ~= 1 then
-					vim.notify("Docs: indexing every symbol for :DocsSymbol (once; later opens are instant)...", vim.log.levels.INFO)
+					M.notify("Docs: indexing every symbol for :DocsSymbol (once; later opens are instant)...", vim.log.levels.INFO)
 					M._symbol_cache_build()
 				else
 					local ok, old = pcall(vim.fn.readfile, FILE_CACHE_DIR .. "/symbols.stamp")
@@ -2654,7 +2711,7 @@ function S.setup(M, E)
 			-- disk, keyed by the mtimes of the indexes it reads
 			local symcache
 			if scopes and not _build then
-				local parts = { "sym-v10", label, tostring(grep_state.translations) }
+				local parts = { "sym-v13", label, tostring(grep_state.translations) }
 				for _, sc in ipairs(scopes) do
 					if sc:match("^fly:") then
 						-- an on-the-fly set changes as its pages are rendered
@@ -2692,7 +2749,13 @@ function S.setup(M, E)
 				-- and as a code heading, at the same page and line)
 				local name0 = disp:match("^(.-)  %(") or disp
 				local ekey = (info.path or "") .. ":" .. tostring(info.lnum) .. ":" .. name0
-				if not seen[disp] and not seen[ekey] then
+				if not seen[ekey] then
+					-- (one row per name, page and line: a second definition of a
+					-- name on the same page - an overload, gdb.Value.__init__ (val,
+					-- type) - is kept, its line shown so the two rows differ)
+					if seen[disp] then
+						disp = disp .. ":" .. tostring(info.lnum)
+					end
 					seen[disp] = true
 					seen[ekey] = true
 					info.listed = true
@@ -2793,7 +2856,9 @@ function S.setup(M, E)
 				end
 				for _, pv in ipairs(want_site) do
 					if pv[1] == "man" then
-						add_man_names(data_root .. "/man/" .. pv[2])
+						-- (the scope itself: :DocsSymbol man2 lists section 2 only, not
+						-- every section of man/system)
+						add_man_names(pv[3] and pv[3]:find("/man/", 1, true) and pv[3] or (data_root .. "/man/" .. pv[2]))
 					else
 						for _, v in ipairs(downloaded_versions(pv[1], pv[2])) do
 							add_site(v)
@@ -2865,7 +2930,7 @@ function S.setup(M, E)
 				end
 			end
 			if n == 0 then
-				return vim.notify("Docs: no symbol index for " .. label, vim.log.levels.WARN)
+				return M.notify("Docs: no symbol index for " .. label, vim.log.levels.WARN)
 			end
 			-- shortest name first; names equal but for case: lowercase first,
 			-- so `-b` (typed lowercase, matched case-insensitively) is not
@@ -2909,8 +2974,8 @@ function S.setup(M, E)
 			end
 			if symcache and #rows > 2000 then
 				vim.fn.mkdir(FILE_CACHE_DIR, "p")
-				pcall(vim.fn.writefile, rows, symcache .. ".tmp")
-				vim.uv.fs_rename(symcache .. ".tmp", symcache)
+				pcall(vim.fn.writefile, rows, symcache .. ".tmp" .. vim.uv.os_getpid())
+				vim.uv.fs_rename(symcache .. ".tmp" .. vim.uv.os_getpid(), symcache) -- (a writer's own temp file: two nvims may build it at once)
 			end
 			E.set_last_picker(function() M.symbols(set) end)
 			M._list_live(rows, "sym", {
@@ -3053,6 +3118,26 @@ function S.setup(M, E)
 		qemu = { "qemu-qmp" }, glibc = { "glibc-malloc" }, sfml = { "sfml-docs" }, heap = { "how2heap", "glibc-malloc" },
 		serde = { "serde-guide" }, dioxus = { "dioxus-guide" },
 	}
+	M._SCOPE_DATA_COMPANIONS = { nyx = { "nyx-packer", "libnyx" } }
+	-- checkouts whose READMEs document the entry (nyx: the packer's and
+	-- libnyx's): their newest version on disk joins the scope (its source
+	-- files stay behind ctrl-s, as everywhere)
+	M._add_data_companions = function(name, add)
+		for _, x in ipairs((M._SCOPE_DATA_COMPANIONS[name] or {})) do
+			local vers = {}
+			if vim.fn.isdirectory(data_root .. "/" .. x) == 1 then
+				for n, t in vim.fs.dir(data_root .. "/" .. x) do
+					if t == "directory" and n:sub(1, 1) ~= "." then
+						vers[#vers + 1] = n
+					end
+				end
+			end
+			table.sort(vers)
+			if vers[#vers] then
+				add(data_root .. "/" .. x .. "/" .. vers[#vers])
+			end
+		end
+	end
 	M._tree_has_docs = function(dir)
 		for n, t in vim.fs.dir(dir) do
 			if n:sub(1, 1) ~= "." and n ~= "tags.txt" and (t == "directory" or t == "file") then
@@ -3070,7 +3155,7 @@ function S.setup(M, E)
 	M._SCOPE_ALIAS = {
 		kernel = { "linux" }, linux = { "linux" },
 		dwarf = { "std/dwarf5" }, dwarf5 = { "std/dwarf5" }, abi = { "std/x86-64-abi" }, ["x86-64-abi"] = { "std/x86-64-abi" },
-		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "std/gdb-manual", "gdb-python" }, ["gdb-manual"] = { "std/gdb-manual" },
+		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "gdb-manual", "gdb-python" }, ["gdb-manual"] = { "gdb-manual" },
 		cstd = { "std/c-draft" }, ["c-draft"] = { "std/c-draft" }, cppstd = { "std/cpp-draft" }, ["cpp-draft"] = { "std/cpp-draft" },
 		spdm = { "std/spdm" }, ["elf-tis"] = { "books/books-compilers/elf-specification" },
 		libafl = { "libafl", "libafl-api" }, ["u-boot"] = { "uboot" },
@@ -3264,6 +3349,7 @@ function S.setup(M, E)
 					add(frozen_root .. "/" .. x)
 				end
 			end
+			M._add_data_companions(name, add)
 			return out
 		end
 		-- A provider with downloaded docs of its own (qemu, aflpp, libafl) is
@@ -3310,6 +3396,9 @@ function S.setup(M, E)
 			if vim.fn.filereadable(frozen_root .. "/" .. x .. "/index.tsv") == 1 then
 				add(frozen_root .. "/" .. x)
 			end
+		end
+		if #out > 0 then
+			M._add_data_companions(name, add)
 		end
 		for _, suf in ipairs({ "-docs", "-api" }) do
 			if #out > 0 and vim.fn.filereadable(frozen_root .. "/" .. name .. suf .. "/index.tsv") == 1 then
@@ -3383,10 +3472,10 @@ function S.setup(M, E)
 					if vim.fn.isdirectory(data_root .. "/" .. name) == 1 then
 						-- on disk with no pages to search (qemuafl, libnyx: a source
 						-- checkout): where its text is
-						return vim.notify("Docs: " .. name .. " is source only (no pages to search): use :Docs " .. name
+						return M.notify("Docs: " .. name .. " is source only (no pages to search): use :Docs " .. name
 							.. " > Explore source, or ctrl-s (include source files) in :DocsGrep", vim.log.levels.WARN)
 					end
-					return vim.notify("Docs: " .. name .. " is not downloaded yet: open it once with :Docs " .. name
+					return M.notify("Docs: " .. name .. " is not downloaded yet: open it once with :Docs " .. name
 						.. " (it is fetched then), and :DocsGrep " .. name .. " searches it", vim.log.levels.WARN)
 				end
 			end
@@ -3395,7 +3484,7 @@ function S.setup(M, E)
 			return n:find(name:sub(1, 3), 1, true) ~= nil
 		end, M._set_names())
 		M._last_ambiguous = nil
-		vim.notify("Docs: no doc set called '" .. name .. "'"
+		M.notify("Docs: no doc set called '" .. name .. "'"
 			.. (#close > 0 and (" (did you mean: " .. table.concat(vim.list_slice(close, 1, 8), ", ") .. "?)") or "")
 			.. "; Tab completes the names, :DocsGrep! <text> searches everything", vim.log.levels.WARN)
 	end

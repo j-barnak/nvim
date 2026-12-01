@@ -13,12 +13,12 @@
 
 These letters represent the `_binary_` multipliers, equaling 2^10 bytes. Use `<address>` or **`<address>`**.
 
-**`__X__` is** a name and *\*\*kwargs* is a parameter.
+**`__X__` is** a name and *`**kwargs`* is a parameter.
 
 - **`*args`** – Variable length argument list.
 - **`**kwargs`** – Arbitrary keyword arguments.
 
-Not quite as good, but it does use 3\*2^k elements and 0.2\*n fewer comparisons.
+Not quite as good, but it does use `3*2^k` elements and `0.2*n` fewer comparisons.
 
 3\) macros with arguments that are used as l-values.
 
@@ -28,7 +28,7 @@ Not quite as good, but it does use 3\*2^k elements and 0.2\*n fewer comparisons.
 
 Report bugs to \<xen-devel@lists.xenproject.org\>.
 
-\*really bad\* is prose with literal stars, and so is Sec-\*, Proxy-\* headers.
+\*really bad\* is prose with literal stars, and so is `Sec-*`, `Proxy-*` headers.
 
 (1) You can interpolate between smooth & flat shading. (II) stays.
 

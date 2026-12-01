@@ -43,6 +43,7 @@ A header's structs and macros without a doc comment are listed after
 PCI_DEVICE), so their names are found too. A file with no doc block gets no
 page. Pages are written atomically; the index and symbols last.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import os
 import re
@@ -57,7 +58,12 @@ PROJECTS = {
     "qemu": dict(
         label="QEMU", repo="https://gitlab.com/qemu-project/qemu.git",
         blob="https://gitlab.com/qemu-project/qemu/-/blob/%s/%s#L%d",
-        sparse=["/include", "/util/log.c"], strip="include/", c_files=False, plain=True),
+        sparse=["/include", "/util/log.c"], strip="include/", c_files=False, plain=True,
+        # QOM type names some devices define only in their .c file
+        # (TYPE_PCI_BRIDGE_DEV, TYPE_PXB_HOST): those trees are checked out
+        # too and their "#define TYPE_*" lines indexed on one page
+        c_type_dirs=["/hw", "/target", "/accel", "/backends", "/chardev", "/net", "/block",
+                     "/system", "/migration", "/ui", "/audio", "/crypto", "/qom"]),
     "linux": dict(
         label="Linux", repo="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
         blob="https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/%s?h=%s#n%d",
@@ -142,6 +148,9 @@ def clone(tag):
     root = os.path.join(d.HTMLCACHE, "repos", PROJ + "-api")
     dest = os.path.join(root, tag)
     if os.path.isdir(os.path.join(dest, marker)):
+        more = [x for x in P.get("c_type_dirs", []) if not os.path.isdir(dest + x)]
+        if more:     # a checkout made before these trees were wanted
+            subprocess.run(["git", "-C", dest, "sparse-checkout", "add"] + more, check=True)
         return dest
     os.makedirs(root, exist_ok=True)
     tmp = dest + ".tmp"
@@ -155,7 +164,8 @@ def clone(tag):
         subprocess.run(["rm", "-rf", tmp], check=True)
     else:
         raise RuntimeError("could not clone %s at %s" % (P["repo"], tag))
-    subprocess.run(["git", "-C", tmp, "sparse-checkout", "set", "--no-cone"] + P["sparse"], check=True)
+    subprocess.run(["git", "-C", tmp, "sparse-checkout", "set", "--no-cone"] + P["sparse"]
+                   + P.get("c_type_dirs", []), check=True)
     subprocess.run(["git", "-C", tmp, "checkout", "-q"], check=True)
     os.replace(tmp, dest)
     return dest
@@ -541,6 +551,25 @@ def no_empty_links(ln):
     return "".join(parts)
 
 
+def unescape_prose(text):
+    """md_unescape (ruling 13, the lint's own judge): escapes in prose that
+    markdown does not need are dropped, an escaped identifier token
+    (`\\*ptr`) becomes a code span. Same line count, so symbol lines hold."""
+    try:
+        import md_unescape as U
+    except ImportError:
+        return text
+    lines = text.split("\n")
+    if "\\" not in text or not any("\\" in ln and not U._code_like(ln) and U._edit_line(ln, aggressive=True) != ln
+                                   for ln in lines):
+        return text
+    try:
+        new, k = U.unescape(text)
+    except Exception:
+        return text
+    return new if k and new.count("\n") == text.count("\n") else text
+
+
 def tidy(md, where=None):
     """Prose lines lose trailing blanks and blank runs become one blank line
     (fenced code is left byte-exact). `where` (a list) receives, for each
@@ -558,6 +587,207 @@ def tidy(md, where=None):
         if where is not None:
             where.append(max(1, len(out)))
     return "\n".join(out)
+
+
+_EXAMPLE_HEAD = re.compile(r"(example|usage|e\.g\.|for instance|such as|like this|as follows|follows|e\.g)\W*:?:\s*$", re.I)
+_CODE_LINE = re.compile(r"(;\s*(/\*.*\*/|//.*)?$|\{\s*$|^\s*\}|^\s*#\s*(define|include|if|endif)\b"
+                        r"|^\s*[\w.>*-]+\s*(=|\+=|-=|\|=)\s*\S|^\s*[A-Za-z_][\w.>-]*\s*\(.*\)\s*[;,]?\s*$)")
+
+
+_STRONG_CODE = re.compile(r";\s*(/\*.*\*/|//.*)?$|\{\s*$|^\s*\}\s*;?\s*$|^\s*#\s*(define|include)\b")
+
+
+_RST_DIRECTIVE = re.compile(r"^\s*\.\.\s+[\w:-]+::")
+
+
+def _indent(ln):
+    return len(ln.expandtabs(8)) - len(ln.expandtabs(8).lstrip())
+
+
+def code_examples(cl):
+    """Code a doc comment shows as plain lines: the lines after an
+    "Example:" / "Usage:" / "e.g.:" / "...::" header that are indented
+    deeper than it or read as code (end in ; { }, an assignment, a call), and
+    any run of two or more code-looking lines -> a ```c fence, byte-exact
+    (aml_scope("\\_SB") keeps its backslashes). Lines already in a fence,
+    and @param items, are left alone."""
+    out, i, n = [], 0, len(cl)
+    fence = None
+    while i < n:
+        ln = cl[i]
+        mf = re.match(r"^\s*(`{3,})", ln)
+        if mf and (fence is None or mf.group(1) == fence):
+            fence = None if fence else mf.group(1)
+            out.append(ln)
+            i += 1
+            continue
+        if fence:
+            out.append(ln)
+            i += 1
+            continue
+        t = ln.strip()
+        # DocBook in QEMU comments: <example> <title>x</title>
+        # <programlisting> code </programlisting> </example>
+        if t in ("<example>", "</example>"):
+            i += 1
+            continue
+        if re.match(r"^\.\.\s+[\w:-]+::", t):
+            # an RST directive (.. code-block:: c): rst_blocks renders it
+            # and its indented body, which is left exactly as it is here
+            dbase = _indent(ln)
+            out.append(ln)
+            i += 1
+            while i < n and (not cl[i].strip() or _indent(cl[i]) > dbase):
+                out.append(cl[i])
+                i += 1
+            continue
+        mt = re.match(r"^<title>(.*)</title>$", t)
+        if mt:
+            out.append("*%s*" % mt.group(1).strip())
+            i += 1
+            continue
+        mc = re.match(r"^[@\\]code(?:\{\.?(\w+)\})?\s*$", t)
+        if mc:
+            # doxygen @code{.c} ... @endcode: verbatim, in its language
+            j, body = i + 1, []
+            while j < n and not re.match(r"^\s*[@\\]endcode\b", cl[j]):
+                body.append(cl[j])
+                j += 1
+            j = min(j + 1, n)
+            while body and not body[0].strip():
+                body.pop(0)
+            while body and not body[-1].strip():
+                body.pop()
+            cut = min([_indent(b) for b in body if b.strip()] or [0])
+            body = [b.expandtabs(8)[cut:] if b.strip() else "" for b in body]
+            f = "```"
+            while f in "\n".join(body):
+                f += "`"
+            lang = {"cpp": "cpp", "c++": "cpp", "py": "python", "sh": "sh"}.get((mc.group(1) or "c").lower(),
+                                                                              (mc.group(1) or "c").lower())
+            if out and out[-1].strip():
+                out.append("")
+            out += [f + lang] + body + [f, ""]
+            i = j
+            continue
+        if t == "<programlisting>" or t.startswith("<programlisting>"):
+            j, body = i + 1, []
+            first = t[len("<programlisting>"):]
+            if first.strip():
+                body.append(first)
+            while j < n and "</programlisting>" not in cl[j]:
+                body.append(cl[j])
+                j += 1
+            if j < n:
+                last = cl[j].split("</programlisting>")[0]
+                if last.strip():
+                    body.append(last)
+                j += 1
+            while body and not body[0].strip():
+                body.pop(0)
+            while body and not body[-1].strip():
+                body.pop()
+            cut = min([_indent(b) for b in body if b.strip()] or [0])
+            body = [b.expandtabs(8)[cut:] if b.strip() else "" for b in body]
+            f = "```"
+            while f in "\n".join(body):
+                f += "`"
+            if out and out[-1].strip():
+                out.append("")
+            out += [f + "c"] + body + [f, ""]
+            i = j
+            continue
+        head = t and (t.endswith("::") or (t.endswith(":") and _EXAMPLE_HEAD.search(t))) \
+            and not re.match(r"^[@#]?[\w.]+\s*:\s*$", t) and not re.match(r"^\.\.\s+[\w:-]+::", t)
+        base = _indent(ln)
+        j, block = i + 1, []
+        if head:
+            while j < n:
+                x = cl[j]
+                if not x.strip():
+                    block.append(x)
+                    j += 1
+                    continue
+                if (_indent(x) > base or _CODE_LINE.search(x)) and not re.match(r"^\s*@\w+\s*:", x) \
+                        and not x.strip().startswith("```") and not _RST_DIRECTIVE.match(x):
+                    block.append(x)
+                    j += 1
+                    continue
+                break
+        elif _indent(ln) >= 2 and t and (not out or not out[-1].strip() or out[-1].rstrip().endswith(":")) \
+                and not re.match(r"^\s*[@-]", ln) and not (out and re.match(r"^\s*[@#][\w.\[\]-]+\s*:", out[-1])):
+            # an indented block (the comment's own indentation is gone):
+            # the whole run, blank lines inside it included
+            head = True
+            j = i
+            while j < n and (not cl[j].strip() or _indent(cl[j]) >= 2) and not cl[j].strip().startswith("```") \
+                    and not _RST_DIRECTIVE.match(cl[j]):
+                block.append(cl[j])
+                j += 1
+            if not any(_CODE_LINE.search(b) for b in block if b.strip()):
+                block = []
+            elif block:
+                ln = None
+        elif _CODE_LINE.search(ln) and re.search(r"[(=;{}]", ln) and not re.match(r"^\s*[@-]", ln) \
+                and len(ln.split()) <= 16:
+            # unindented code: a run of code-like lines, continuation lines
+            # ("int flags," / "{"), and blank lines between two code lines
+            j = i
+            while j < n:
+                x = cl[j]
+                if not x.strip():
+                    k = j
+                    while k < n and not cl[k].strip():
+                        k += 1
+                    if k < n and (_CODE_LINE.search(cl[k]) or _indent(cl[k]) >= 2 or re.search(r"[,({]\s*$", cl[k])) \
+                            and not re.match(r"^\s*[@-]", cl[k]) and len(cl[k].split()) <= 16:
+                        block += cl[j:k]
+                        j = k
+                        continue
+                    break
+                if re.match(r"^\s*[@-]", x) or x.strip().startswith("```") or len(x.split()) > 16 \
+                        or _RST_DIRECTIVE.match(x):
+                    break
+                if _CODE_LINE.search(x) or _indent(x) >= 2 or (block and re.search(r"[,(|&+]\s*$", block[-1])):
+                    block.append(x)
+                    j += 1
+                    continue
+                break
+            if len([b_ for b_ in block if b_.strip()]) < 2:
+                block = []
+            head = bool(block)
+            ln = None
+        while block and not block[-1].strip():
+            block.pop()
+            j -= 1
+        # code, not an indented list of prose: at least one line that can
+        # only be C (ends in ; { }, a #define), most lines code-like
+        nb = [b for b in block if b.strip()]
+        if nb and (not any(_STRONG_CODE.search(b) for b in nb)
+                   or sum(1 for b in nb if _CODE_LINE.search(b)) * 2 < len(nb)):
+            block = []
+        if not block or not any(b.strip() for b in block):
+            out.append(cl[i])
+            head = False
+            i += 1
+            continue
+        if head and ln is not None:
+            out.append(ln[:len(ln) - len(ln.lstrip())] + t[:-1] if t.endswith("::") else ln)
+            body = block
+        elif head:
+            body = block
+        else:
+            body = block
+        cut = min(_indent(b) for b in body if b.strip())
+        body = [b.expandtabs(8)[cut:] if b.strip() else "" for b in body]
+        f = "```"
+        while f in "\n".join(body):
+            f += "`"
+        if out and out[-1].strip():
+            out.append("")
+        out += [f + "c"] + body + [f, ""]
+        i = j if head else j
+    return out
 
 
 def rst_blocks(cl):
@@ -603,7 +833,7 @@ def rst_blocks(cl):
             out.append(ln)
             i += 1
             continue
-        base = len(ln) - len(ln.lstrip())
+        base = _indent(ln)      # tabs count as 8 (a tab-indented body under a 3-space directive)
         j, caption = i + 1, None
         while j < n and re.match(r"^\s*:[\w-]+:", cl[j]):
             mc = re.match(r"^\s*:caption:\s*(.*)$", cl[j])
@@ -611,7 +841,7 @@ def rst_blocks(cl):
                 caption = mc.group(1).strip()
             j += 1
         body = []
-        while j < n and (not cl[j].strip() or len(cl[j]) - len(cl[j].lstrip()) > base):
+        while j < n and (not cl[j].strip() or _indent(cl[j]) > base):
             body.append(cl[j])
             j += 1
         while body and not body[-1].strip():
@@ -619,8 +849,8 @@ def rst_blocks(cl):
             body.pop()
         while body and not body[0].strip():
             body.pop(0)
-        ind = min([len(b) - len(b.lstrip()) for b in body if b.strip()] or [0])
-        body = [b[ind:] for b in body]
+        ind = min([_indent(b) for b in body if b.strip()] or [0])
+        body = [b.expandtabs(8)[ind:] for b in body]
         if m:
             if out and out[-1].strip():
                 out.append("")
@@ -676,6 +906,91 @@ def plain_prose(ln):
     return ln
 
 
+def members(decl):
+    """(member name, index into decl) of a struct/union declaration: every
+    field at any depth (an anonymous inner struct's fields belong to the
+    outer one), a function pointer by its name, "int a, b;" as two."""
+    out, depth, buf, start, span_end = [], 0, "", None, None
+
+    def line_of(name, a, b):
+        for j in range(a, b + 1):
+            if re.search(r"\b%s\b" % re.escape(name), re.sub(r"/\*.*?\*/|//.*$", "", decl[j])):
+                return j
+        return a
+    for k, ln in enumerate(decl):
+        code = re.sub(r"//.*$", "", re.sub(r"/\*.*?\*/", "", ln))
+        t = code.strip()
+        if k == 0 or t.startswith("#") or not t:
+            depth += code.count("{") - code.count("}")
+            continue
+        if depth >= 1 and not t.startswith(("/*", "*")):
+            if buf == "":
+                start = k
+            buf += " " + t
+            span_end = k
+            if ";" in t:
+                stmt = buf.strip()
+                buf = ""
+                closing = re.search(r"\}\s*([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*;\s*$", stmt)
+                macro = re.match(r"^[A-Z][A-Z0-9_]*\s*\(\s*([A-Za-z_]\w*)\s*,.*\)\s*;$", stmt)
+                if closing and (stmt.startswith("}") or "{" in stmt):
+                    out.append((closing.group(1), k if stmt.startswith("}") else start))  # } named;
+                elif macro:
+                    out.append((macro.group(1), start))     # DECLARE_BITMAP(categories, N);
+                elif not re.match(r"^(struct|union|enum)\b[^;{]*\{", stmt) and not stmt.startswith("}"):
+                    fp = re.search(r"\(\s*\*\s*(?:const\s+)?(\w+)\s*\)\s*\(", stmt)
+                    if fp:
+                        out.append((fp.group(1), start))
+                    else:
+                        body = re.sub(r"\[[^\]]*\]|:\s*\w+|=[^,;]*|__attribute__\s*\(\(.*?\)\)|\b__\w+(\([^)]*\))?",
+                                      "", stmt.rstrip(";"))
+                        parts = body.split(",")
+                        for j, part in enumerate(parts):
+                            m = re.search(r"([A-Za-z_]\w*)\s*$", part.strip())
+                            if m and (j > 0 or len(part.split()) > 1 or "*" in part):
+                                out.append((m.group(1), line_of(m.group(1), start, span_end)))
+            elif "{" in t:
+                buf = ""
+        depth += code.count("{") - code.count("}")
+        if depth <= 0:
+            break
+    return out
+
+
+def qom_types_page(root, tag):
+    """QEMU: "#define TYPE_X ..." lines of the .c files (QOM type names
+    some devices define only there) -> (page, symbols)."""
+    rows = []
+    for top in P.get("c_type_dirs", []):
+        for dp, dn, fns in os.walk(root + top):
+            dn.sort()
+            for f in sorted(fns):
+                if not f.endswith((".c", ".h")):
+                    continue
+                path = os.path.join(dp, f)
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        for no, ln in enumerate(fh, 1):
+                            m = re.match(r"^#define\s+((?:TYPE|DEFINE_PROP|VMSTATE)_\w+)(\([^)]*\))?\s*(.*?)\s*\\?\s*$", ln)
+                            if m:
+                                rows.append((m.group(1) + (m.group(2) or ""), m.group(3) if m.group(1).startswith("TYPE_") else "",
+                                             os.path.relpath(path, root), no))
+                except OSError:
+                    continue
+    if not rows:
+        return None
+    md = ["# QOM types and macros outside include/", "",
+          "QEMU %s · `#define TYPE_*`, `DEFINE_PROP_*` and `VMSTATE_*` in the .c and private .h "
+          "files of hw/, target/, accel/, ...: device and machine types and per-target macros with "
+          "no public header." % tag, ""]
+    syms = []
+    for name, val, rel, no in rows:
+        md.append("## `#define %s %s`" % (name, val.replace("`", "'")) if val else "## `#define %s`" % name)
+        syms.append((name.split("(")[0], "c:macro", len(md)))
+        md += ["", "[source](%s) · `%s`" % (BLOBURL(tag, rel, no), rel), ""]
+    return "\n".join(md).rstrip() + "\n", syms
+
+
 _ENUMERATOR = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:=|,|$|//|/\*)")
 
 
@@ -684,9 +999,30 @@ def enumerators(decl):
     out, depth = [], 0
     for k, ln in enumerate(decl):
         if depth == 1 and not ln.lstrip().startswith(("#", "//", "/*", "*")):
-            m = _ENUMERATOR.match(ln)
-            if m:
-                out.append((m.group(1), k))
+            if P.get("ext") or P.get("plain"):
+                # every NAME[ = value] of a comma list on the line
+                # ("UC_X86_REG_FPSW, UC_X86_REG_FS, UC_X86_REG_GS,")
+                code = re.sub(r"/\*.*?\*/|//.*$", "", ln).split("{")[-1].split("}")[0]
+                parts, cur, par = [], "", 0
+                for ch in code:
+                    if ch in "([":
+                        par += 1
+                    elif ch in ")]":
+                        par -= 1
+                    if ch == "," and par == 0:
+                        parts.append(cur)
+                        cur = ""
+                    else:
+                        cur += ch
+                parts.append(cur)
+                for part in parts:
+                    m = re.match(r"^\s*([A-Za-z_]\w*)\s*(?:=.*)?$", part)
+                    if m and part.strip():
+                        out.append((m.group(1), k))
+            else:
+                m = _ENUMERATOR.match(ln)
+                if m:
+                    out.append((m.group(1), k))
         depth += ln.count("{") - ln.count("}")
     return out
 
@@ -775,7 +1111,9 @@ def body_md(cl):
     for ln in cl:
         # a fenced block already made (rst_blocks) passes through as it is
         mf = re.match(r"^(`{3,})", ln)
-        if fence or (mf and not in_code):
+        if mf and in_code and not fence:
+            close_code()        # an indented block ends where a made fence starts
+        if fence or mf:
             if mf and (fence is None or mf.group(1) == fence):
                 fence = None if fence else mf.group(1)
                 in_item = False
@@ -922,13 +1260,14 @@ def _agg_sig(decl, kind, name):
     return "%s %s" % (kw, name)
 
 
-def undocumented_ext(lines, st, documented, rel, tag):
+def undocumented_ext(lines, st, documented, rel, tag, doc_aggs=()):
     """undocumented() for the generic C-library mode: every public name of
     the header without a doc comment: macros, structs/unions/enums (named,
     anonymous typedefs, their enumerators), top-level prototypes, typedefs
     and extern variables, static inline functions; each with its
     declaration."""
     md, syms, aliases = [], [], []
+    agg_seen = set()
     guard = re.compile(r"^_*[A-Z0-9_]+_H(?:_|$)")
     i, n = 0, len(lines)
 
@@ -946,6 +1285,8 @@ def undocumented_ext(lines, st, documented, rel, tag):
             f = _fence(decl)
             base = len(md) + 1
             md += [f + "c"] + decl + [f, ""]
+            if kind in ("c:struct", "c:union") and P.get("plain"):
+                syms.extend(("%s.%s" % (name, mb), "c:member", base + 1 + k) for mb, k in members(decl))
             if kind == "c:enum":
                 for en, k in enumerators(decl):
                     if en not in documented:
@@ -963,8 +1304,24 @@ def undocumented_ext(lines, st, documented, rel, tag):
             if name and kind in ("c:struct", "c:union", "c:enum"):
                 kwname = re.match(r"(?:typedef\s+)?(?:(?:PACKED|__packed|GCC_PACKED)\s+)?(?:struct|union|enum)\s*(\w*)",
                                   ln.strip()).group(1)
-                if name not in documented:
+                # a "typedef struct X X;" row (typedefs.h, or earlier in this
+                # header) does not stand for the definition: list it
+                if name not in doc_aggs and (name not in documented or P.get("plain")) and name not in agg_seen:
+                    agg_seen.add(name)
                     add(_agg_sig(decl, kind, name), name, kind, i, decl, aliases=(kwname,))
+                i += max(1, len(decl))
+                continue
+            if not name and kind == "c:enum" and decl:
+                # an anonymous enum { DEV_NVECTORS_UNSPECIFIED = -1, }: its
+                # enumerators are the public names, listed under the first
+                ens = [e for e, _k in enumerators(decl) if e not in documented]
+                if ens:
+                    add("enum { %s%s }" % (ens[0], ", ..." if len(ens) > 1 else ""), ens[0], "c:enumerator", i, decl)
+                    base = len(md) - len(decl) - 2     # the opening fence (add() appended fence, decl, fence, "")
+                    for e, k in enumerators(decl):
+                        if e not in documented:
+                            syms.append((e, "c:enumerator", base + 1 + k))
+                            documented.add(e)
                 i += max(1, len(decl))
                 continue
         mm = re.match(r"^#define\s+(\w+)(\([^)]*\))?", ln)
@@ -1047,6 +1404,8 @@ def header_page(path, rel, tag):
     syms = []
     for (a, b) in blocks:
         cl = comment_lines("\n".join(lines[a:b + 1]))
+        if (P.get("plain") or ext) and cl:
+            cl = code_examples(cl)
         if P.get("plain") and cl:
             cl = rst_blocks(cl)
         if ext and cl:
@@ -1158,11 +1517,14 @@ def header_page(path, rel, tag):
                 fence += "`"
             base = len(md) + 1
             md += [fence + "c"] + decl + [fence, ""]
+            if P.get("plain") and dkind in ("c:struct", "c:union") and name:
+                syms += [("%s.%s" % (name, mb), "c:member", base + 1 + k) for mb, k in members(decl)]
             if (ext or plain) and dkind == "c:enum":
                 have = {x[0] for x in syms}
                 syms += [(en, "c:enumerator", base + 1 + k) for en, k in enumerators(decl) if en not in have]
     if ext or plain:
-        umd, usyms, aliases = undocumented_ext(lines, scan_state(lines), {x[0] for x in syms}, rel, tag)
+        umd, usyms, aliases = undocumented_ext(lines, scan_state(lines), {x[0] for x in syms}, rel, tag,
+                                               {x[0] for x in syms if x[1] in ("c:struct", "c:union", "c:enum")})
         if not syms and not usyms:
             return None, []
     else:
@@ -1197,12 +1559,13 @@ def header_page(path, rel, tag):
     if ext or P.get("plain"):
         where = []
         text = tidy(text, where)
+        text = unescape_prose(text)
         syms = [(a_, k_, where[l_ - 1] if 0 < l_ <= len(where) else l_) for a_, k_, l_ in syms]
         # every row's line shows its name (docscheck's rule), and a name is an
         # identifier: anything else is prose a doc comment was misread from
         page = text.split("\n")
         syms = [(a_, k_, l_) for a_, k_, l_ in syms
-                if re.fullmatch(r"[A-Za-z_]\w*", a_) and 0 < l_ <= len(page)
+                if re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?", a_) and 0 < l_ <= len(page)
                 and d._short(a_).lower() in d._plain(page[l_ - 1])]
     return text, syms
 
@@ -1286,6 +1649,15 @@ def build(tag, dest_root, force=False):
         symbols += [(n, k, "log-items.md", ln) for n, k, ln in lp[1]]
         # the item names also as "-d in_asm", the way they are typed
         symbols += [("-d " + n, k, "log-items.md", ln) for n, k, ln in lp[1]]
+    qt = qom_types_page(root, tag) if P.get("c_type_dirs") else None
+    if qt:
+        d.write_atomic(os.path.join(api, "qom-types-in-c.md"), qt[0])
+        index.append(("Overview", "QOM types and macros outside include/ (TYPE_*, DEFINE_PROP_*, VMSTATE_*)", "qom-types-in-c.md"))
+        first, at = [], 1
+        for el in qt[0].split("\n"):
+            first.append(at)
+            at += 1
+        symbols += [(n, k, "qom-types-in-c.md", ln) for n, k, ln in qt[1]]
     files = source_files(root)
     total = len(files)
     for k, rel in enumerate(files, 1):
@@ -1311,6 +1683,18 @@ def build(tag, dest_root, force=False):
         symbols += [(n, kd, name + ".md", ln) for n, kd, ln in syms]
         if k % 500 == 0:
             print("  [%d/%d]" % (k, total), file=sys.stderr)
+    # P["extra_pages"](root, tag) -> [(rel, md, section, title, syms)]: pages
+    # another builder adds to this set (source_api_extra.py: Unicorn's
+    # Python binding); syms are (name, kind, line) on that page
+    extra = P.get("extra_pages")
+    if extra:
+        for rel_, md_, sec_, title_, syms_ in extra(root, tag):
+            out_ = os.path.join(api, rel_)
+            os.makedirs(os.path.dirname(out_), exist_ok=True)
+            if force or d.read_text(out_) != md_:
+                d.write_atomic(out_, md_)
+            index.append((sec_, title_, rel_))
+            symbols += [(n, k, rel_, ln) for n, k, ln in syms_]
     keep = {r[2] for r in index}
     for dp, _dn, fns in os.walk(api):
         for fn in fns:

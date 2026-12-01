@@ -64,7 +64,7 @@ The XHR interface enforces strict HTTP semantics on each request: the applicatio
 
 - Host, Upgrade, Connection, Referer, Origin
 
-- Cookie, Sec-\*, Proxy-\*, and a dozen others…
+- Cookie, `Sec-*`, `Proxy-*`, and a dozen others…
 
 The browser will refuse to override any of the unsafe headers, which guarantees that the application cannot impersonate a fake user-agent, user, or the origin from where the request is being made. In fact, protecting the origin header is especially important, as it is the key piece of the "same-origin policy" applied to all XHR requests.
 

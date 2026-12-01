@@ -309,7 +309,8 @@ class LuaRows(unittest.TestCase):
                        'io.stdout:write(vim.json.encode(r))')
         r = json.loads(out[out.index("{"):])
         if os.path.isdir(os.path.join(FROZEN, "angr-docs")):
-            self.assertTrue(r["angr"][0].endswith("/angr-docs"))
+            # (the scope also holds angr's Source API set, data/angr/<ver>; order is no ranking)
+            self.assertTrue(any(x.endswith("/angr-docs") for x in r["angr"]), r["angr"])
         if os.path.isdir(os.path.join(FROZEN, "binja-user-docs")):
             self.assertEqual(len(r["binja"]), 2)
         if os.path.isdir(os.path.join(DATA, "std", "dwarf5")):
@@ -699,7 +700,7 @@ class Triage(unittest.TestCase):
         definition term. A generated API entry with a body or a doc comment
         (struct MachineState) leads; a function's bare prototype comes after
         the hand-written headings, before mentions; an enumerator's or a
-        macro's bare listing after the sentences that mention it."""
+        macro's bare listing before pages that only mention it."""
         q = fmt.Query("vmlinux.h", False)
         self.assertGreaterEqual(fmt.classify(q, "``vmlinux.h`` in your BPF program eliminates dependency", "x")[0], 3)
         self.assertEqual(fmt.classify(q, "``vmlinux.h``", "x")[0], 2)
@@ -716,7 +717,9 @@ class Triage(unittest.TestCase):
                 self.assertLess(howto, style, rows[:4])
             rows, _ = pipeline_rows("SCX_DSQ_GLOBAL", 'd._set_scope("linux")') if have_set(DATA, "linux", "v7.2", "api") else ([], "")
             if rows:
-                self.assertNotIn("API index", rows[0])  # an enumerator's bare listing after the docs' sentence
+                # (an enumerator's listing is still its definition: before pages
+                # that only mention it, when no hand-written page defines it)
+                self.assertTrue(any("API index" in r for r in rows[:2]), rows[:3])
             rows, _ = pipeline_rows("MachineState", 'd._set_scope("qemu")')
             self.assertIn("API index", rows[0])
 
@@ -865,7 +868,7 @@ class FuzzingSim(unittest.TestCase):
     def test_6_no_match_for_a_code_name_names_explore_source(self):
         ctx = {"label": "aflpp v5.03c", "scoped": True}
         line = fmt.none_line(ctx, "AFL_NYX_HANDLE_INVALID_WRITE")
-        self.assertIn(":Docs aflpp > Explore source", line)
+        self.assertIn(":Docs aflpp > Source API / Explore source", line)
         self.assertIn("ctrl-s", line)
         self.assertNotIn("Explore source", fmt.none_line(ctx, "lag compensation"))
 
@@ -907,6 +910,198 @@ class FuzzingSim(unittest.TestCase):
             self.assertEqual(got, ["/x/site", os.path.join(wc, "a" * 64 + ".txt")])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class InvariantHooks(unittest.TestCase):
+    """The hooks docs_invariants.py calls (the real code paths), and the
+    invariants' search findings of 2026-12-01."""
+
+    def test_run_with_lines(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            site = os.path.join(tmp, "data", "p", "v", "site")
+            os.makedirs(site)
+            page = os.path.join(site, "a.md")
+            with open(page, "w") as fh:
+                fh.write("# A\n\n## EventListener Tutorial\n\n### EventListener\n")
+            ctx = json.load(open(write_ctx(tmp)))
+            rows = fmt.run_with_lines(ctx, "EventListener", ["%s:3:4:## EventListener Tutorial" % page,
+                                                              "%s:5:5:### EventListener" % page])
+            self.assertIn("### EventListener", strip_ansi(rows[0]).split("\t")[0])  # the exact heading, not "... Tutorial"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_name_eq_dotted_tail(self):
+        """(the gdb-python builder's rule) `Value.cast` names gdb.Value.cast,
+        `DisassembleInfo.address` names gdb.disassembler.DisassembleInfo.address,
+        never address_part."""
+        q = fmt.Query("DisassembleInfo.address", False)
+        self.assertTrue(q.name_eq("gdb.disassembler.DisassembleInfo.address"))
+        self.assertFalse(q.name_eq("gdb.disassembler.DisassembleInfo.address_part"))
+        self.assertTrue(fmt.Query("Value.cast", False).name_eq("gdb.Value.cast"))
+        self.assertTrue(fmt.Query("cast", False).name_eq("gdb.Value.cast"))
+        self.assertTrue(fmt.NEWS_TITLE_RE.search("glibc NEWS (release notes, every version)"))
+
+    def test_nyx_scope_has_kafl_docs_packer_and_libnyx(self):
+        out = nvim_lua("io.stdout:write(vim.json.encode(d._set_scopes('nyx') or {}))")
+        sc = json.loads(out[out.index("["):])
+        for want in ("kafl-docs", "nyx-packer", "libnyx"):
+            if want == "kafl-docs" and not have_set(FROZEN, "kafl-docs"):
+                continue
+            if want != "kafl-docs" and not have_set(DATA, want):
+                continue
+            self.assertTrue(any(want in x for x in sc), (want, sc))
+
+    def test_qemu_struct_members_and_qom_types(self):
+        """c:member rows (DeviceClass.realize) lead for the qualified name, do
+        not flood a bare `realize`; a TYPE_* defined in a .c file finds its
+        qom-types row first."""
+        api = (sorted(glob_one(DATA, "qemu", "v*", "api", "symbols.tsv")) or [None])[-1]
+        if not api or "DeviceClass.realize\tc:member" not in open(api, encoding="utf-8", errors="replace").read():
+            self.skipTest("no c:member rows in the qemu api set")
+        rows, _ = pipeline_rows("DeviceClass.realize", 'd._set_scope("qemu")')
+        self.assertIn("DeviceClass.realize  (c:member", rows[0])
+        rows, _ = pipeline_rows("realize", 'd._set_scope("qemu")')
+        self.assertFalse(any("(c:member" in r for r in rows[:3]), rows[:3])
+        rows, _ = pipeline_rows("TYPE_PCI_BRIDGE_DEV", 'd._set_scope("qemu")')
+        self.assertIn("TYPE_PCI_BRIDGE_DEV", rows[0])
+
+    def test_rust_members_do_not_flood(self):
+        """rustdoc rows path::Type::member, Type::member and bare member: one row
+        per place (the best-named), Vec::push first for Vec::push and for push
+        (the type with the larger API first), the struct before same-named
+        members."""
+        sym = os.path.join(FROZEN, "rust-std", "symbols.tsv")
+        if not os.path.exists(sym):
+            self.skipTest("no rust-std")
+        rows, _ = pipeline_rows("Vec::push", 'd._set_scope("rust-std")')
+        self.assertIn("Vec::push  (rust:method", rows[0])
+        self.assertFalse(any("std::vec::Vec::push  (" in r for r in rows[:3]), rows[:3])  # (same place: one row)
+        rows, _ = pipeline_rows("push", 'd._set_scope("rust-std")')
+        if "\npush\trust:method" in open(sym, encoding="utf-8", errors="replace").read():
+            self.assertIn("std::vec::Vec", rows[0])
+        rows, _ = pipeline_rows("Vec", 'd._set_scope("rust-std")')
+        self.assertIn("(rust:struct", rows[0])
+        # :DocsSymbol rust-std: one row per place in the Type::member form;
+        # a type's own method before one it has from Deref (slice::windows
+        # before Vec::windows), then the larger API (Vec::push first)
+        out = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "local o = {}\nfor _, q in ipairs({'push', 'windows', 'Vec'}) do\n"
+                       "  local r = d._ranked_rows('sym', 'rust-std', q)\n"
+                       "  o[q] = { r[1] or '', r[2] or '', r[3] or '' }\nend\n"
+                       "io.stdout:write(vim.json.encode(o))", timeout=300)
+        o = json.loads(out[out.index("{"):])
+        self.assertTrue(o["push"][0].startswith("Vec::push\t"), o["push"])
+        self.assertTrue(o["windows"][0].startswith("slice::windows\t"), o["windows"])
+        self.assertIn("(rust:struct", o["Vec"][0])
+        names = [r.split("\t")[0] for r in o["push"]]
+        self.assertEqual(len(names), len(set(r.split("\t")[3] if len(r.split("\t")) > 3 else r for r in o["push"])), o["push"])
+
+    def test_api_definitions_beat_mentions(self):
+        """An exact-name definition row of a generated api/ set comes before
+        pages that only mention the word (claripy's true / xor - not the
+        heading "### Xor = 64" nor "### signed = True"), after a hand-written
+        definition (README.persistent_mode.md's #define); a struct member
+        found by its last component stays after the hand-written docs
+        (class_init); a title with its acronym is a heading about it (LLMP)."""
+        if have_set(DATA, "angr", "v10.0.7", "api"):
+            for qy in ("true", "xor"):
+                rows, _ = pipeline_rows(qy, 'd._set_scope("angr")')
+                self.assertIn("claripy.ast.", rows[0], (qy, rows[:3]))
+        rows, _ = pipeline_rows("__AFL_FUZZ_TESTCASE_BUF", 'd._set_scope("aflpp")')
+        if rows:
+            self.assertIn("README.persistent_mode.md", rows[0])
+        rows, _ = pipeline_rows("class_init", 'd._set_scope("qemu")')
+        if rows:
+            self.assertFalse(any("(c:member" in r for r in rows[:2]), rows[:3])
+        rows, _ = pipeline_rows("LLMP", 'd._set_scope("libafl")')
+        if rows:
+            self.assertTrue(any("message_passing.md" in r for r in rows[:3]), rows[:3])
+
+    def test_signature_heading_typed_whole_or_its_start(self):
+        """A heading typed as shown - a whole signature or its start - is that
+        heading, not "the query among its parameters" (pydoc invariants:
+        tkinter propagate(flag=['_noarg_']), jinja from_string(source: ...)."""
+        q = fmt.Query("propagate(flag=['_noarg_'])", {})
+        self.assertEqual(fmt.classify(q, "#### `propagate(flag=['_noarg_'])`", "t")[:2], (1, 0))
+        self.assertEqual(fmt.classify(q, "#### `pack_propagate(flag=['_noarg_'])`", "t")[0], 4)
+        q = fmt.Query("from_string(source: str | jinja2.nodes.Template, *args, kwargs) ->", {})
+        self.assertEqual(fmt.classify(q, "###### `from_string(source: str | jinja2.nodes.Template, *args, kwargs) -> "
+                                         "jinja2.environment.Template`", "t")[0], 1)
+        q = fmt.Query("Error **errp", {})  # (still: a parameter is no heading about it)
+        self.assertEqual(fmt.classify(q, "### `bool qdev_realize(DeviceState *dev, BusState *bus, Error **errp)`", "t")[0], 4)
+
+    def test_heading_with_literal_backslash_sequences(self):
+        """A pasted heading with literal \n sequences and a trailing "\…"
+        (pydoc's ansible RETURN = '\n current:\n ...') finds its line: the
+        literal pattern keeps backslashes literal (rg and the formatter)."""
+        import glob
+        pages = [p for p in glob.glob(os.path.expanduser("~/.local/share/nvim/docs/.webcache/local/*.txt"))[:4000]
+                 if os.path.getsize(p) < 200000]
+        page = line = None
+        for p in pages:
+            for n, t in enumerate(open(p, encoding="utf-8", errors="replace"), 1):
+                if t.startswith("### `") and "RETURN = '\\n" in t:
+                    page, line = p, (n, t.rstrip("\n"))
+                    break
+            if page:
+                break
+        if not page:
+            self.skipTest("no pydoc RETURN heading rendered")
+        n, t = line
+        q = re.sub(r"^#+\s+", "", t).replace("`", "")
+        rows = fmt.run_with_lines({"paths": [page]}, q, ["%s:%d:1:%s" % (page, n, t)])
+        self.assertTrue(rows and (":%d" % n) in strip_ansi(rows[0]), rows[:1])
+        argv = fmt.rg_argv({}, q, [page])
+        out = subprocess.run(argv[:1] + ["-n", "--no-filename"] + argv[1:], capture_output=True, text=True).stdout
+        self.assertTrue(out.startswith("%d" % n), out[:200])
+
+    def test_is_translation_matches_the_formatter(self):
+        paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
+                 "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]
+        out = nvim_lua("local r = {}\nfor _, p in ipairs(vim.json.decode(%s)) do r[#r + 1] = d._is_translation(p) end\n"
+                       "io.stdout:write(vim.json.encode(r))" % json.dumps(json.dumps(paths)))
+        got = json.loads(out[out.index("["):])
+        self.assertEqual(got, [bool(fmt.TRANSLATION_RE.search(p)) for p in paths])
+
+    def test_man_section_symbols_only_that_section(self):
+        if not have_set(DATA, "man", "system", "man2"):
+            self.skipTest("no rendered man pages")
+        out = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "local r = d._ranked_rows('sym', 'man2', '')\nlocal bad = {}\n"
+                       "for _, x in ipairs(r) do local f = vim.split(x, '\\t', { plain = true })[4] or ''\n"
+                       "  if not f:find('/man2/', 1, true) then bad[#bad + 1] = x:sub(1, 80) end end\n"
+                       "io.stdout:write(vim.json.encode({ n = #r, bad = bad }))", timeout=600)
+        r = json.loads(out[out.index("{"):])
+        self.assertGreater(r["n"], 100)
+        self.assertEqual([], r["bad"][:5])
+
+
+class NoEscapesShown(unittest.TestCase):
+    """Ruling 13: no markdown escape backslash is ever visible - grep rows,
+    symbol / file rows, the page viewer's cursor line - while a backslash
+    inside a code span (a C string, a regex) is the author's and stays; the
+    search still finds either form."""
+
+    def test_grep_row_text_and_labels(self):
+        self.assertEqual(fmt.clean(r"### Command.\_\_init\_\_(self)"), "### Command.__init__(self)")
+        self.assertEqual(fmt.unescape_md(r"a \| b `re\.x` \*c\*"), "a | b `re\\.x` *c*")
+        h = fmt.Hit(kind="f", path="/x/p.md", lnum=3, col=1, text=r"Command.\_\_init\_\_ runs",
+                    label=r"[gdb] Command.\_\_init\_\_", group="/x/p.md")
+        disp = strip_ansi(fmt.row(h).split("\t")[0])
+        self.assertNotIn("\\", disp)
+        self.assertIn("Command.__init__", disp)
+
+    def test_search_matches_either_form(self):
+        q = fmt.Query("__init__", False)
+        self.assertTrue(q.contains(r"Command.\_\_init\_\_"))
+        self.assertTrue(q.contains("Command.__init__"))
+
+    def test_list_rows_and_viewer(self):
+        out = nvim_lua("io.stdout:write(d._unescape_md([[Command.\\_\\_init\\_\\_ `a\\.b` \\| x]]))")
+        self.assertIn("Command.__init__ `a\\.b` | x", out)
+        src = open(os.path.join(CONFIG, "lua", "config", "docs.lua"), encoding="utf-8").read()
+        self.assertIn('"concealcursor", "nvc"', src)  # the cursor line hides escapes in normal and visual mode
 
 
 class ListRanking(unittest.TestCase):
@@ -1003,6 +1198,25 @@ class AuditFixes(unittest.TestCase):
             self.skipTest("no angr-docs")
         rows, _ = pipeline_rows("explore find avoid", 'd._set_scope("angr")')
         self.assertTrue(rows and "explore" in rows[0].lower(), rows[:2])
+
+    def test_d2_overloads_keep_a_row_each(self):
+        """One row per (name, page, line): gdb-python 18.1's 760 index rows are
+        760 :DocsSymbol rows; the second gdb.Value.__init__ shows its line."""
+        sym = os.path.join(FROZEN, "gdb-python-18.1", "symbols.tsv")
+        if not os.path.exists(sym):
+            self.skipTest("no gdb-python-18.1")
+        want = sum(1 for l in open(sym, encoding="utf-8", errors="replace") if l.strip())
+        out = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "local r = d._ranked_rows('sym', 'gdb-python', '')\nlocal n = 0\n"
+                       "for _, x in ipairs(r) do if x:find('[gdb-python-18.1]', 1, true) then n = n + 1 end end\n"
+                       "local v = d._ranked_rows('sym', 'gdb-python', 'gdb.Value.__init__')\n"
+                       "io.stdout:write(vim.json.encode({ n = n, v = v }))", timeout=600)
+        r = json.loads(out[out.index("{"):])
+        self.assertEqual(r["n"], want)
+        self.assertGreaterEqual(len(r["v"]), 2)
+        self.assertNotEqual(r["v"][0].split("\t")[1], r["v"][1].split("\t")[1])
+        # (the grep picker keeps overloads too: one row per name, page and line)
+        self.assertIn('k = (h.path, h.lnum, re.split(r"::|\\.", h.sym)[-1] if h.sym else h.name)', open(fmt.__file__).read())
 
     def test_d13_background_warm_up(self):
         out = nvim_lua("io.stdout:write(type(d._warm))")

@@ -48,6 +48,7 @@ Exit 0 = database written, 1 = nothing usable, 2 = usage, 3 = missing tools.
 Resumable: an arch whose record build finished (<O>/.cdb-done) is not
 redone unless --force; Ctrl-C / SIGTERM leaves the finished arches in place.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import json
 import os

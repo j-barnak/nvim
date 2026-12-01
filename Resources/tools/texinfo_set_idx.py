@@ -22,6 +22,7 @@ manuals on gcc.gnu.org.
         "gcc:option", "ld:index". The node HTML is read from docsbuild's
         cache (no request when the set was just built).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import html as htmlmod
 import os
 import re

@@ -1891,7 +1891,14 @@ def emphasis(s, ital, bopen, bclose, before, after):
             post, core = core[-1] + post, core[:-1]
     if not core:
         core, pre, post = pre + post, "", ""
-    body = ("*" + esc(core) + "*") if ital else esc(core)
+    # an italic identifier that markdown would need to escape
+    # ("qdev_prop_set*()", "__init__") is code, not emphasis (ruling 13: no
+    # visible escape backslash)
+    if ital and esc(core) != core and " " not in core and re.search(r"[A-Za-z]", core) and \
+            re.fullmatch(r"[\w.:*<>\[\]()~-]+", core):
+        body = code_span(core)
+    else:
+        body = ("*" + esc(core) + "*") if ital else esc(core)
     return lead + esc(pre) + ("**" if bopen else "") + body + ("**" if bclose else "") + esc(post) + trail
 
 
@@ -2487,14 +2494,19 @@ def render_blocks(ctx, blocks, title=None, shift=0):
                 i += 1
                 continue
             if k == "cap":
-                # the label in italics, the caption's own emphasis kept:
+                # the label set off as the PDF sets it (ruling 20): bold when
+                # the PDF's label is bold, "**Fig. 5.** Overview", else in
+                # italics; the caption's own emphasis kept:
                 # "*Fig. 9.* From *SERCOM0* IRQ to handler execution"
+                first = next((t for t, _pg in ptoks if t.t.strip()), None)
+                mark = "**" if first is not None and first.bold else "*"
                 m = CAPTION_RE.match(txt)
                 lm = re.match(r"^\*([^*]+)\*(?!\*)\s*(.*)$", txt)
                 if m and txt[m.end():].strip():
-                    txt = "*" + m.group(0).strip() + "* " + txt[m.end():].lstrip()
+                    txt = mark + m.group(0).strip() + mark + " " + txt[m.end():].lstrip()
                 elif lm and CAPTION_RE.match(lm.group(1)):
-                    pass                # the label is in italics already
+                    if mark == "**":    # the label is in italics: bold in the PDF
+                        txt = "**" + lm.group(1) + "** " + lm.group(2)
                 elif not re.search(r"(?<!\\)\*", txt):
                     txt = "*" + txt + "*"
                 near = [blocks[j].kind for j in range(max(0, i - 2), min(len(blocks), i + 3)) if j != i]
@@ -2574,6 +2586,30 @@ def render_figure(ctx, blk, blocks, i):
     return out
 
 
+_RASTERS = {}
+
+
+def _page_rasters(pdf, page):
+    """[{width, height, ppi, enc}] of the raster images a page embeds
+    (pdfimages -list); [] when there are none or the tool is missing."""
+    key = (pdf, page)
+    if key not in _RASTERS:
+        out = []
+        try:
+            r = subprocess.run(["pdfimages", "-list", "-f", str(page), "-l", str(page), pdf],
+                               capture_output=True, text=True, timeout=60)
+            for ln in r.stdout.splitlines()[2:]:
+                f = ln.split()
+                if len(f) >= 14 and f[2] == "image" and f[12].isdigit():
+                    w, h = int(f[3]), int(f[4])
+                    if w >= 64 and h >= 32:          # not an icon or a rule
+                        out.append(dict(width=w, height=h, ppi=int(f[12]), enc=f[8]))
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        _RASTERS[key] = out
+    return _RASTERS[key]
+
+
 def render_png(doc, page, box):
     """Render a figure region of the PDF into the book's media/ (named by
     page and position, so a rebuild writes the same file).  A drawing is kept
@@ -2583,13 +2619,30 @@ def render_png(doc, page, box):
     pad = 4
     x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
     x1, y1 = x1 + pad, y1 + pad
+    # A drawing is rendered at 110 dpi. A raster the page embeds is rendered
+    # at its own resolution (the largest x-ppi of the page's images), so a
+    # screenshot of a listing or a datasheet table keeps every pixel: at 110
+    # dpi and 64 colours an 831 px wide screenshot came out 493 px, its small
+    # text barely legible ("Tame the (Q)emu" Fig. 7, 10).
+    rasters = _page_rasters(doc.pdf, page)
     dpi = 110
+    if rasters:
+        dpi = int(min(600, max(110, max(r["ppi"] for r in rasters))))
     s = dpi / 72.0
+    want_w = int((x1 - x0) * s)
     stem = "%s-p%03d-%d-%d" % (doc.slug, page, int(y0), int(x0))
     for ext in (".png", ".jpg"):
-        if os.path.exists(os.path.join(d, stem + ext)):
-            doc.media_files.append(stem + ext)
-            return prefix + stem + ext
+        old = os.path.join(d, stem + ext)
+        if os.path.exists(old):
+            try:
+                from PIL import Image
+                ok = Image.open(old).size[0] >= want_w - 2
+            except Exception:
+                ok = True
+            if ok:
+                doc.media_files.append(stem + ext)
+                return prefix + stem + ext
+            os.remove(old)          # rendered by an older, lower-resolution rule
     os.makedirs(d, exist_ok=True)
     tmp = os.path.join(d, stem + ".tmp")
     r = subprocess.run(["pdftocairo", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page),
@@ -2603,7 +2656,18 @@ def render_png(doc, page, box):
         from PIL import Image
         im = Image.open(tmp + ".png").convert("RGB")
         colours = im.getcolors(maxcolors=4096)
-        if colours is None:
+        if rasters:
+            # full colour: a palette only when it loses nothing; a JPEG only
+            # when the page's own image is one (a photograph)
+            if colours is not None and len(colours) <= 256:
+                im = im.quantize(colors=len(colours), method=Image.Quantize.MEDIANCUT)
+                im.save(os.path.join(d, name), optimize=True)
+            elif any(r["enc"] == "jpeg" for r in rasters) and colours is None:
+                name = stem + ".jpg"
+                im.save(os.path.join(d, name), quality=90, optimize=True)
+            else:
+                im.save(os.path.join(d, name), optimize=True)
+        elif colours is None:
             name = stem + ".jpg"
             im.save(os.path.join(d, name), quality=72, optimize=True)
         else:
@@ -2725,7 +2789,41 @@ def squeeze_prose(md):
     return "".join(p if i % 2 else re.sub(r"\n{3,}", "\n\n", p) for i, p in enumerate(parts))
 
 
+_FIG_LINE = re.compile(r"^!\[[^\]]*\]\([^)]*\)\s*$")
+_ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+")
+
+
+def unsplit_floats(md):
+    """A figure the PDF floated to the top of a page lands between two items
+    of a list that runs on across the page break ("Tame the (Q)emu" Fig. 5:
+    item 1, the figure and its caption, item 2 - two lists). The figure and
+    its caption paragraph move to just after the list."""
+    paras = md.split("\n\n")
+    i = 1
+    while i < len(paras) - 1:
+        blk = paras[i].split("\n")
+        prev_last = paras[i - 1].split("\n")[-1] if paras[i - 1] else ""
+        nxt_first = paras[i + 1].split("\n")[0]
+        pm, nm = _ITEM.match(prev_last), _ITEM.match(nxt_first)
+        if _FIG_LINE.match(blk[0]) and pm and nm and pm.group(1) == nm.group(1) and \
+                (pm.group(2) in "-*+") == (nm.group(2) in "-*+"):
+            fig = paras.pop(i)
+            # the end of the list: the last paragraph that is still items
+            j = i
+            while j + 1 < len(paras) and _ITEM.match(paras[j + 1].split("\n")[0]):
+                j += 1
+            # (the items were loose only because the figure stood between
+            # them: join the two halves back into one tight list)
+            paras[i - 1] = paras[i - 1] + "\n" + paras.pop(i)
+            j -= 1
+            paras.insert(j + 1, fig)
+            continue
+        i += 1
+    return "\n\n".join(paras)
+
+
 def post(md):
+    md = unsplit_floats(md)
     md = squeeze_prose(md)
     md = re.sub(r"⃝\s?(\d{1,2})", r"(\1)", md)
     # a wrap arrow inside running text (an inline listing broken at the
@@ -2919,7 +3017,8 @@ def target_lines(md, targets):
                     break
         else:
             for k, l in enumerate(lines):
-                if l.startswith("*" + label) or l.startswith("*" + label.rstrip(".:") + "*"):
+                if l.startswith(("*" + label, "**" + label)) or \
+                        l.startswith(("*" + label.rstrip(".:") + "*", "**" + label.rstrip(".:") + "**")):
                     hit = k
                     j = k - 1
                     while j >= 0 and not lines[j].strip():

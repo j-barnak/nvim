@@ -1103,7 +1103,7 @@ QMPT_GREP = [
     ("P3_01", "qemu", "-d item1", ["Invocation"], 1, None),
     ("P3_02", "qemu", "in_asm", ["log-items", "Invocation"], 1, None),
     ("P3_03", "qemu", "-D logfile", ["Invocation"], 1, None),
-    ("P3_04", "qemu", "-s -S", ["GDB usage"], 1, "target-avr.md's example command line ranks above gdb.md"),
+    ("P3_04", "qemu", "-s -S", ["GDB usage"], 1, None),
     ("P3_05", "qemu", "target remote", ["GDB usage"], 1, None),
     ("P3_08", "qemu", "info mtree", ["QEMU Monitor"], 1, None),
     ("P3_09", "qemu", "info qtree", ["QEMU Monitor"], 1, None),
@@ -2241,9 +2241,9 @@ QM_P4 = [
     ("P4_17", "g", "-bios", ["Invocation", "virt", "RISC-V"], 3, None),
     ("P4_18", "f", "riscv aia", ["riscv-aia"], 1, None),
     ("P4_19", "s", "riscv_aplic_create", ["riscv_aplic.h"], 1, None),
-    ("P4_20", "g", "rva23s64", ["RISC-V", "riscv"], 5,
-     ("upstream", "the RVA23 profile CPU models are only in target/riscv/cpu.c:2324 (.name = \"rva23s64\") "
-                  "and `-cpu help`; docs/system/target-riscv.rst does not list them")),
+    # (found since 2026-12-01: the Source API's "QOM types outside include/" page
+    # lists TYPE_RISCV_CPU_RVA23S64 from target/riscv)
+    ("P4_20", "g", "rva23s64", ["RISC-V", "riscv"], 5, None),
     ("P4_21", "s", "create_board_device_tree", ["fdt-common.h"], 1, None),
     ("P4_22", "s", "MemMapEntry", ["hwaddr.h"], 1, None),
 ]

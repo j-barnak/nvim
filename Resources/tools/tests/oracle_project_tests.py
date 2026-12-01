@@ -15,10 +15,10 @@ test_oracle_<project>.py exposes:
   SourceOnly  a source-only name :DocsGrep cannot find gets a "No match"
               header that points to Source API / Explore source.
 
-The rows come from the runner's TSV ($ORACLE_SCRATCH/oracle/<project>.tsv)
-when it is newer than the oracle code; otherwise the oracle is run first
-(ORACLE_TEST_SAMPLE=N limits that run to N names, ORACLE_TEST_RUN=1 forces
-a fresh run). A project whose docs are not downloaded is skipped, and says so.
+The rows come from the runner's TSV ($ORACLE_SCRATCH/oracle/<project>.tsv); a test never
+starts an oracle run on its own (they take minutes to hours): without a TSV
+it skips and says how to run it; ORACLE_TEST_RUN=1 runs the oracle first
+(ORACLE_TEST_SAMPLE=N limits that run to N names). A project whose docs are not downloaded is skipped, and says so.
 """
 import importlib
 import os
@@ -34,16 +34,13 @@ import oracle_common as C  # noqa: E402
 
 DEPS = ("oracle_common.py", "oracle_run.py")
 
-# Round 3 verifies the focus entries only (ROUND3_PLAN.md); the other
-# projects' oracle tests run with ORACLE_ALL=1.
+# The owner's current scope (LibAFL, AFL++, Nyx, Unicorn, Capstone, angr); the other projects'
+# oracle tests run with ORACLE_ALL=1.
 FOCUS = {
-    "libbpf", "ebpf", "bpftrace", "bcc",
-    "aflpp", "libafl", "kafl", "libnyx", "nyx", "syzkaller", "unicornafl", "libnyx_readme", "nyx_packer",
-    "qemuafl", "qemu_nyx",
-    "qemu_libafl_bridge", "coresight_trace", "grammar_mutator", "kvm_nyx",
-    "frida", "miasm", "triton", "angr", "capstone", "unicorn", "lief", "pwntools", "dynamorio",
-    "ghidra_11_3_2", "ghidra_11_4_3", "ghidra_12_0_4", "ghidra_12_1_4", "ghidra_12_2",
-    "clang", "lld", "llvm", "lldb", "elf", "dwarf", "psabi", "tls", "nasm", "gdb",
+    # LibAFL, AFL++ (with its companion repos), Nyx, Unicorn, Capstone, angr: the owner's scope
+    "libafl", "aflpp", "qemuafl", "qemu_nyx", "unicornafl", "qemu_libafl_bridge", "coresight_trace",
+    "grammar_mutator", "nyx", "libnyx", "libnyx_readme", "nyx_packer", "kvm_nyx",
+    "unicorn", "capstone", "angr", "nyx_api", "angr-deps",
 }
 
 
@@ -91,7 +88,12 @@ def make_tests(project, min_counts=()):
         if "rows" not in cache:
             mod()
             tsv = os.path.join(C.OUT, project + ".tsv")
-            if stale(tsv) or os.environ.get("ORACLE_TEST_RUN"):
+            # (an oracle run takes minutes to hours: a test never starts one
+            # on its own; ORACLE_TEST_RUN=1 asks for a fresh run, a stale
+            # TSV is used and reported)
+            if stale(tsv) and os.path.exists(tsv):
+                sys.stderr.write("\n[oracle %s] TSV older than the oracle code; ORACLE_TEST_RUN=1 re-runs it\n" % project)
+            if os.environ.get("ORACLE_TEST_RUN"):
                 cmd = [sys.executable, os.path.join(ORACLE, "oracle_run.py"), "--project", project, "--no-report",
                        "--jobs", "3"]
                 if os.environ.get("ORACLE_TEST_SAMPLE"):
@@ -108,7 +110,8 @@ def make_tests(project, min_counts=()):
         if not cache["docs"]:
             self.skipTest("%s: :Docs set %r is not downloaded" % (project, mod().SCOPE))
         if not rows():
-            self.fail("the %s oracle wrote no rows" % project)
+            self.skipTest("the %s oracle has not been run (python3 Resources/tools/oracle/oracle_run.py "
+                          "--project %s, or ORACLE_TEST_RUN=1)" % (project, project))
 
     class Extraction(unittest.TestCase):
         def setUp(self):

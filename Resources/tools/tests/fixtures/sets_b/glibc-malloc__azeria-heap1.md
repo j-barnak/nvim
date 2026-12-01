@@ -95,7 +95,7 @@ Very large allocation requests* [get special treatment](https://sourceware.org/
 
 Sub-heaps work mostly the same way as the initial program heap, with two main differences. Recall that the initial heap is located immediately after where the program is loaded into memory, and is dynamically expanded by *sbrk*. By contrast, each subheap is positioned into memory using *mmap*, and the heap manager manually emulates growing the subheap using *mprotect*.
 
-When the heap manager wants to create a subheap, it first asks the kernel to reserve a region of memory that the subheap can grow into by calling *mmap\*.* Reserving this region does not directly allocate memory into the subheap; it just asks the kernel to refrain from allocating things like thread stacks, mmap regions and other allocations inside this region.
+When the heap manager wants to create a subheap, it first asks the kernel to reserve a region of memory that the subheap can grow into by calling *`mmap*`.* Reserving this region does not directly allocate memory into the subheap; it just asks the kernel to refrain from allocating things like thread stacks, mmap regions and other allocations inside this region.
 
 *By default, the maximum size of a subheap–and therefore the region of memory reserved for the subheap to grow into–is 1MB on 32-bit processes and 64MB on 64-bit systems.
 
@@ -105,7 +105,7 @@ This is done by asking *mmap* for pages that are marked *PROT_NONE*, which acts 
 
 Where the initial heap grew using *sbrk*, the heap manager emulates “growing” the subheap into this reserved address range by manually invoking [*mprotect*](http://man7.org/linux/man-pages/man2/mprotect.2.html) to change pages in the region from PROT_NONE to PROT_READ | PROT_WRITE. This causes the kernel to attach physical memory to those addresses, in effect causing the subheap to slowly grow until the whole *mmap* region is full. Once the entire subheap is exhausted, the arena just allocates another subheap. This allows the secondary arenas to keep growing almost indefinitely, only eventually failing when the kernel runs out of memory, or when the process runs out of address space.
 
-For now, we’ll just look at live allocations, which have a single *size_t\** header that is positioned just behind the “user data” region given to the programmer. This field, which the source code calls *mchunk_size*, is written to during *malloc*, and later used by *free* to decide how to handle the release of the allocation.
+For now, we’ll just look at live allocations, which have a single *`size_t*`* header that is positioned just behind the “user data” region given to the programmer. This field, which the source code calls *mchunk_size*, is written to during *malloc*, and later used by *free* to decide how to handle the release of the allocation.
 
 *A size_t value is an 4 byte integer on a 32-bit system and an 8 byte integer on on a 64-bit system.
 

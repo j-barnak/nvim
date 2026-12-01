@@ -63,7 +63,9 @@ EXPECT = {
              "qemu_plugin_num_vcpus": None, "qemu_plugin_hwaddr_device_name": None,
              "qemu_plugin_register_vcpu_tb_trans_cb": None,
              "MachineClass": None, "TYPE_MACHINE": None,     # hw/boards.h before v11
-             "object_new": "qom/object.h.md"},
+             "object_new": "qom/object.h.md",
+             # QOM type names defined only in .c files
+             "TYPE_PCI_BRIDGE_DEV": "qom-types-in-c.md", "TYPE_PXB_HOST": "qom-types-in-c.md"},
     "linux": {"kmalloc": "include/linux/slab.h.md", "pm_runtime_get_sync": "include/linux/pm_runtime.h.md",
               "devm_kzalloc": None, "list_add": "include/linux/list.h.md"},
 }
@@ -221,7 +223,7 @@ class SourceApiRows(unittest.TestCase):
                     ls = cache[rel]
                     text = ls[line - 1] if 1 <= line <= len(ls) else ""
                     if B._short(name).lower() not in B._plain(text) or (
-                            kind.startswith("c:") and not re.fullmatch(r"[A-Za-z_]\w*", name)):
+                            kind.startswith("c:") and not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?", name)):
                         bad.append("%s: %s (%s) -> %s:%d %r" % (os.path.relpath(api, DATA), name, kind, rel, line, text[:60]))
         self.assertEqual([], bad[:10], "%d rows on a line without their name" % len(bad))
 
@@ -252,6 +254,64 @@ class SourceApiRows(unittest.TestCase):
                         self.assertIn("ecc_aloc_point", fh.read().split("\n")[line - 1])
                     checked += 1
         self.assertGreater(checked, 0, "no Linux version with the ecc_aloc_point comment to check")
+
+
+class SourceApiMembers(unittest.TestCase):
+    """Struct/union members are rows "Struct.member" at the member's line
+    (QOM class hooks a device author sets: DeviceClass.realize, vmsd)."""
+    CASES = {"qemu": ["DeviceClass.realize", "DeviceClass.vmsd", "MachineClass.default_cpus",
+                      "PCIDeviceClass.exit", "PCIDeviceClass.config_read"],
+             "linux": ["file_operations.read", "file_operations.unlocked_ioctl", "device.parent"]}
+
+    def test_members_indexed_on_their_line(self):
+        for project, names in self.CASES.items():
+            for api in api_dirs(project):
+                rows = {}
+                for r in read_symbols(api):
+                    rows.setdefault(r[0], r)
+                with self.subTest(api=api):
+                    if not any(k == "c:member" for _n, k, _p, _l in rows.values()):
+                        self.skipTest("%s predates member rows" % api)
+                    for n in names:
+                        self.assertIn(n, rows, "%s: %s" % (api, n))
+                        _n, kind, rel, line = rows[n]
+                        self.assertEqual(kind, "c:member")
+                        with open(os.path.join(api, rel), encoding="utf-8") as fh:
+                            text = fh.read().split("\n")[line - 1]
+                        self.assertRegex(text, r"\b%s\b" % n.split(".")[1], "%s -> %s:%d" % (n, rel, line))
+
+
+class SourceApiEnumerators(unittest.TestCase):
+    """Every enumerator of a line that lists several (unicorn 1.0.3's x86.h:
+    "UC_X86_REG_FPSW, UC_X86_REG_FS, ..., UC_X86_REG_RAX,"), with or without
+    "= value", comments between, macro calls in an initializer."""
+
+    def test_multi_enumerator_line(self):
+        import source_api_build as sab
+        saved = sab.P
+        try:
+            for proj in ("unicorn", "linux"):
+                sab.P = sab.PROJECTS[proj]
+                got = sab.enumerators([
+                    "typedef enum uc_x86_reg {",
+                    "    UC_X86_REG_INVALID = 0,",
+                    "    UC_X86_REG_FPSW, UC_X86_REG_FS, /* segment */ UC_X86_REG_GS,",
+                    "    UC_X86_REG_IP, UC_X86_REG_RAX = BIT(3, 4), UC_X86_REG_RBP = 1 << 2, // last",
+                    "    UC_X86_REG_ENDING",
+                    "} uc_x86_reg;"])
+                self.assertEqual([n for n, _k in got], [
+                    "UC_X86_REG_INVALID", "UC_X86_REG_FPSW", "UC_X86_REG_FS", "UC_X86_REG_GS",
+                    "UC_X86_REG_IP", "UC_X86_REG_RAX", "UC_X86_REG_RBP", "UC_X86_REG_ENDING"], proj)
+                self.assertEqual(dict(got)["UC_X86_REG_RAX"], 3)
+        finally:
+            sab.P = saved
+
+    def test_unicorn_103_x86_rax(self):
+        api = os.path.join(DATA, "unicorn", "1.0.3", "api")
+        if not os.path.exists(os.path.join(api, "symbols.tsv")):
+            self.skipTest("no unicorn 1.0.3 set")
+        rows = {r[0]: r for r in read_symbols(api)}
+        self.assertIn("UC_X86_REG_RAX", rows)
 
 
 class SourceApiLinks(unittest.TestCase):
@@ -312,6 +372,13 @@ class SourceApiPages(unittest.TestCase):
         self.assertIn("- **`EFI_SUCCESS`**: The requested pages were allocated.", sec)
         self.assertIn("- **`Type`**: [in] The type of allocation to perform.", sec)
 
+    def test_params_and_return(self):
+        md = self.page("capstone", "capstone/capstone.h.md")
+        sec = md.split("## `size_t cs_disasm(", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- **`code`**: buffer containing raw binary code to be disassembled.", sec)
+        self.assertIn("**Returns:** the number of successfully disassembled instructions", sec)
+        self.assertNotIn("@return", sec)
+
     def test_plain_comment_above_declaration_is_its_doc(self):
         md = self.page("unicorn", "unicorn/unicorn.h.md")
         sec = md.split("## `uc_err uc_open(uc_arch arch, uc_mode mode, uc_engine **uc)`", 1)[1].split("\n## ", 1)[0]
@@ -350,6 +417,151 @@ class SourceApiMenus(unittest.TestCase):
             self.assertTrue(sab.PROJECTS[project].get("ext"))
         for project in ("qemu", "linux"):
             self.assertTrue(sab.PROJECTS[project].get("plain"))
+
+
+# ── source_api_extra.py sets (Python/Rust packages, Nyx, AFL++ extras) ──────
+# project -> {name: page it must be indexed on (None: any)}; the source-only
+# names the oracles listed with no row anywhere before these sets existed
+EXTRA_EXPECT = {
+    "angr": {"angr.go.sim_type.GoSimType": "angr/go/sim_type.md",
+             "angr.analyses.loop_analysis.LoopAnalysisState": "angr/analyses/loop_analysis.md",
+             "angr.analyses.decompiler.known_patterns.gating.all_of": "angr/analyses/decompiler/known_patterns/gating.md",
+             "angr.project.Project.hook": None, "angr.sim_options": "angr/sim_options.md"},
+    "libnyx": {"nyx_config_load": "c-api.md", "nyx_exec": "c-api.md", "NyxProcess": "libnyx/src/lib.rs.md",
+               "option_set_reload_mode": "libnyx/src/lib.rs.md", "NyxReturnValue": "libnyx/src/lib.rs.md",
+               "cow_primary_size": "config/src/config.rs.md"},
+    "kvm-nyx": {"KVM_EXIT_KAFL_ACQUIRE": "kvm-nyx/include/uapi/linux/kvm.h.md",
+                "HYPERCALL_KAFL_RAX_ID": "kvm-nyx/include/uapi/linux/kvm.h.md",
+                "KVM_VMX_PT_CONFIGURE_CR3": "kvm-nyx/include/uapi/linux/kvm.h.md",
+                "KVM_NYX_PT": "kvm-nyx/include/uapi/linux/kvm.h.md"},
+    "nyx": {"HYPERCALL_KAFL_GET_PROGRAM": "nyx.h.md", "kAFL_ranges": "nyx.h.md", "enabled": "nyx.h.md",
+            "is_nyx_vcpu": "nyx.h.md", "--nyx_net": "packer-options.md", "seed_path": "libnyx-config.md",
+            "aux_buffer_size": "qemu-nyx/interface.md", "NYX_DISABLE_BLOCK_COW": "qemu-nyx/interface.md",
+            "HYPERCALL_KAFL_MTF": "qemu-nyx/interface.md"},
+    "aflpp": {"AFL_CMPLOG": "envs.md", "afl_custom_post_run": "custom-mutator-api.md",
+              "afl_custom_fuzz": "custom-mutator-api.md", "--as_queue": "tool-usage.md",
+              "afl_state_t": "afl-fuzz.h.md", "MAP_SIZE": "config.h.md"},
+    "libafl": {"Accelerator": None, "DefaultDevices": None, "AcquireCommand": None, "IntelPTModule": None},
+    # (names every binding has: 1.x/2.0 bindings/python/unicorn/unicorn.py, 2.1 unicorn_py3)
+    "unicorn": {"context_update": None, "emu_start": None, "UcError": None,
+                "UNICORN_ENGINE_H": "headers-guards-and-platform.md", "usleep": "headers-guards-and-platform.md"},
+}
+
+
+class SourceApiExtraSets(SourceApiSets):
+    """The sets source_api_extra.py builds: pages listed in index.tsv, the
+    names above indexed on a line that shows them, :DocsGrep scoped to the
+    set reaching their page, and no visible markdown escape (ruling 13)."""
+
+    def check_project(self, project):
+        saved = EXPECT.get(project)
+        EXPECT[project] = EXTRA_EXPECT[project]
+        try:
+            SourceApiSets.check_project(self, project)
+        finally:
+            if saved is None:
+                EXPECT.pop(project)
+            else:
+                EXPECT[project] = saved
+
+    def test_angr(self):
+        self.check_project("angr")
+
+    def test_libnyx(self):
+        self.check_project("libnyx")
+
+    def test_kvm_nyx(self):
+        self.check_project("kvm-nyx")
+
+    def test_nyx(self):
+        self.check_project("nyx")
+
+    def test_aflpp_extras(self):
+        self.check_project("aflpp")
+
+    def test_libafl(self):
+        self.check_project("libafl")
+
+    def test_unicorn_python(self):
+        self.check_project("unicorn")
+
+    def test_unicorn_py3_binding(self):
+        """2.1's unicorn_py3 package: its classes by short and full name."""
+        for api in api_dirs("unicorn"):
+            if not os.path.isdir(os.path.join(api, "python", "unicorn", "unicorn_py3")):
+                continue
+            names = {r[0] for r in read_symbols(api)}
+            for n in ("UcAArch32", "unicorn.unicorn_py3.unicorn.Uc.context_update", "unicorn.unicorn_py3.arch.intel.UcIntel"):
+                self.assertIn(n, names, api)
+
+    def test_no_visible_escapes(self):
+        import re
+        bad = []
+        for project in EXTRA_EXPECT:
+            for api in api_dirs(project):
+                for p in glob.glob(os.path.join(api, "**", "*.md"), recursive=True):
+                    fence = None
+                    with open(p, encoding="utf-8") as fh:
+                        for i, ln in enumerate(fh, 1):
+                            m = re.match(r"^(`{3,})", ln)
+                            if m and (fence is None or m.group(1) == fence):
+                                fence = None if fence else m.group(1)
+                                continue
+                            if fence:
+                                continue
+                            t = re.sub(r"(`+)(?:(?!\1).)+?\1", "", ln)
+                            if re.search(r"\\[!-/:-@\[-`{-~]", t) and not re.search(r"^\|.*\\\|", ln):
+                                bad.append("%s:%d %r" % (os.path.relpath(p, DATA), i, ln[:80]))
+        self.assertEqual([], bad[:10], "%d visible escapes" % len(bad))
+
+    # (the base class's own tests run once, in SourceApiSets)
+    test_libbpf = test_capstone = test_keystone = test_uefi_mdepkg = test_xen_public = None
+    test_qemu = test_linux = test_qemu_plugin_api_complete = test_unicorn = None
+
+
+class SourceApiExtraBuilder(unittest.TestCase):
+    """Docstring / doc comment rendering rules of source_api_extra.py."""
+
+    def setUp(self):
+        import source_api_extra as x
+        self.x = x
+
+    def test_google_args_become_a_list(self):
+        md = "\n".join(self.x.doc_md("Read it.\n\nArgs:\n    a  : first\n        more\n    b  : second\n"))
+        self.assertIn("- `a`: first more", md)
+        self.assertIn("- `b`: second", md)
+
+    def test_sphinx_fields_and_roles(self):
+        md = "\n".join(self.x.doc_md("X.\n\n:param arch: The arch, see :func:`angr.foo.bar`.\n:rtype: int\n"))
+        self.assertIn("- *param* `arch`: The arch, see `angr.foo.bar`.", md)
+        self.assertNotIn(":func:", md)
+
+    def test_doctest_and_literal_blocks_fenced(self):
+        md = self.x.doc_md("Example::\n\n    x = 1\n\n>>> f(1)\n2\n")
+        self.assertIn("```python", md)
+        self.assertIn("```pycon", md)
+
+    def test_hazards_become_code_spans(self):
+        self.assertEqual(self.x.prose("pass *args and __init__ here"), "pass `*args` and `__init__` here")
+        self.assertEqual(self.x.prose("a *real* emphasis"), "a *real* emphasis")
+
+    def test_rust_signature_keeps_extern_c(self):
+        lines = ['#[no_mangle]', 'pub extern "C" fn nyx_new(config: *mut c_void, worker_id: u32) -> *mut NyxProcess {', '}']
+        self.assertEqual(self.x.rust_sig(lines, 1),
+                         'pub extern "C" fn nyx_new(config: *mut c_void, worker_id: u32) -> *mut NyxProcess')
+
+    def test_menu_rows(self):
+        with open(os.path.join(NVIM_CFG, "lua", "config", "docs.lua"), encoding="utf-8") as fh:
+            src = fh.read()
+        for needle in ('M._api_menu("angr"', 'M._api_menu("aflpp"', 'M._api_menu("libafl"',
+                       'M._with_api_row("libnyx"', 'M._with_api_row("kvm-nyx"', 'M._source_api("nyx", "master")'):
+            self.assertIn(needle, src)
+        import source_api_extra as x
+        p = subprocess.run(["nvim", "--headless", "-c",
+                            "lua local d = require('config.docs'); io.stdout:write(vim.json.encode(d._API_EXTRA))",
+                            "-c", "qa!"], capture_output=True, text=True, timeout=60, cwd=NVIM_CFG)
+        got = json.loads(p.stdout[p.stdout.index("{"):])
+        self.assertEqual(set(got), set(x.BUILDERS))
 
 
 if __name__ == "__main__":

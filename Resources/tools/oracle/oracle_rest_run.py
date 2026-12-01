@@ -11,6 +11,7 @@ summary as every other oracle.
 Options after the module names are oracle_run.py's (--jobs, --out, --report,
 --no-report, --sample, --kind, --name).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import importlib
 import os
@@ -95,6 +96,8 @@ def main(argv=None):
     rargs.add_argument("--report", default=R.C.REPORT)
     rargs.add_argument("--no-report", action="store_true")
     rargs.add_argument("--fresh", action="store_true", help="ignore the checkpoint of an interrupted run")
+    rargs.add_argument("--recheck-misses", action="store_true",
+                       help="re-check the checkpoint's documented misses (oracle_run.py's option)")
     args = rargs.parse_args(rest)
     args.jobs = max(1, min(4, args.jobs))
     rc = 0

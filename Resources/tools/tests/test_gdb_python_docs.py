@@ -129,19 +129,11 @@ def fences(md):
 
 
 def upstream_examples(box):
-    """The example blocks a reader sees: one per outermost example box (its
-    <pre>s joined as shown), plus any <pre> outside one."""
-    out = []
-    for pre in box.find_all("pre"):
-        top = None
-        for p in pre.parents:
-            if p.name == "div" and any(GP.EXAMPLE_BOX.match(c) for c in (p.get("class") or [])):
-                top = p
-        if top is None:
-            out.append((pre, GP._shown(pre)))
-        elif pre is top.find("pre"):
-            out.append((pre, "".join(GP._shown(p) for p in top.find_all("pre"))))
-    return out
+    """Every <pre> as a reader sees it (ruling 7: the adjacent <pre>s of an
+    @group example are separate blocks)."""
+    # (a whitespace-only <pre>, the blank line makeinfo puts between two
+    # @group parts, holds no text: the converter writes no empty fence)
+    return [(pre, GP._shown(pre)) for pre in box.find_all("pre") if GP._shown(pre).strip()]
 
 
 def have_set(ver=None):
@@ -532,13 +524,19 @@ class Prefilter(unittest.TestCase):
         self.assertEqual(c("#include <immintrin.h>\n\nvoid\nf (void)\n{\n}\n"), "c")
         self.assertEqual(c('print gdb.string_to_argv ("1 2")\n'), "python")
 
-    def test_groups_merged(self):
+    def test_group_blocks_stay_separate(self):
         s = self.run_pf('<div class="smallexample"><pre class="smallexample">int a;\n</pre>'
                         '<pre class="smallexample">\n\n</pre><pre class="smallexample">int b;\n</pre></div>')
         pres = s.find_all("pre")
-        self.assertEqual(len(pres), 1)
-        self.assertEqual(pres[0].get_text(), "int a;\n\nint b;\n")
+        self.assertEqual([p.get_text() for p in pres], ["int a;\n", "\n", "int b;\n"])
         self.assertEqual(pres[0].find("code")["class"], ["language-c"])
+
+    def test_identifier_link_is_code(self):
+        s = self.run_pf('<p>see <a href="#Command_002e_005f_005finit_005f_005f">Command.__init__</a> and '
+                        '<a href="#x">Values From Inferior</a></p>')
+        a = s.find_all("a")
+        self.assertEqual(a[0].find("code").get_text(), "Command.__init__")
+        self.assertIsNone(a[1].find("code"))
 
     def test_class_definition(self):
         s = self.run_pf('<dl><dt><a name="index-gdb_002eThread"></a>class: <strong>gdb.Thread</strong></dt>'
@@ -565,10 +563,15 @@ class Prefilter(unittest.TestCase):
         base = GI.base_url(old)
         if base.startswith(GP.PUBLISHED):
             self.skipTest("published")
-        s = self.run_pf('<p><a href="Breakpoints.html#x">b</a> <a href="Values-From-Inferior.html">v</a></p>',
-                        base + "Basic-Python.html", old)
+        # a node of neither the Python set nor the release's whole manual (a
+        # node the newer manual added) goes to the published manual; a node
+        # of the release's manual (Breakpoints) stays a page of the library
+        s = self.run_pf('<p><a href="Core-Files-In-Python.html#x">c</a> <a href="Breakpoints.html">b</a> '
+                        '<a href="Values-From-Inferior.html">v</a></p>', base + "Basic-Python.html", old)
         hrefs = [a["href"] for a in s.find_all("a")]
-        self.assertEqual(hrefs, [GP.PUBLISHED + "Breakpoints.html#x", "Values-From-Inferior.html"])
+        want_b = "Breakpoints.html" if os.path.exists(os.path.join(DOCS, "gdb-manual-" + old, "index.tsv")) \
+            else GP.PUBLISHED + "Breakpoints.html"
+        self.assertEqual(hrefs, [GP.PUBLISHED + "Core-Files-In-Python.html#x", want_b, "Values-From-Inferior.html"])
 
 
 # ── the viewer ──────────────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ published version: UEFI 2.11, Platform Initialization (PI) 1.10 and ACPI 6.6.
                           ("19.6.3. Acquire (Acquire a Mutex)" -> Acquire)
         each at its line (the heading, or the listing line).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

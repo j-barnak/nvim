@@ -97,6 +97,11 @@ package.loaded["config.src"] = {
 	open = function(name, url, _, _, ref)
 		R.src_opens[#R.src_opens + 1] = { name = name, url = url, ref = ref }
 	end,
+	-- (an installed package's directory: pydoc's Browse source)
+	open_dir = function(dir, opts)
+		R.src_opens[#R.src_opens + 1] = { name = dir, url = "file://" .. dir, ref = opts and opts.file or nil }
+		return (opts and opts.tagfile) or ""
+	end,
 }
 
 -- Repos too large for a first-open clone in an audit (kernel-size trees).

@@ -1,6 +1,6 @@
 # `tkinter` — Python interface to Tcl/Tk
 
-**Source code:** [Lib/tkinter/\_\_init\_\_.py](https://github.com/python/cpython/tree/3.15/Lib/tkinter/__init__.py)
+**Source code:** [`Lib/tkinter/__init__.py`](https://github.com/python/cpython/tree/3.15/Lib/tkinter/__init__.py)
 
 ------------------------------------------------------------------------
 

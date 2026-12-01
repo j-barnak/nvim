@@ -52,6 +52,7 @@ page's own URL, https://en.cppreference.com/w/<page>.html, so the viewer can
 hash them; a link to a page the archive lacks keeps its text and loses the
 link.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

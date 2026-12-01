@@ -50,6 +50,11 @@ MANUALS = {
     "gdb/doc/gdb.texinfo": (["/gdb/doc", "/gdb/version.in", "/readline/readline/doc"],
                             ["readline/readline/doc"], _gdb_prep),
 }
+# makeinfo variables per manual. GDB: FORMAT_MENU=menu writes every @menu as
+# the release's own HTML does (makeinfo 7's default, a mini table of contents,
+# leaves out the nodes that have no sectioning command: the six man pages
+# under "Man Pages" were unreachable)
+FLAGS = {"gdb/doc/gdb.texinfo": ["-c", "FORMAT_MENU=menu"]}
 
 
 def _run(cmd, cwd=None, timeout=900):
@@ -113,7 +118,9 @@ def checkout(repo, ref, manual):
 def render(repo, ref, manual):
     """The directory of makeinfo's HTML of `manual` at `ref` (built once)."""
     tree = checkout(repo, ref, manual)
-    out = os.path.join(tree, ".html-%s" % makeinfo_version())
+    flags = FLAGS.get(manual, [])
+    tag = "-" + hashlib.sha256(" ".join(flags).encode()).hexdigest()[:6] if flags else ""
+    out = os.path.join(tree, ".html-%s%s" % (makeinfo_version(), tag))
     if os.path.exists(os.path.join(out, "index.html")):
         return out
     os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -128,7 +135,7 @@ def render(repo, ref, manual):
         shutil.copytree(os.path.join(tree, os.path.dirname(manual)), docdir)
         if prep:
             prep(tree, docdir)
-        cmd = ["makeinfo", "--html", "-I", docdir]
+        cmd = ["makeinfo", "--html"] + flags + ["-I", docdir]
         for inc in incs:
             cmd += ["-I", os.path.join(tree, inc)]
         cmd += ["-o", os.path.join(work, "html"), os.path.join(docdir, os.path.basename(manual))]

@@ -12,6 +12,7 @@
 #     with the cell's own markup, splitting the table into segments, each of
 #     which repeats the table's header row
 # Runs first in the pipeline; compact_tables.py narrows the widths afterwards.
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import sys
 from bs4 import BeautifulSoup
 

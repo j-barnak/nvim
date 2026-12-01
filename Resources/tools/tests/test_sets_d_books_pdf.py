@@ -62,7 +62,9 @@ PDF_BOOKS = [
     "books/books-security/tame-the-qemu-sstic-2024",
 ]
 
-CAPTION = re.compile(r"^\*(Figure|Fig\.|Table|Listing|Algorithm)\s*[\w.-]+[:.]", re.I)
+# (an italic label, or a bold one where the PDF sets it bold: ruling 20)
+CAPTION = re.compile(r"^(?:\*(Figure|Fig\.|Table|Listing|Algorithm)\s*[\w.-]+[:.]|"
+                     r"\*\*(Figure|Fig\.|Table|Listing|Algorithm)\s*[\w.-]+[:.]\*\*)", re.I)
 
 
 def registry():
@@ -114,7 +116,7 @@ def chk_running_heads(path, text):
         # (emphasis does not make a label a running head: the seL4 manual's
         # repeated "*Description:* See Section 2.2" is a field label)
         e = re.sub(r"(?<!\\)\*+", "", s)
-        if 5 <= len(s) <= 80 and not re.match(r"^(#|[-*+] |\d+\. |\||>|\[\^|!\[|\*Figure)", s) \
+        if 5 <= len(s) <= 80 and not re.match(r"^(#|[-*+] |\d+\. |\||>|\[\^|!\[|\*{1,2}Figure)", s) \
                 and not re.match(r"^[\W\d]+$", s) and not re.search(r"[.:;]$|^\w[\w ]{0,20}: ", e):
             seen.setdefault(s, []).append(n)
     return [(v[0], "%dx %r" % (len(v), k)) for k, v in seen.items() if len(v) >= 3]

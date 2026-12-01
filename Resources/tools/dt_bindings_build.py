@@ -28,6 +28,7 @@ type or constraint, description); Pattern properties; Required; what it
 inherits (allOf $ref, linked to the rendered page); Examples (each a dts
 fence). Schemas that fail to parse are listed in the report and skipped.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import shutil

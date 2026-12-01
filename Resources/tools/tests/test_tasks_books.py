@@ -802,7 +802,7 @@ CHAPTER_BOOKS = {
     "ir0nstone: Binary Exploitation Notes": "books-security/ir0nstone-binary-exploitation",
     "Build Your Own Git (CodeCrafters)": "books-vcs/build-your-own-git",
     # added 2026-11-30 (SSTIC 2024 paper, pdf_build.sh book mode)
-    "Tame The QEMU (SSTIC 2024, Cauquil)": "books-security/tame-the-qemu-sstic-2024",
+    "Tame the (Q)emu: debug firmware on custom emulated board (SSTIC 2024)": "books-security/tame-the-qemu-sstic-2024",
 }
 MDBOOKS = {
     "Rust by Example": "rust-by-example",

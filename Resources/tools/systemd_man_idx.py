@@ -27,6 +27,7 @@ directive systemd.directives(7) lists.
         An entry is kept only when its name is written on that page (the
         search audit's rule). The HTML comes from docsbuild's cache.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import collections
 import hashlib
 import os

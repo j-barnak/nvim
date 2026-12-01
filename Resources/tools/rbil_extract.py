@@ -6,6 +6,7 @@
 # stdout. (Titles come from a static well-known-interrupt map in rbil_build.sh; a
 # derived "dominant category" was tried and rejected as misleading, since a vendor
 # product with many sub-functions outweighs the interrupt's actual purpose.)
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import sys, re
 from bs4 import BeautifulSoup
 

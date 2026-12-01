@@ -241,6 +241,7 @@ precede it in the file. Deleting one icon-only anchor in a heading re-indented
 unchanged and the indentation is the author's.
 """
 
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import base64
 import copy
 import os
@@ -1732,6 +1733,103 @@ def trim_pre(el):
 
 
 _KEEP_BLANK = "\ue031"
+
+# media=SET (clean opt): the page's remote pictures are downloaded into the
+# set's own media directory and the markdown points at the local copy, so a
+# frozen set shows its figures offline (QEMU Internals' CPIOM diagrams were
+# remote URLs the viewer could not open). Names are content hashes (the same
+# picture on many pages is stored once); the alt text stays. Not kept: SVG
+# (an icon or a badge drawn as text), anything under 2 KB or 48 px (tracking
+# pixels, spacers, badges), badge hosts.
+_DOCS_ROOT = os.environ.get("DOCS_MEDIA_ROOT") or \
+    os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs"))
+_IMG_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                          "nvim", "docs-html", "img")
+_BADGE_HOST = re.compile(r"(shields\.io|badge|travis-ci|circleci|codecov|coveralls|"
+                         r"gravatar|googletagmanager|doubleclick|pixel)", re.I)
+
+
+def _fetch_image(url):
+    """bytes of url (cached by URL), or None."""
+    import hashlib
+    import urllib.request
+    os.makedirs(_IMG_CACHE, exist_ok=True)
+    cp = os.path.join(_IMG_CACHE, hashlib.sha256(url.encode()).hexdigest())
+    if os.path.exists(cp):
+        data = open(cp, "rb").read()
+        return data or None
+    data = b""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) docs-viewer"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            if (r.headers.get("Content-Type") or "").split(";")[0].strip().startswith("image/"):
+                data = r.read(20 * 1024 * 1024)
+    except Exception:
+        data = b""
+    open(cp, "wb").write(data)          # (a miss is cached too: no refetch storm)
+    return data or None
+
+
+def _image_kind(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None                          # SVG, HTML error pages, anything else
+
+
+def localise_images(lines, setname):
+    import hashlib
+    if not re.fullmatch(r"[\w.+-]+", setname or ""):
+        return lines
+    media = os.path.join(_DOCS_ROOT, setname, "media")
+    out, fence = [], None
+    rx = re.compile(r"(!\[[^\]]*\]\()(https?://[^)\s]+)(\))")
+    for ln in lines:
+        m = re.match(r"^[ \t>]*(`{3,}|~{3,})", ln)
+        if m:
+            if fence is None:
+                fence = m.group(1)[0]
+            elif m.group(1)[0] == fence:
+                fence = None
+            out.append(ln)
+            continue
+        if fence or "](http" not in ln:
+            out.append(ln)
+            continue
+
+        def sub(mm):
+            url = mm.group(2)
+            if _BADGE_HOST.search(url) or url.lower().split("?")[0].endswith(".svg"):
+                return mm.group(0)
+            data = _fetch_image(url)
+            if not data or len(data) < 2048:
+                return mm.group(0)
+            ext = _image_kind(data)
+            if ext is None:
+                return mm.group(0)
+            try:
+                from PIL import Image
+                import io
+                w, h = Image.open(io.BytesIO(data)).size
+                if w < 48 or h < 48:
+                    return mm.group(0)
+            except Exception:
+                pass
+            name = hashlib.sha256(data).hexdigest()[:20] + ext
+            os.makedirs(media, exist_ok=True)
+            path = os.path.join(media, name)
+            if not os.path.exists(path):
+                tmp = path + ".part"
+                open(tmp, "wb").write(data)
+                os.replace(tmp, path)
+            return mm.group(1) + "media/" + name + mm.group(3)
+        out.append(rx.sub(sub, ln))
+    return out
 
 
 def keep_trailing_blanks(el):
@@ -3545,6 +3643,8 @@ if mode == "clean":
         with open(anc_path, "w", encoding="utf-8") as fh:
             for i, n in anchors:
                 fh.write("%s\t%d\n" % (i, n))
+    if opt("media"):
+        final = localise_images(final, opt("media"))
     sys.stdout.write("\n".join(final))
     sys.exit(0)
 

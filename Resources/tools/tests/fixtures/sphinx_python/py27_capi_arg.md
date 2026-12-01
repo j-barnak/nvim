@@ -8,11 +8,11 @@ A format string consists of zero or more “format units.” A format unit descr
 
 These formats allow accessing an object as a contiguous chunk of memory. You don’t have to provide raw storage for the returned unicode or bytes area. Also, you won’t have to release any memory yourself, except with the `es`, `es#`, `et` and `et#` formats.
 
-- **`s` (string or Unicode) [const char \*]**
+- **`s` (string or Unicode) [`const char *`]**
 
   Convert a Python string or Unicode object to a C pointer to a character string. You must not provide storage for the string itself; a pointer to an existing string is stored into the character pointer variable whose address you pass. The C string is NUL-terminated. The Python string must not contain embedded NUL bytes; if it does, a [`TypeError`](../library/exceptions.md#exceptions.TypeError) exception is raised. Unicode objects are converted to C strings using the default encoding. If this conversion fails, a [`UnicodeError`](../library/exceptions.md#exceptions.UnicodeError) is raised.
 
-- **`s#` (string, Unicode or any read buffer compatible object) [const char \*, int (or `Py_ssize_t`, see below)]**
+- **`s#` (string, Unicode or any read buffer compatible object) [`const char *`, int (or `Py_ssize_t`, see below)]**
 
   This variant on `s` stores into two C variables, the first one a pointer to a character string, the second one its length. In this case the Python string may contain embedded null bytes. Unicode objects pass back a pointer to the default encoded string version of the object if such a conversion is possible. All other read-buffer compatible objects pass back a reference to the raw internal data representation.
 
@@ -24,7 +24,7 @@ These formats allow accessing an object as a contiguous chunk of memory. You don
 
   > **New in version 2.6.**
 
-- **`z` (string, Unicode or `None`) [const char \*]**
+- **`z` (string, Unicode or `None`) [`const char *`]**
 
   Like `s`, but the Python object may also be `None`, in which case the C pointer is set to *NULL*.
 

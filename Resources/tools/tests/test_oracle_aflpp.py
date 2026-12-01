@@ -16,7 +16,8 @@ PROJECT = "aflpp"
 MIN_COUNTS = [
     ('custom-mutator-api', 16, 14),
     ('env', 293, 252),
-    ('option', 93, 89),
+    ('option', 150, 125),
+    ('tool:afl-cc', 12, 4),
 ]
 
 Extraction, Documented, SourceOnly = make_tests(PROJECT, MIN_COUNTS)

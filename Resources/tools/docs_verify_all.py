@@ -13,7 +13,7 @@ keys, and every book of the Books menu. --focus is the ROUND3_PLAN.md focus
 list (FOCUS below), --all every entry, --entry KEY (repeatable) a few.
 
 For every selected entry, every applicable check, in a bounded pool of
---jobs (default 6) workers; the whole run is nice'd, every child runs with a
+--jobs (default 2) workers; the whole run is nice'd, every child runs with a
 timeout in its own process group, and every descendant carries a run token
 in its environment, so all of them are killed on exit, on a timeout and on
 SIGINT / SIGTERM (no detached processes survive the run).
@@ -62,6 +62,7 @@ ids, oracle names, lint lines, audit misses, walker classes) and
 search, viewer, build, converter, content, test). <out> defaults to
 <scratchpad>/reports. Exit status 0 when no selected entry has a ✗.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import collections
 import concurrent.futures as cf
@@ -92,8 +93,13 @@ PARITY = os.path.join(os.environ.get("DOCS_PARITY_DIR") or SCRATCH, "parity")
 ORACLE_SHARED = os.environ.get("ORACLE_SCRATCH") or SCRATCH
 ROOT_OUT = os.environ.get("DOCS_ROOT_OUT") or os.path.join(SCRATCH, "reports", "root_entries")
 PROBE = os.path.join(TESTS, "root_entry_probe.lua")
+# reports and every temp file on disk (/tmp is RAM-backed here); the old
+# <scratchpad>/reports/{CHECKLIST.md,checklist.json,SIGNOFF.md,signoff.json,verify}
+# are symlinks to these
+OUT_DEFAULT = os.path.expanduser("~/Scratch/docs/verify")
 
-COLS = ["Tests", "File", "Grep", "Symbol", "Menus", "Src", "Oracle", "Parity", "Lint", "Audit", "Walker", "UI", "Canaries"]
+COLS = ["Tests", "File", "Grep", "Symbol", "Menus", "Src", "Oracle", "Parity", "Lint", "Escapes", "Audit", "Walker", "UI",
+        "Canaries"]
 OWNERS = ["search", "viewer", "build", "converter", "content", "test"]
 OWNER_DESC = {
     "search": "search.lua / docs_grep_fmt.py: ranking, matching, scopes",
@@ -124,6 +130,14 @@ FOCUS = [
     "docker",
     "cmake",
 ]
+
+# --scope core (owner, 2026-12-01): QEMU (+ its two books, the QMP library),
+# Linux (+ the man pages it uses), GDB (+ its Python API), Python + pydoc,
+# LibAFL, AFL++ and its companion repos (qemuafl, unicornafl, qemu-nyx, ...),
+# Nyx, man pages, Rust (std, Reference, books), Unicorn, Capstone, angr,
+# cppreference (C and C++ pages). File / Grep / Symbol are the sign-off.
+CORE = ["qemu", "tame-the-qemu-sstic-2024", "qemu-internals", "qemu-qmp", "kernel", "gdb", "gdb-python", "python",
+        "pydoc", "libafl", "aflpp", "aflpp-repos", "nyx", "manpages", "rust", "unicorn", "capstone", "angr", "cppreference"]
 
 # ── test files -> entries (explicit; files named after a key are added) ──────
 # file -> keys it covers. A failure goes to the keys it names, else to all.
@@ -244,7 +258,7 @@ EXTRA_FROZEN = {"rust": ["rust-std"], "qemu": ["qemu-qmp"]}
 # words a failure may use for an entry besides its key
 ALIASES = {
     "kernel": ["linux"], "elf-tis": ["elf"], "abi": ["psabi", "x86-64-abi"], "rust": ["rust-std", "rust-reference"],
-    "tame-the-qemu-sstic-2024": ["tame_qemu", "tame-the-qemu", "Tame The QEMU"],
+    "tame-the-qemu-sstic-2024": ["tame_qemu", "tame-the-qemu", "Tame the (Q)emu"],
     "qemu-internals": ["qemu_internals", "QEMU Internals"], "cppstd": ["c++ draft"], "elf-series": ["ELF (Series)"],
     "qemu-nyx": ["qemu_nyx"], "nyx-packer": ["nyx_packer"], "qemu-libafl-bridge": ["qemu_libafl_bridge"],
     "coresight-trace": ["coresight_trace"], "grammar-mutator": ["grammar_mutator"], "kvm-nyx": ["kvm_nyx"],
@@ -254,6 +268,8 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 TOKEN_VAR = "DOCS_VERIFY_TOKEN"
 RUN_ID = "dv%d.%d" % (os.getpid(), int(time.time()))
 STOP = threading.Event()
+AUDIT_REUSE = True
+RESUME = False
 REPORT_ONLY = False
 LOG_LOCK = threading.Lock()
 T0 = time.time()
@@ -325,6 +341,26 @@ def kill_token(prefix):
 
 _LIVE = {}
 _LIVE_LOCK = threading.Lock()
+_SHIM = []
+OPENERS = ["xdg-open", "gio", "open", "sensible-browser", "x-www-browser", "www-browser", "firefox", "chromium",
+           "google-chrome", "kde-open", "gnome-open", "exo-open"]
+
+
+def opener_shim():
+    """A PATH directory whose desktop openers only record their arguments
+    (<dir>/opened.log): no check may open anything on the owner's desktop."""
+    if not _SHIM:
+        d = os.path.join(OUT_DEFAULT, "shim")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "ripgreprc"), "w") as fh:
+            fh.write("--threads=2\n")
+        for n in OPENERS:
+            f = os.path.join(d, n)
+            with open(f, "w") as fh:
+                fh.write('#!/bin/sh\necho "$(date +%%T) %s $*" >> "%s/opened.log"\nexit 0\n' % (n, d))
+            os.chmod(f, 0o755)
+        _SHIM.append(d)
+    return _SHIM[0]
 
 
 def run(cmd, tag, timeout, log_file=None, env=None, cwd=CONFIG, input_text=None):
@@ -342,9 +378,17 @@ def run(cmd, tag, timeout, log_file=None, env=None, cwd=CONFIG, input_text=None)
     e = dict(os.environ)
     e.update(env or {})
     e[TOKEN_VAR] = tok
-    e.pop("DISPLAY", None)
-    e.pop("WAYLAND_DISPLAY", None)
+    for v in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE"):
+        e.pop(v, None)
     e["BROWSER"] = "true"
+    # a private temp dir per child, on disk (/tmp is RAM-backed with a per-user
+    # quota), removed when the child ends: a killed nvim leaves its temp files
+    base = e.get("TMPDIR") if e.get("TMPDIR") and not e["TMPDIR"].startswith("/tmp") else os.path.expanduser("~/Scratch/tmp")
+    ctmp = os.path.join(base, "docs-verify", re.sub(r"[^\w.-]+", "_", tok)[:120])
+    os.makedirs(ctmp, exist_ok=True)
+    e["TMPDIR"] = ctmp
+    e["PATH"] = opener_shim() + os.pathsep + e.get("PATH", "")
+    e["RIPGREP_CONFIG_PATH"] = os.path.join(opener_shim(), "ripgreprc")  # rg -j2 in every check
     out = open(log_file, "w", encoding="utf-8") if log_file else subprocess.DEVNULL
     try:
         p = subprocess.Popen(cmd, cwd=cwd, env=e, stdout=out, stderr=subprocess.STDOUT,
@@ -353,6 +397,8 @@ def run(cmd, tag, timeout, log_file=None, env=None, cwd=CONFIG, input_text=None)
     except OSError as ex:
         if log_file:
             out.close()
+        import shutil
+        shutil.rmtree(ctmp, ignore_errors=True)
         return 127, str(ex)
     with _LIVE_LOCK:
         _LIVE[p.pid] = tok
@@ -387,6 +433,8 @@ def run(cmd, tag, timeout, log_file=None, env=None, cwd=CONFIG, input_text=None)
             _LIVE.pop(p.pid, None)
         if log_file:
             out.close()
+        import shutil
+        shutil.rmtree(ctmp, ignore_errors=True)
     tail = ""
     if log_file:
         try:
@@ -540,7 +588,7 @@ def lint_worker(out_file, set_names_json):
     work = [(p, p in plain) for p in files]
     results = {}
     if len(work) > 64:
-        with cf.ProcessPoolExecutor(3) as ex:
+        with cf.ProcessPoolExecutor(2) as ex:
             for r in ex.map(L.lint_file, work, chunksize=64):
                 results[r[0]] = r[1:]
     else:
@@ -548,6 +596,14 @@ def lint_worker(out_file, set_names_json):
             r = L.lint_file(w)
             results[r[0]] = r[1:]
     must = set(L.MUST_BE_ZERO)
+    escapes = {}
+    if len(work) > 64:
+        with cf.ProcessPoolExecutor(2) as ex:
+            for p, hits in ex.map(escape_scan, files, chunksize=64):
+                escapes[p] = hits
+    else:
+        for p in files:
+            escapes[p] = escape_scan(p)[1]
     for n in names:
         if n not in sets:
             continue
@@ -557,10 +613,63 @@ def lint_worker(out_file, set_names_json):
             for k in sorted(must):
                 if c.get(k):
                     hits.append({"path": p, "cat": k, "n": c[k], "lines": (lines or {}).get(k, [])[:20]})
-        res["sets"][n] = {"files": len(sets[n]), "hits": hits, "no_cached_page": missing.get(n, 0)}
+        esc = [{"path": p, "n": len(escapes[p]), "lines": escapes[p][:12]} for p in sets[n] if escapes.get(p)]
+        res["sets"][n] = {"files": len(sets[n]), "hits": hits, "no_cached_page": missing.get(n, 0), "escapes": esc}
     with open(out_file, "w", encoding="utf-8") as fh:
         json.dump(res, fh)
     return 0
+
+
+ESC_ANY = re.compile(r"\\([!-/:-@\[-`{-~])")
+IDENT_ESC = re.compile(r"[A-Za-z0-9]\\[_*]|\\[_*][A-Za-z0-9]")
+
+
+def escape_scan(path):
+    """Ruling 13: markdown escape backslashes the reader would see, outside
+    code (fences, indented blocks, code spans). Allowed: \\| in a table row; a
+    \\* or \\_ that is not part of an identifier-like token (it would
+    otherwise emphasize). -> (path, [(line, text)])."""
+    sys.path.insert(0, HERE)
+    import mdnorm
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return path, []
+    if "\\" not in text:
+        return path, []
+    lines = text.split("\n")
+    try:
+        cls = mdnorm.classify(lines)
+    except Exception:
+        return path, []
+    out = []
+    for i, (line, c) in enumerate(zip(lines, cls)):
+        if c != "p" or "\\" not in line:
+            continue
+        spans = mdnorm.code_spans(line)
+        prose, last = [], 0
+        for a, b in spans or ():
+            prose.append(line[last:a])
+            prose.append(" " * (b - a))
+            last = b
+        prose.append(line[last:])
+        pl = "".join(prose)
+        table = line.lstrip().startswith("|")
+        bad = False
+        for m in ESC_ANY.finditer(pl):
+            ch = m.group(1)
+            if ch == "|" and table:
+                continue
+            if ch == "\\":
+                continue  # an escaped backslash is the author's backslash
+            if ch in "*_" and not IDENT_ESC.search(pl[max(0, m.start() - 1):m.end() + 1]):
+                continue
+            bad = True
+            break
+        if bad:
+            out.append((i + 1, line.strip()[:160]))
+    return path, out
 
 
 # ── entries ───────────────────────────────────────────────────────────────────
@@ -873,8 +982,15 @@ def run_test_job(job, vdir, scale):
     t = time.time()
     env = {"DOCS_NO_TMUX": "1", "DOCS_NO_SPEED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.update(job.env)
-    job.rc, tail = run([sys.executable, os.path.abspath(__file__), "--_unittest", out, os.path.join(TESTS, job.file)],
-                       job.tag, int(job.timeout * scale), lf, env=env)
+    done = False
+    if RESUME and os.path.exists(out):
+        with open(out, encoding="utf-8", errors="replace") as fh:
+            done = any('"t": "end"' in ln for ln in fh)
+    if done:
+        job.rc, tail = 0, ""
+    else:
+        job.rc, tail = run([sys.executable, os.path.abspath(__file__), "--_unittest", out, os.path.join(TESTS, job.file)],
+                           job.tag, int(job.timeout * scale), lf, env=env)
     job.secs = time.time() - t
     recs, ended = [], False
     try:
@@ -952,11 +1068,19 @@ def attribute(job, entries_by_key, res):
 def check_lint(e, vdir, res, scale):
     if not e.lint_sets:
         res.na(e.key, "Lint", "no lint set covers the scope (%s)" % (", ".join(e.scopes) or "no scope"))
+        res.na(e.key, "Escapes", "no page set on disk to scan (%s)" % (", ".join(e.scopes) or "no scope"))
         return
     out = os.path.join(vdir, "lint", slug(e.key) + ".json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    rc, tail = run([sys.executable, os.path.abspath(__file__), "--_lint", out, json.dumps(e.lint_sets)], "lint-" + slug(e.key),
-                   int(900 * scale), out + ".log")
+    prev_ok = False
+    if RESUME and os.path.exists(out):
+        try:
+            prev_ok = set(json.load(open(out, encoding="utf-8"))["sets"]) | set(json.load(open(out, encoding="utf-8")).get(
+                "unknown", [])) == set(e.lint_sets)
+        except (OSError, ValueError, KeyError):
+            prev_ok = False
+    rc, tail = (0, "") if prev_ok else run([sys.executable, os.path.abspath(__file__), "--_lint", out, json.dumps(e.lint_sets)],
+                                           "lint-" + slug(e.key), int(900 * scale), out + ".log")
     try:
         d = json.load(open(out, encoding="utf-8"))
     except (OSError, ValueError):
@@ -969,6 +1093,16 @@ def check_lint(e, vdir, res, scale):
             rel = h["path"].replace(FROZEN + "/", "Resources/docs/").replace(DATA + "/", "~/.local/share/nvim/docs/")
             res.fail(e.key, "Lint", "%s: %s %s" % (n, h["cat"], rel), "%s x%d at lines %s" % (h["cat"], h["n"], ",".join(map(str, h["lines"]))),
                      "converter", source="docs_lint.py")
+    for n, st in d["sets"].items():
+        esc = st.get("escapes") or []
+        if not esc:
+            res.ok(e.key, "Escapes")
+        for x in esc[:200]:
+            rel = x["path"].replace(FROZEN + "/", "Resources/docs/").replace(DATA + "/", "~/.local/share/nvim/docs/")
+            res.fail(e.key, "Escapes", "%s: %s (%d lines)" % (n, rel, x["n"]),
+                     "\n".join("%d: %s" % (ln, t) for ln, t in x["lines"]), "converter", source="ruling 13 scan")
+        if len(esc) > 200:
+            res.note(e.key, "Escapes", "%s: %d files with visible escapes, 200 listed" % (n, len(esc)))
     for n in d.get("unknown", []):
         res.note(e.key, "Lint", "lint set %s not found" % n)
 
@@ -982,8 +1116,22 @@ def check_audit(e, vdir, res, scale):
         return
     lf = os.path.join(vdir, "audit", slug(e.key) + ".log")
     os.makedirs(os.path.dirname(lf), exist_ok=True)
-    rc, _tail = run(["nvim", "--headless", "-l", os.path.join(HERE, "docs_grep_audit.lua")] + e.audit_names,
-                    "audit-" + slug(e.key), int(2700 * scale), lf)
+    deps = [os.path.join(HERE, "docs_grep_audit.lua"), os.path.join(HERE, "docs_grep_fmt.py"),
+            os.path.join(CONFIG, "lua", "config", "docs.lua"), os.path.join(CONFIG, "lua", "config", "docs", "search.lua")]
+    for n in e.audit_names:
+        deps += glob.glob(os.path.join(DATA, n, "*", "symbols.tsv")) + glob.glob(os.path.join(DATA, n, "*", "*", "symbols.tsv"))
+        deps += glob.glob(os.path.join(FROZEN, n, "*.tsv"))
+    newest = max([os.path.getmtime(d) for d in deps if os.path.exists(d)] or [0])
+    old = open(lf, encoding="utf-8", errors="replace").read() if os.path.exists(lf) else ""
+    if AUDIT_REUSE and os.path.getmtime(lf if old else HERE) > newest and ("PASS:" in old or "FAIL:" in old) and \
+            old.startswith("#audit " + " ".join(e.audit_names) + "\n"):
+        res.note(e.key, "Audit", "reused the audit of %s (newer than its inputs; --fresh re-runs)" %
+                 time.strftime("%F %T", time.localtime(os.path.getmtime(lf))))
+        rc = 0
+    else:
+        rc, _tail = run(["sh", "-c", 'echo "#audit $*"; exec nvim --headless -l "$0" "$@"',
+                         os.path.join(HERE, "docs_grep_audit.lua")] + e.audit_names,
+                        "audit-" + slug(e.key), int(2700 * scale), lf)
     txt = open(lf, encoding="utf-8", errors="replace").read() if os.path.exists(lf) else ""
     if rc == 124 or ("PASS:" not in txt and "FAIL:" not in txt):
         res.fail(e.key, "Audit", "docs_grep_audit.lua %s" % " ".join(e.audit_names),
@@ -1059,6 +1207,14 @@ def check_tool(name, e, vdir, res, scale, run_it, extra=()):
     script, opts, tmo = TOOLS[name]
     d = os.path.join(vdir, name)
     f = os.path.join(d, walk_slug(e.key) + ".json")
+    if run_it and RESUME and os.path.exists(f):
+        try:
+            prev = json.load(open(f, encoding="utf-8"))
+            want_tier = "full" if "full" in extra else "fast"
+            if prev.get("complete") and (name != "invariants" or prev.get("tier") == want_tier):
+                run_it = False
+        except (OSError, ValueError):
+            pass
     if run_it:
         if not os.path.isfile(os.path.join(HERE, script)):
             res.note(e.key, "Tests", "%s does not exist yet" % script)
@@ -1067,6 +1223,8 @@ def check_tool(name, e, vdir, res, scale, run_it, extra=()):
         cmd = [sys.executable, os.path.join(HERE, script), "--entry", e.key, "--jobs", "1", "--out", d] + opts + list(extra)
         if name == "invariants":
             cmd += ["--spec", e.specs[0]]  # paired with --entry
+        if "full" in extra:
+            tmo *= 4
         rc, tail = run(cmd, "%s-%s" % (name, slug(e.key)), int(tmo * scale), f[:-5] + ".log")
         if rc not in (0, 1) and not os.path.exists(f):
             res.fail(e.key, "Tests", "%s %s" % (script, e.key), "did not finish (rc %s): %s" % (rc, tail[-800:]), "test")
@@ -1192,7 +1350,7 @@ def write_reports(entries, res, args, out_dir, started, jobs_info):
                                 "lint_sets": e.lint_sets, "audit": e.audit_names, "parity_targets": e.parity_targets,
                                 "test_files": e.test_files, "oracle_files": e.oracle_files, "walk_key": e.walk_key,
                                 "status": "red" if is_red else "green", "cells": cj}
-    what = "focus" if args.focus else "selected" if args.entry else "all"
+    what = ("core" if getattr(args, "scope", "") == "core" else "focus") if args.focus else "selected" if args.entry else "all"
     js["summary"] = {"scope": what, "entries": len(entries), "green": green, "red": red,
                      "green_with_missing_columns": incomplete, "failures_by_owner": dict(owner_tot.most_common()),
                      "global_failures": len(res.global_fail)}
@@ -1223,6 +1381,130 @@ def write_reports(entries, res, args, out_dir, started, jobs_info):
     return js["summary"]
 
 
+# ── sign-off table (owner: "find everything, miss nothing") ───────────────────
+
+DOC_EXT = re.compile(r"\.(rst|md|txt|html?|texi|adoc|hx|json)(:|$)", re.I)
+
+
+def oracle_stats(e, vdir):
+    """Per oracle project of the entry: names, both-found, misses, where the
+    names came from (source files vs documentation files)."""
+    import csv
+    out = []
+    for f in e.oracle_files:
+        projs, deps = oracle_projects(f)
+        if e.key in projs:
+            projs = [e.key]  # a shared module (man1..man8): this member's project only
+        for p in projs:
+            tsv = None
+            for base in (os.path.join(vdir, "oracle_scratch"), ORACLE_SHARED):
+                c = os.path.join(base, "oracle", p + ".tsv")
+                if os.path.exists(c):
+                    tsv = c
+                    break
+            if not tsv:
+                out.append({"project": p, "missing_tsv": True})
+                continue
+            with open(tsv, encoding="utf-8", errors="replace") as fh:
+                rows = list(csv.DictReader(fh, delimiter="\t"))
+            g = [r for r in rows if (r.get("rank") or "0") not in ("", "0")]
+            sym1 = [r for r in rows if r.get("sym_rank") == "1"]
+            both = [r for r in rows if r in g and r.get("sym_rank") == "1"]
+            doc = [r for r in rows if r.get("class") == "documented"]
+            where = [r.get("where") or "" for r in rows]
+            from_docs = sum(1 for w in where if DOC_EXT.search(w.split(":")[0] if w else ""))
+            out.append({"project": p, "names": len(rows), "grep_found": len(g), "sym_first": len(sym1), "both": len(both),
+                        "documented": len(doc), "documented_missed": sum(r.get("found") != "yes" for r in doc),
+                        "source_only_nowhere": sum(r.get("class") == "source-only" and r.get("found") == "no" for r in rows),
+                        "from_doc_files": from_docs, "tsv": tsv,
+                        "stale": not tsv_fresh(p, deps, ORACLE_SHARED)})
+    return out
+
+
+def write_signoff(entries, out_dir, vdir):
+    rows, js = [], {}
+    for e in entries:
+        o = oracle_stats(e, vdir)
+        inv = {}
+        try:
+            inv = json.load(open(os.path.join(vdir, "invariants", walk_slug(e.key) + ".json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        ck = inv.get("checks") or {}
+        gi = (ck.get("Grep") or {}).get("info") or {}
+        fi = (ck.get("File") or {}).get("info") or {}
+        def nfail(col):
+            c = ck.get(col) or {}
+            return sum((c.get("counts") or {}).values()) if c.get("counts") else len(c.get("failures") or [])
+        up = miss = 0
+        for t in e.parity_targets:
+            try:
+                pj = json.load(open(os.path.join(PARITY, t.replace("/", "__") + ".json"), encoding="utf-8"))
+                up += pj["summary"].get("upstream", 0)
+                miss += pj["summary"].get("missing", 0)
+            except (OSError, ValueError, KeyError):
+                pass
+        def tool(name, col):
+            try:
+                d = json.load(open(os.path.join(vdir, name, walk_slug(e.key) + ".json"), encoding="utf-8"))
+                c = d["checks"].get(col) or {}
+                if c.get("na"):
+                    return "n/a"
+                return "%d / %d" % (c.get("passed", 0) + len(c.get("failures") or []), sum((c.get("counts") or {}).values())
+                                    if c.get("counts") else len(c.get("failures") or []))
+            except (OSError, ValueError, KeyError):
+                return "-"
+        esc = "-"
+        try:
+            lj = json.load(open(os.path.join(vdir, "lint", slug(e.key) + ".json"), encoding="utf-8"))
+            esc = str(sum(len(s.get("escapes") or []) for s in lj["sets"].values())) + " files"
+        except (OSError, ValueError, KeyError):
+            pass
+        on = sum(x.get("names", 0) for x in o)
+        ob = sum(x.get("both", 0) for x in o)
+        flags = []
+        for x in o:
+            if x.get("missing_tsv"):
+                flags.append("%s: no TSV" % x["project"])
+            else:
+                if x["stale"]:
+                    flags.append("%s stale" % x["project"])
+                if x["names"] and x["from_doc_files"] > 0.5 * x["names"]:
+                    flags.append("%s: %d%% of names taken from documentation files, not source (shallow?)" % (
+                        x["project"], 100 * x["from_doc_files"] // x["names"]))
+        og = sum(x.get("grep_found", 0) for x in o)
+        osym = sum(x.get("sym_first", 0) for x in o)
+        r = {"key": e.key, "oracle": o, "oracle_names": on, "oracle_missed": on - ob, "grep_missed": on - og,
+             "sym_not_first": on - osym,
+             "documented_missed": sum(x.get("documented_missed", 0) for x in o),
+             "upstream_pages": up, "upstream_missing": miss, "local_pages": fi.get("pages"), "file_failures": nfail("File"),
+             "headings": gi.get("headings"), "headings_checked": gi.get("headings_checked"),
+             "grep_failures": nfail("Grep"), "symbol_failures": nfail("Symbol"), "escapes": esc,
+             "src": tool("src", "Src"), "ui": tool("ui", "UI"), "flags": flags, "tier": inv.get("tier")}
+        js[e.key] = r
+        rows.append(r)
+    with open(os.path.join(out_dir, "signoff.json"), "w", encoding="utf-8") as fh:
+        json.dump(js, fh, indent=1)
+    L = ["# :Docs sign-off (zero misses required)", "",
+         "Generated %s from the last docs_verify_all.py run. Oracle: names = every name the oracle extracted; "
+         "missed = not (found by :DocsGrep AND exact-first in :DocsSymbol); documented missed = the oracle's "
+         "documented-upstream names not found. Headings: checked / total (the fast tier samples past a cap; "
+         "--full checks all). Src / UI: checked / failed." % datetime.datetime.now().isoformat(timespec="seconds"), "",
+         "| entry | oracle names / missed (grep missed, symbol not first) | documented missed | upstream pages / missing | local pages / File failures "
+         "| headings checked / total / Grep failures | Symbol failures | escapes | src | UI | notes |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        L.append("| `%s` | %s / %s | %s | %s / %s | %s / %s | %s / %s / %s | %s | %s | %s | %s | %s |" % (
+            r["key"], r["oracle_names"] or "-", ("%d (%d, %d)" % (r["oracle_missed"], r["grep_missed"], r["sym_not_first"]))
+            if r["oracle_names"] else "-", r["documented_missed"],
+            r["upstream_pages"] or "-", r["upstream_missing"] if r["upstream_pages"] else "-",
+            r["local_pages"] if r["local_pages"] is not None else "-", r["file_failures"],
+            r["headings_checked"] if r["headings_checked"] is not None else "-", r["headings"] if r["headings"] is not None else "-",
+            r["grep_failures"], r["symbol_failures"], r["escapes"], r["src"], r["ui"], md("; ".join(r["flags"]))[:300]))
+    with open(os.path.join(out_dir, "SIGNOFF.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+
+
 # ── :DocsCheck hook ──────────────────────────────────────────────────────────
 
 def docscheck_step(Step, names=(), fast=True):
@@ -1230,7 +1512,7 @@ def docscheck_step(Step, names=(), fast=True):
     invariants' fast tier, existing walker / parity / probe results) on the
     named entries, else the focus list; one PROBLEM per red cell."""
     st = Step("verify")
-    out = os.path.join(SCRATCH, "reports")
+    out = OUT_DEFAULT
     cmd = [sys.executable, os.path.abspath(__file__), "--out", out] + (["--fast"] if fast else [])
     for n in names or ():
         cmd += ["--entry", n]
@@ -1256,7 +1538,7 @@ def select(entries, groups, args):
     by = {e.key: e for e in entries}
     if args.all:
         return entries
-    want = list(args.entry) if args.entry else (list(FOCUS) if args.focus else list(FOCUS))
+    want = list(args.entry) if args.entry else list(CORE if getattr(args, "scope", None) == "core" else FOCUS)
     out = []
     for k in want:
         if k in groups:
@@ -1283,15 +1565,18 @@ def main(argv=None):
     g.add_argument("--focus", action="store_true", help="the ROUND3_PLAN.md focus list (default)")
     g.add_argument("--all", action="store_true", help="every entry (+ infrastructure suites)")
     ap.add_argument("--entry", action="append", default=[], help="an entry key (repeatable); group keys expand")
+    ap.add_argument("--scope", choices=["focus", "core"], default="focus",
+                    help="core: QEMU, Linux, GDB, Python/pydoc, LibAFL, AFL++, Nyx (CORE)")
     ap.add_argument("--fast", action="store_true", help="no oracle runs, no probes, no slow test files")
     ap.add_argument("--slow", action="store_true", help="also the slow test files (SLOW_TESTS)")
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--walk", action="store_true", help="run the walker for the selected entries first")
     ap.add_argument("--walk-redo", action="store_true", help="with --walk: discard earlier walks")
     ap.add_argument("--parity", action="store_true", help="refresh docs_parity.py results first (network)")
     ap.add_argument("--probe", action="store_true", help="re-probe the root entries (else reuse the last probe)")
     ap.add_argument("--oracle-full", action="store_true", help="full oracle runs for stale TSVs (hours)")
     ap.add_argument("--oracle-sample", type=int, default=150)
+    ap.add_argument("--oracle-run", action="store_true", help="re-run stale oracle TSVs (sampled) instead of judging them as is")
     ap.add_argument("--tmux", action="store_true", help="the real-terminal classes (DOCS_TMUX_TESTS=1)")
     ap.add_argument("--only", default="", help="comma list of checks: tests,oracle,parity,lint,audit,walker,root,"
                     "invariants,src,ui")
@@ -1299,7 +1584,11 @@ def main(argv=None):
     ap.add_argument("--full", action="store_true", help="docs_invariants.py full tier (sentence samples, global)")
     ap.add_argument("--src", action="store_true", help="run docs_src_invariants.py (the :Docs src column)")
     ap.add_argument("--ui", action="store_true", help="run docs_ui_smoke.py (tmux smoke, the UI column)")
-    ap.add_argument("--out", default=os.environ.get("DOCS_VERIFY_OUT") or os.path.join(SCRATCH, "reports"))
+    ap.add_argument("--out", default=os.environ.get("DOCS_VERIFY_OUT") or OUT_DEFAULT)
+    ap.add_argument("--fresh", action="store_true", help="re-run audits even when the last one is newer than its inputs")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the finished results of the last run in <out>/verify (complete test files, lint, "
+                    "invariants of the same tier) and run only the rest")
     ap.add_argument("--report-only", action="store_true",
                     help="run nothing: judge the outputs the last run left in <out>/verify again")
     ap.add_argument("--timeout-scale", type=float, default=1.0)
@@ -1312,8 +1601,10 @@ def main(argv=None):
         return lint_worker(*args._lint)
     if not args.all and not args.entry:
         args.focus = True
-    global REPORT_ONLY
+    global REPORT_ONLY, AUDIT_REUSE, RESUME
+    RESUME = args.resume
     REPORT_ONLY = args.report_only
+    AUDIT_REUSE = not args.fresh
     only = {x for x in args.only.split(",") if x}
 
     def want(c):
@@ -1411,27 +1702,42 @@ def main(argv=None):
             if args.oracle_full:
                 timeout = 8 * 3600
                 note = "full run of %s" % ", ".join(stale) if stale else ""
-            elif stale and args.fast:
-                for k in ks:
-                    res.note(k, "Oracle", "%s: TSV stale or missing for %s (not run: --fast)" % (f, ", ".join(stale)))
-                if not fresh:
-                    continue
-                timeout = 600
             elif stale:
-                # sampled re-run into a private scratch; fresh TSVs copied there (mtime kept)
+                # a private ORACLE_SCRATCH: fresh TSVs copied (mtime kept); a
+                # stale one judged as is (copied with a new mtime, so the test
+                # does not start a full run) unless --oracle-run; a missing one
+                # (or every stale one with --oracle-run) re-run SAMPLED.
                 import shutil
                 od = os.path.join(priv, "oracle")
                 os.makedirs(od, exist_ok=True)
+                missing = [p for p in stale if not os.path.exists(os.path.join(ORACLE_SHARED, "oracle", p + ".tsv"))]
+                old = [p for p in stale if p not in missing]
                 for p in fresh:
                     shutil.copy2(os.path.join(ORACLE_SHARED, "oracle", p + ".tsv"), os.path.join(od, p + ".tsv"))
-                for p in stale:
+                rerun = list(missing) + (old if args.oracle_run else [])
+                for p in old:
+                    if p not in rerun:
+                        shutil.copyfile(os.path.join(ORACLE_SHARED, "oracle", p + ".tsv"), os.path.join(od, p + ".tsv"))
+                for p in rerun:
                     try:
                         os.remove(os.path.join(od, p + ".tsv"))
                     except OSError:
                         pass
-                env.update({"ORACLE_SCRATCH": priv, "ORACLE_TEST_SAMPLE": str(args.oracle_sample)})
-                note = "sampled (%d names) re-run of %s: shared TSV stale or missing" % (args.oracle_sample, ", ".join(stale))
-                timeout = 1800
+                if rerun and args.fast:
+                    for k in ks:
+                        res.note(k, "Oracle", "%s: no usable TSV for %s (not run: --fast)" % (f, ", ".join(rerun)))
+                    if len(rerun) == len(projs):
+                        continue
+                env["ORACLE_SCRATCH"] = priv
+                if rerun:
+                    env["ORACLE_TEST_SAMPLE"] = str(args.oracle_sample)
+                parts = []
+                if old and not args.oracle_run:
+                    parts.append("TSV older than the oracle code judged as is for %s (--oracle-run re-runs a sample)" % ", ".join(old))
+                if rerun and not args.fast:
+                    parts.append("sampled (%d names) run of %s (no usable TSV)" % (args.oracle_sample, ", ".join(rerun)))
+                note = "; ".join(parts)
+                timeout = 1800 if (rerun and not args.fast) else 600
             else:
                 timeout = 600
             for k in ks:
@@ -1503,18 +1809,24 @@ def main(argv=None):
             elif not only:
                 check_tool(name, e, vdir, res, scale, False)
 
-    # heaviest first
-    def weight(j):
+    # cheap and high-value first (invariants, lint, results read from disk,
+    # short test files), then audits, then the long simulation suites
+    def order(j):
         if isinstance(j, TestJob):
-            return -j.timeout
+            return (1 if j.timeout <= 1200 else 3, j.timeout)
         kind, e = j
-        return -(3000 if any(p in ("linux", "python", "llvm", "qemu") for p in e.providers) else 300)
-    queue = sorted(tjobs, key=weight) + sorted(ejobs, key=weight)
+        big = any(p in ("linux", "python", "llvm", "qemu") for p in e.providers)
+        return ({"invariants": 0, "lint": 0, "audit": 2}.get(kind, 2), 1 if big else 0)
+    queue = sorted(tjobs + ejobs, key=order)
     log("%d test jobs, %d lint/audit jobs, pool %d" % (len(tjobs), len(ejobs), args.jobs))
 
     def do(j):
         if STOP.is_set():
             return
+        try:
+            _oomguard.wait_for_memory()
+        except Exception:
+            pass
         t = time.time()
         try:
             if isinstance(j, TestJob):
@@ -1556,6 +1868,10 @@ def main(argv=None):
     for j in tjobs:
         attribute(j, by_key, res)
     s = write_reports(entries, res, args, out_dir, started, jobs_info)
+    try:
+        write_signoff(entries, out_dir, vdir)
+    except Exception:
+        log("sign-off table failed: %s" % traceback.format_exc()[-800:])
     log("done in %.1f min: %s green / %s red; owners %s; CHECKLIST %s" % (
         (time.time() - started) / 60, s["green"], s["red"], s["failures_by_owner"], os.path.join(out_dir, "CHECKLIST.md")))
     return 1 if s["red"] else 0

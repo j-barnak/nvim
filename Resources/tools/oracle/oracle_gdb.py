@@ -8,8 +8,19 @@ resolved through the prefix-command lists.
 documented  = gdb/doc/gdb.texinfo has an @kindex / @item / @itemx for the
               full command (need=def: the manual's command entry), or names
               it in text (need=mention)
+Besides the CLI commands, every other kind of name the source exposes and
+the manual documents:
+  mi        GDB/MI commands (gdb/mi/mi-cmds.c add_mi_cmd_*: -break-insert)
+  function  convenience functions (add_internal_function, and the Python
+            ones under gdb/python/lib/gdb/function: $_streq, $_isvoid)
+  variable  convenience variables GDB sets ($_exitcode, $_siginfo, $bpnum)
+  packet    remote protocol packets (remote.c's packet table and feature
+            list: qSupported, vFile:open, qXfer:features:read)
+  option    command-line options (gdb/main.c's long options: --batch)
+  env       environment variables GDB reads (getenv: GDBHISTFILE)
 source-only = maintenance commands not in the manual, internal commands
-Checked against `:DocsGrep gdb` (the 18.1 manual, chapter files).
+Checked against `:DocsGrep gdb` (the gdb-manual-<ver> set, one page per
+node); VARIANTS: every other version on disk (gdb-manual-17.1).
 """
 import glob
 import os
@@ -23,6 +34,8 @@ import oracle_cutil as U  # noqa: E402
 PROJECT = "gdb"
 SCOPE = "gdb"
 TAG = "gdb-18.1-release"
+URL = "https://sourceware.org/git/binutils-gdb.git"
+SPARSE = ["/gdb/*.c", "/gdb/cli/", "/gdb/python/", "/gdb/doc/", "/gdb/tui/", "/gdb/mi/", "/gdb/version.in"]
 ROOTS = {"cmdlist": "", "setlist": "set", "showlist": "show", "infolist": "info", "unsetlist": "unset",
          "maintenancelist": "maintenance", "maintenanceinfolist": "maintenance info",
          "maintenance_set_cmdlist": "maintenance set", "maintenance_show_cmdlist": "maintenance show",
@@ -36,13 +49,31 @@ ROOTS = {"cmdlist": "", "setlist": "set", "showlist": "show", "infolist": "info"
          "set_history_cmdlist": "set history", "show_history_cmdlist": "show history"}
 
 
+def _versions():
+    """The gdb-manual-<ver> sets on disk, newest first."""
+    import oracle_rest_common as R
+    vs = [d_[len("gdb-manual-"):] for d_ in os.listdir(R.FROZEN) if d_.startswith("gdb-manual-")
+          and os.path.isfile(os.path.join(R.FROZEN, d_, "index.tsv"))]
+    return sorted(vs, key=lambda v: [int(x) for x in v.split(".")], reverse=True) or ["18.1"]
+
+
 def version():
-    return "18.1"
+    return _versions()[0]
+
+
+def _tree(v):
+    d = U.src_tree("gdb", URL, "gdb-%s-release" % v, SPARSE)
+    if not glob.glob(os.path.join(d, "gdb", "*.c")):
+        # the same checkout made by another oracle (gdb_python: gdb/python
+        # and gdb/doc only): add the paths this one reads
+        import subprocess
+        subprocess.run(["git", "-C", d, "sparse-checkout", "add"] + SPARSE, check=True, timeout=3600)
+        subprocess.run(["git", "-C", d, "checkout", "-q"], check=True, timeout=3600)
+    return d
 
 
 def tree():
-    return U.src_tree("gdb", "https://sourceware.org/git/binutils-gdb.git", TAG,
-                      ["/gdb/*.c", "/gdb/cli/", "/gdb/python/", "/gdb/doc/", "/gdb/tui/", "/gdb/mi/"])
+    return _tree(_versions()[0])
 
 
 def _calls(text):
@@ -142,8 +173,44 @@ def extract(tree):
             if ls and ls[-1] in prefix:
                 if fn == "alias_cmd" and len(nm) <= 2:
                     continue
-                add(prefix[ls[-1]] + " " + nm, "alias" if fn == "alias_cmd" else "command", rel, ln)
+                # add_cmd ("running", class_run, _("Running the program."),
+                # &cmdlist): no function, a help class (`help running`)
+                hclass = fn == "cmd" and len(args) == 4 and re.match(r'^(?:_\()?\s*"', args[2] or "")
+                add(prefix[ls[-1]] + " " + nm, "alias" if fn == "alias_cmd" else "class" if hclass else "command",
+                    rel, ln)
+    _other_names(tree, files, add)
     return rows
+
+
+def _other_names(tree, files, add):
+    """MI commands, convenience functions and variables, packets, options
+    and environment variables."""
+    for f in sorted(files):
+        rel = os.path.relpath(f, tree)
+        txt = open(f, errors="replace").read()
+        for m in re.finditer(r'\badd_mi_cmd_(?:mi|cli)\s*\(\s*"([\w-]+)"', txt):
+            add("-" + m.group(1), "mi", rel, txt[:m.start()].count("\n") + 1)
+        for m in re.finditer(r'\badd_internal_function\s*\(\s*"(\w+)"', txt):
+            add("$" + m.group(1), "function", rel, txt[:m.start()].count("\n") + 1)
+        for m in re.finditer(r'\b(?:create_internalvar(?:_type_lazy)?|lookup_internalvar)\s*\(\s*"(\w+)"', txt):
+            add("$" + m.group(1), "variable", rel, txt[:m.start()].count("\n") + 1)
+        if rel.endswith("remote.c"):
+            for m in re.finditer(r'\badd_packet_config_cmd\s*\(\s*\w+\s*,\s*"([^"]+)"', txt):
+                add(m.group(1), "packet", rel, txt[:m.start()].count("\n") + 1)
+            for m in re.finditer(r'\{\s*"([A-Za-z][\w:.+-]*)"\s*,\s*PACKET_', txt):
+                add(m.group(1), "packet", rel, txt[:m.start()].count("\n") + 1)
+        if rel.endswith("main.c"):
+            for m in re.finditer(r'\{\s*"(\w[\w-]*)"\s*,\s*(?:no|required|optional)_argument', txt):
+                # GDB takes - or -- before every long option; the manual
+                # writes -batch, -nx, -ex
+                add("-" + m.group(1), "option", rel, txt[:m.start()].count("\n") + 1)
+        for m in re.finditer(r'\bgetenv\s*\(\s*"([A-Z][A-Z0-9_]+)"', txt):
+            add(m.group(1), "env", rel, txt[:m.start()].count("\n") + 1)
+    fdir = os.path.join(tree, "gdb", "python", "lib", "gdb", "function")
+    for f in sorted(glob.glob(os.path.join(fdir, "*.py"))):
+        txt = open(f, errors="replace").read()
+        for m in re.finditer(r'__init__\s*\(\s*(?:self\s*,\s*)?"(\w+)"', txt):
+            add("$" + m.group(1), "function", os.path.relpath(f, tree), txt[:m.start()].count("\n") + 1)
 
 
 def classify(rows, docs):
@@ -152,23 +219,48 @@ def classify(rows, docs):
         txt += open(f, errors="replace").read()
     clean = re.sub(r"@(?:var|code|samp|r|i|emph)\{([^{}]*)\}", r"\1", B.texi_clean(txt))
     items = set()
-    for m in re.finditer(r"^@(?:kindex|item|itemx|deffn|cindex|findex)\s+(.*)$", clean, re.M):
+    for m in re.finditer(r"^@(?:kindex|item|itemx|deffn|cindex|findex|vindex|subheading|subsubheading)\s+(.*)$",
+                         clean, re.M):
         s = re.sub(r"\s+", " ", m.group(1)).strip()
+        # "$_exitcode, convenience variable", "The -break-insert Command"
+        s = re.sub(r"^The (\S+) Command$", r"\1", s).split(",")[0].strip()
         words = s.split()
         for k in range(1, len(words) + 1):
             items.add(" ".join(words[:k]))
+            items.add(" ".join(words[:k]).rstrip(":;"))
+    # what the manual's indices index (the :DocsSymbol rows come from them)
+    indexed = set()
+    for m in re.finditer(r"^@(?:kindex|cindex|findex|vindex)\s+(.*)$", clean, re.M):
+        e = re.sub(r"\s+", " ", m.group(1)).strip()
+        e = e.split(", ", 1)[0]
+        e = re.sub(r"\s+\([^()]*\)$", "", e)
+        pm = re.fullmatch(r"[‘'`]?(\S+?)[’']? packet", e)
+        indexed.add(pm.group(1) if pm else e.strip("‘’`'"))
     flat = re.sub(r"\s+", " ", clean)
     for r in rows:
         nm = r["name"]
-        if nm in items:
+        if r["kind"] == "class" and re.search(r"(?<![\w$-])%s(?![\w-])" % re.escape(nm), flat):
+            # a help class is listed by `help`, not a command with an entry
+            r.update({"cls": "documented", "need": "mention", "evidence": "gdb.texinfo (help class)"})
+        elif nm in items:
             r.update({"cls": "documented", "need": "def", "evidence": "gdb.texinfo @kindex/@item"})
-        elif nm in flat:
+        elif re.search(r"(?<![\w$-])%s(?![\w-])" % re.escape(nm), flat):
+            # a whole token: "br" inside "break", "set debug breakpoint"
+            # inside "set debug py-breakpoint" is not a mention
             r.update({"cls": "documented", "need": "mention", "evidence": "gdb.texinfo"})
         else:
             r["cls"] = "source-only"
-        r["need"] = r.get("need") and "mention"  # chapter text files: a command shows as `set print pretty on`
+        if r.get("cls") == "documented" and r["kind"] in ("mi", "function", "variable", "packet", "option", "env") \
+                and nm in indexed:
+            r["api"] = True   # an index entry of the manual: a :DocsSymbol row
     return rows
 
 
 def expected_page(row):
-    return r"std/gdb-manual/"
+    return None
+
+
+def VARIANTS():
+    import oracle_rest_common as R
+    return [R.variant("gdb-%s" % v, "gdb-manual-" + v, v, (lambda v=v: _tree(v)), extract, classify, expected_page)
+            for v in _versions()[1:]]

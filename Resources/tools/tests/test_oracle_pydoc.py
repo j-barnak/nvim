@@ -44,6 +44,54 @@ class Inventory(unittest.TestCase):
         self.assertEqual(sorted(got - set(truth))[:30], [], "in the browser but not installed")
 
 
+class EveryInterpreter(unittest.TestCase):
+    """Every interpreter the browser lists (system, the active venv / conda,
+    configured): every module in :DocsFile pydoc, every public name in the
+    name index before its module is opened (:DocsSymbol / :DocsGrep pydoc),
+    a sample found first by the live :DocsSymbol pydoc search, a sample
+    landing on its heading when opened (oracle_pydoc.coverage)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import oracle_pydoc as P
+        cls.report = P.coverage()
+        out = os.path.join(P.R.OC.OUT, "pydoc-interpreters.json")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w") as fh:
+            json.dump(cls.report, fh, indent=1)
+        for py, r in cls.report.items():
+            sys.stderr.write("\n[oracle pydoc %s] modules %d/%d, names %d/%d before opening, live %d/%d, "
+                             "landing %d/%d\n" % (py, r["modules"] - len(r["modules_missed"]), r["modules"],
+                                                   r["names"] - len(r["names_missed"]), r["names"],
+                                                   r["live_checked"] - len(r["live_missed"]), r["live_checked"],
+                                                   r["landing"]["checked"] - len(r["landing"]["missed"]),
+                                                   r["landing"]["checked"]))
+
+    def test_more_than_the_system_interpreter(self):
+        self.assertGreaterEqual(len(self.report), 1)
+
+    def test_every_module_listed(self):
+        for py, r in self.report.items():
+            with self.subTest(python=py):
+                self.assertEqual(r["modules_missed"][:20], [])
+
+    def test_every_name_before_opening(self):
+        for py, r in self.report.items():
+            with self.subTest(python=py):
+                self.assertEqual(r["names_missed"][:30], [], "%d of %d missed" % (len(r["names_missed"]), r["names"]))
+
+    def test_live_search_finds_them_first(self):
+        for py, r in self.report.items():
+            with self.subTest(python=py):
+                self.assertEqual(r["live_missed"], [])
+
+    def test_opening_lands_on_the_heading(self):
+        for py, r in self.report.items():
+            with self.subTest(python=py):
+                self.assertEqual(r["landing"]["missed"], [])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

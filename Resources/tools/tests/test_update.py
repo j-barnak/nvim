@@ -1200,8 +1200,13 @@ class T08Removed(UpdateTest):
         self.assertFalse(os.path.exists(page_path(u)), "the removed page's .txt is still there")
         self.assertFalse(os.path.exists(anc_path(u)), "the removed page's .anc is still there")
         self.assertEqual(fread(idx).splitlines(), [l for l in rows if not l.endswith("\t" + u)])
+        # (symbols.tsv: the book index loses the gone page's rows, and only those)
         self.assertLibraryIs(self.before, ignore=(self.rel(u), self.rel(u, ".anc"),
-                                                  "frozen/updtest-blog/index.tsv"))
+                                                  "frozen/updtest-blog/index.tsv",
+                                                  "frozen/updtest-blog/symbols.tsv"))
+        sym = os.path.join(paths()["frozen"], "updtest-blog", "symbols.tsv")
+        self.assertFalse([l for l in fread(sym).splitlines() if l.split("\t")[2:3] == [u]],
+                         "the gone page's symbol rows are still listed")
         self.assertIn(u, latest_report() or "", "the removal is not in the report")
 
     def test_08b_site_page_gone_and_unlisted_is_removed(self):
@@ -1724,6 +1729,30 @@ class T21ModuleSymbols(UpdateTest):
         for name, _k, url, line in heads[:20]:
             text = fread(page_path(url)).split("\n")
             self.assertIn(name, text[int(line) - 1], "the row's line is not its heading")
+
+
+
+class T22BookSymbols(UpdateTest):
+    def test_22_book_index_by_default(self):
+        """A set with no symbol source gets the book index by default
+        (book_symbols.py): its headings and code names, each at a line of
+        the promoted page that holds it; an index another tool wrote (rows
+        of other kinds) is never replaced by it."""
+        r = update("updtest-blog")
+        self.assertEqual(r.rc, 0, r.text())
+        sym = os.path.join(paths()["frozen"], "updtest-blog", "symbols.tsv")
+        self.assertTrue(os.path.exists(sym), "no book index by default\n" + r.text())
+        rows = [l.split("\t") for l in fread(sym).splitlines() if l]
+        self.assertTrue([x for x in rows if x[1] == "heading"], rows[:5])
+        self.assertFalse([x for x in rows if x[1] not in ("heading", "code")], rows[:5])
+        for name, _k, url, line in rows[:40]:
+            text = fread(page_path(url)).split("\n")
+            self.assertIn(name.lower(), text[int(line) - 1].lower(), "the row's line does not hold its name")
+        own = "own\tmytool:thing\t%s\t1\n" % rows[0][2]
+        fwrite(sym, own)
+        r = update("updtest-blog", force=True)
+        self.assertEqual(r.rc, 0, r.text())
+        self.assertEqual(fread(sym), own, "another tool's index replaced")
 
 
 if __name__ == "__main__":

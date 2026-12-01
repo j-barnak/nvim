@@ -23,6 +23,7 @@ language reference (lang_*.html).
         sql:statement), at the first line of its page that writes the name
         (a prototype or #define in a fence first), else line 1.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

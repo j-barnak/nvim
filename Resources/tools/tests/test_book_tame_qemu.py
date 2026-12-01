@@ -1,4 +1,4 @@
-"""Tame The QEMU (SSTIC 2024, Cauquil): the PDF book in Books.
+"""Tame the (Q)emu (SSTIC 2024, Cauquil): the PDF book in Books.
 
 "Tame the (q)emu: debug firmware on custom emulated board" (Damien Cauquil,
 SSTIC 2024, 61 pages, LNCS layout, one PDF bookmark) is built by
@@ -48,7 +48,8 @@ CONFIG = os.path.normpath(os.path.join(TOOLS, "..", ".."))
 DOCS = os.path.join(CONFIG, "Resources", "docs")
 SLUG = "tame-the-qemu-sstic-2024"
 BOOK = os.path.join(DOCS, "books", "books-security", SLUG)
-TITLE = "Tame The QEMU (SSTIC 2024, Cauquil)"
+TITLE = "Tame the (Q)emu: debug firmware on custom emulated board (SSTIC 2024)"  # the owner's title (2026-12-01)
+PROMPT = "Tame the (Q)emu> "
 URL = ("https://www.sstic.org/media/SSTIC2024/SSTIC-actes/tame_the_qemu_debug_firmware_on_custom_emulated_bo/"
        "SSTIC2024-Article-tame_the_qemu_debug_firmware_on_custom_emulated_board-cauquil_gwqDg32.pdf")
 PDF = os.path.join(os.path.expanduser("~/.cache/nvim/docs-html/pdf"), hashlib.sha256(URL.encode()).hexdigest() + ".pdf")
@@ -316,7 +317,8 @@ class Prose(unittest.TestCase):
         for alt, path, n in imgs:
             self.assertTrue(os.path.getsize(os.path.join(BOOK, path)) > 500, path)
             self.assertEqual("Fig. %s" % n, alt)
-        self.assertIn("*Fig. 9.* From *SERCOM0* IRQ to handler execution", md)
+        # ruling 20: the label bold as in the PDF
+        self.assertIn("**Fig. 9.** From *SERCOM0* IRQ to handler execution", md)
         self.assertEqual(12, len(re.findall(r"^!\[", md, re.M)), "no stray figure without its caption")
 
 
@@ -334,7 +336,7 @@ class Code(unittest.TestCase):
 
     def test_listing_captions_follow_their_blocks(self):
         md = "\n".join(read(f) for f in files())
-        caps = re.findall(r"^```\n\n\*Listing (\d+)\.\* ", md, re.M)
+        caps = re.findall(r"^```\n\n\*\*Listing (\d+)\.\*\* ", md, re.M)
         self.assertEqual([str(i) for i in range(1, 58)], caps)
 
     def test_no_gutter_or_wrap_marks(self):
@@ -489,13 +491,17 @@ def viewer():
 @unittest.skipUnless(os.path.isdir(BOOK), "book not built")
 class Viewer(unittest.TestCase):
     def test_books_menu_row(self):
-        self.assertIn(TITLE, viewer()["rows"])
-        self.assertLessEqual(len(TITLE), 54)
+        rows = viewer()["rows"]
+        self.assertIn(TITLE, rows)
+        # found by typing "tame qemu" in the Books menu (a short list: fuzzy)
+        if shutil.which("fzf"):
+            got = subprocess.run(["fzf", "--filter", "tame qemu"], input="\n".join(rows), capture_output=True, text=True).stdout.split("\n")
+            self.assertEqual(TITLE, got[0])
 
     def test_chapter_picker_lists_the_sections_in_order(self):
         r = viewer()
         self.assertEqual(SECTIONS, r.get("chapters"))
-        self.assertEqual(TITLE + "> ", r.get("prompt"))
+        self.assertEqual(PROMPT, r.get("prompt"))
 
     def test_docsfile_lists_every_section(self):
         r = viewer()

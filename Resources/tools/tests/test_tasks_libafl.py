@@ -92,9 +92,14 @@ for _, q in ipairs(req) do
     -- the ranked rows the live picker lists (M._grep_pipeline)
     list = ranked(d._grep_pipeline(q.query, scope, q.kind == "rgx" and { regex = true } or nil))
   elseif q.kind == "file" then
-    local key = scope or "*"
-    if not fcache[key] then fcache[key] = d._file_entries(scope) end
-    list = fzf_filter(fcache[key], q.query, d._list_fzf_opts(fcache[key], { ["--tiebreak"] = "begin,chunk,length,index" }))
+    -- the rows :DocsFile <set> shows for the query, ranked by the picker's
+    -- own rule (d._ranked_rows -> docs_grep_fmt.rank_list)
+    local key = (scope and q.set or "*") .. "\0" .. q.query
+    if not fcache[key] then
+      fcache[key] = vim.tbl_map(function(r) return (r:gsub("\t.*$", ""):gsub("\27%[[%d;]*m", "")) end,
+        d._ranked_rows("file", scope and q.set or nil, q.query))
+    end
+    list = fcache[key]
   elseif q.kind == "sym" then
     if q.set == "" or q.set == "*" then
       -- the whole library: the live symbol search (M._symbols_live_cmd)
@@ -614,13 +619,13 @@ R2_LIBAFL_INPROC = [
     ('L13', 's', 'libafl', 'StdMutationalStage', ['libafl::stages::mutational::StdMutationalStage'], 1, None),
     ('L14', 's', 'libafl', 'SimpleEventManager', ['libafl::events::simple::SimpleEventManager'], 1, None),
     ('L15', 's', 'libafl', 'SimpleMonitor', ['libafl::monitors::SimpleMonitor'], 1, None),
-    ('L16', 's', 'libafl', 'tuple_list', ['tuple_list!'], 1, ('search', 'symbol tiebreak begin: the tuple_list_ex crate rows (shallower) bury libafl_bolts::bolts_prelude::tuple_list! at 22')),
+    ('L16', 's', 'libafl', 'tuple_list', ['tuple_list!'], 1, None),
     ('L17', 's', 'libafl', 'libfuzzer_test_one_input', ['libafl_targets::libfuzzer::libfuzzer_test_one_input'], 1, None),
     ('L18', 's', 'libafl', 'std_edges_map_observer', ['libafl_targets::coverage::std_edges_map_observer'], 1, None),
     ('L19', 'g', 'libafl', 'sancov_pcguard_hitcounts', ['libafl_targets/README.md', 'getting_started/crates.md'], 2, None),
     ('L20', 'g', 'libafl', 'fuzz_loop', ['baby_fuzzer.md', 'fuzz_loop'], 2, None),
     ('L21', 's', 'libafl', 'TimeObserver', ['libafl::observers::TimeObserver'], 1, None),
-    ('L22', 's', 'libafl', 'BytesInput', ['libafl::inputs::bytes::BytesInput'], 1, ('search', 'symbol tiebreak begin: libafl::inputs::BytesInputConverter and its 70 members (match starts earlier) bury the exact type alias at 74')),
+    ('L22', 's', 'libafl', 'BytesInput', ['libafl::inputs::bytes::BytesInput'], 1, None),
     ('L23', 's', 'libafl', 'ExitKind', ['libafl::executors::ExitKind'], 1, None),
     ('L24', 'g', 'libafl', 'libafl_cc', ['crates.md', 'libafl_cc'], 2, None),
     ('L25', 's', 'libafl', 'HasTargetBytes', ['libafl::inputs::HasTargetBytes'], 1, None),
@@ -649,14 +654,16 @@ R2_LIBAFL_ADV = [
     ('Q01', 's', 'libafl', 'QemuExecutor', ['libafl_qemu::executor::QemuExecutor'], 1, None),
     ('Q02', 's', 'libafl', 'Emulator', ['libafl_qemu::emu::Emulator'], 1, None),
     ('Q03', 's', 'libafl', 'StdEdgeCoverageModule', ['StdEdgeCoverageModule'], 1, None),
-    ('Q04', 'f', 'libafl', 'libafl_qemu', ['crates/libafl_qemu/README.md'], 2, ('search', ':DocsFile libafl: 800 libafl-api page titles (Enum libafl_qemu::...) bury crates/libafl_qemu/README.md at ~700')),
-    ('Q05', 'g', 'libafl', 'NyxHelper', ['advanced_features/nyx.md'], 1, None),
-    ('Q06', 's', 'libafl', 'NyxExecutor', ['NyxExecutor'], 1, ('upstream', 'libafl-api now has every published workspace crate, libafl_nyx included, but docs.rs built libafl_nyx 0.16.1 with its items cfg-gated out: only the crate page (which names NyxHelper/NyxExecutor) exists; an item row needs a local rustdoc build with the nyx target')),
+    ('Q04', 'f', 'libafl', 'libafl_qemu', ['crates/libafl_qemu/README.md'], 2, None),
+    # (the Source API's struct NyxHelper with its fields - libafl_nyx/src/helper.rs - documents it at least
+    # as well as the book's sentence "you need to create NyxHelper first")
+    ('Q05', 'g', 'libafl', 'NyxHelper', ['advanced_features/nyx.md', 'libafl_nyx/src/helper.rs'], 1, None),
+    ('Q06', 's', 'libafl', 'NyxExecutor', ['NyxExecutor'], 1, None),
     ('Q07', 'g', 'libafl', 'is_interesting', ['Trait libafl::feedbacks::Feedback', 'core_concepts/feedback.md'], 1, None),
     ('Q08', 's', 'libafl', 'Feedback', ['libafl::feedbacks::Feedback'], 1, None),
     ('Q09', 's', 'libafl', 'Mutator', ['libafl::mutators::Mutator'], 1, None),
     ('Q10', 's', 'libafl', 'MutationResult', ['libafl::mutators::MutationResult'], 1, None),
-    ('Q11', 's', 'libafl', 'Stage', ['libafl::stages::Stage'], 1, ('search', 'symbol tiebreak begin: libafl::state::StageStack members bury the Stage trait at 81')),
+    ('Q11', 's', 'libafl', 'Stage', ['libafl::stages::Stage'], 1, None),
     ('Q12', 's', 'libafl', 'CalibrationStage', ['CalibrationStage'], 1, None),
     ('Q13', 's', 'libafl', 'PowerQueueScheduler', ['PowerQueueScheduler'], 1, None),
     ('Q14', 'f', 'libafl', 'metadata', ['design/metadata.md'], 1, None),
@@ -753,7 +760,6 @@ class R2ApiPaths(unittest.TestCase):
     def setUp(self):
         _need(LIBAFL, os.path.join(FROZEN, "libafl-api"))
 
-    @unittest.expectedFailure
     def test_default_feature_paths_of_bolts_items(self):
         """(content) :DocsSymbol libafl lists StdRand / tuple_list! / Merge /
         ShMem / StdShMemProvider / Cores ONLY as libafl_bolts::bolts_prelude::*,

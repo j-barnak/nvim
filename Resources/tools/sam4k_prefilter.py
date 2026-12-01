@@ -35,6 +35,7 @@ What it does:
                (mdrepo_build._sniff_lang: C, gdb, console, or none for a
                hand-drawn diagram); language-C -> language-c.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import os
 import re
 import sys

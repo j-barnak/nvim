@@ -23,6 +23,7 @@ per project (the docs state is cached for the run):
   file  the :DocsFile <set> rows and fzf options, the same way
 --jobs (at most 4) checks run at once.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import collections
 import concurrent.futures as cf
@@ -82,8 +83,54 @@ def on_disk_definition(docs, name, tre):
     return ""
 
 
+def fast_source_only(row, docs):
+    """A source-only name resolved without a :DocsGrep run (modules with
+    FAST_SOURCE_ONLY, e.g. Linux's 400k header names): in the Source API set
+    -> "api"; shown by some page of the set (docs.text_names, one batched
+    rg) -> "docs"; else "no" + the build cause. The 'No match' pointer is
+    checked by real greps on a deterministic sample (fast_sample())."""
+    name = row["name"]
+    out = dict(row)
+    out["class"] = row.get("cls", "")
+    an = row.get("api_name") or name
+    if an in docs.api_names or an in docs.site_names:
+        out.update(found="api", cause="", owner="")
+    elif name in docs.text_names:
+        out.update(found="docs", cause="", owner="")
+    else:
+        out.update(found="no", cause="build: source-only name not in the Source API set", owner="build")
+    out["note"] = "fast path (no grep)"
+    return out
+
+
+def fast_sample(name, every):
+    import zlib
+    return zlib.crc32(name.encode()) % every == 0
+
+
+def text_names(docs, names):
+    """The subset of `names` that appear as a whole word in any file of the
+    set (one rg -F -w -f run)."""
+    import tempfile
+    dirs = [p for p in docs.paths if os.path.exists(p)]
+    if not names or not dirs:
+        return set()
+    with tempfile.NamedTemporaryFile("w", delete=False, dir=C.WORK, suffix=".pat") as fh:
+        fh.write("\n".join(sorted(names)) + "\n")
+        pat = fh.name
+    try:
+        p = subprocess.run(["nice", "rg", "--color=never", "-o", "-I", "-w", "-F", "--no-filename", "--no-line-number",
+                            "-f", pat] + dirs, capture_output=True, timeout=7200)
+        return set(p.stdout.decode("utf-8", "replace").split("\n")) & set(names)
+    finally:
+        os.unlink(pat)
+
+
 def check(row, docs, mod):
     name = row["name"]
+    every = getattr(mod, "FAST_SOURCE_ONLY", 0)
+    if every and row.get("cls") == "source-only" and not fast_sample(name, every):
+        return fast_source_only(row, docs)
     q = row.get("query") or name
     tre = C.token_re(name)
     rows, header, partial = docs.grep(q)
@@ -92,7 +139,15 @@ def check(row, docs, mod):
     if rows is None:
         out.update(found="no", rank=0, cause="search: the query timed out", owner="search")
         return out
-    doc_rank = next((i for i, r in enumerate(rows, 1) if C.row_documents(r, name, tre)), 0)
+    sym_name = row.get("sym")
+
+    def documents(r):
+        # an API-index row of the name's Python spelling documents it too
+        if C.row_documents(r, name, tre):
+            return True
+        rs = C.row_symbol(r) if sym_name else None
+        return bool(rs) and rs[0] == sym_name
+    doc_rank = next((i for i, r in enumerate(rows, 1) if documents(r)), 0)
     men_rank = next((i for i, r in enumerate(rows, 1) if C.row_mentions(r, name, tre)), 0)
     need = row.get("need", "def")
     if need == "def":
@@ -127,9 +182,12 @@ def check(row, docs, mod):
             cause, owner = grep_cause(row, docs, rows, header, doc_rank, men_rank, need, limit, tre)
         # :DocsSymbol: the exact row first for a doc-comment API symbol
         if row.get("api"):
-            if name in docs.sym_names:
-                got = docs.sym_filter(name)
-                sr = next((i for i, g in enumerate(got, 1) if C.sym_row_name(g) == name), 0)
+            # "sym": the name :DocsSymbol lists when the manual writes a
+            # shorter one (GDB's Block.end is the symbol gdb.Block.end)
+            sname = row.get("sym") or name
+            if sname in docs.sym_names:
+                got = docs.sym_filter(sname)
+                sr = next((i for i, g in enumerate(got, 1) if C.sym_row_name(g) == sname), 0)
                 out["sym_rank"] = sr or ">50"
                 if sr != 1:
                     if not cause:
@@ -150,7 +208,8 @@ def check(row, docs, mod):
                     cause, owner = ("search: :DocsFile page not first" if fr else "index: page absent from :DocsFile"), ("search" if fr else "build")
                 out["found"] = "no"
     else:
-        in_api = name in docs.api_names or name in docs.site_names
+        an = row.get("api_name") or name
+        in_api = an in docs.api_names or an in docs.site_names
         out["found"] = "api" if in_api else ("docs" if (doc_rank or men_rank) else "no")
         cs, os_ = [], []
         if not rows and not C.pointer_ok(header):
@@ -237,6 +296,8 @@ def run_project(mod, args):
                     d = json.loads(ln)
                 except ValueError:
                     continue  # a line cut by a kill
+                if args.recheck_misses and d.get("class") == "documented" and d.get("found") != "yes":
+                    continue
                 prev[(d["name"], d["kind"], d.get("class"), d.get("need"))] = d
     todo = []
     for i, r in enumerate(rows):
@@ -248,6 +309,13 @@ def run_project(mod, args):
     if prev:
         log("%s: resuming, %d of %d already checked" % (mod.PROJECT, len(rows) - len(todo), len(rows)))
     done = len(rows) - len(todo)
+    docs.text_names = set()
+    if getattr(mod, "FAST_SOURCE_ONLY", 0):
+        cand = {rows[i]["name"] for i in todo if rows[i].get("cls") == "source-only"
+                and (rows[i].get("api_name") or rows[i]["name"]) not in docs.api_names}
+        docs.text_names = text_names(docs, cand)
+        log("%s: fast path: %d source-only names outside the Source API, %d shown by a page"
+            % (mod.PROJECT, len(cand), len(docs.text_names)))
     ckf = open(ck, "a", encoding="utf-8")
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         futs = {ex.submit(check, rows[i], docs, mod): i for i in todo}
@@ -350,6 +418,8 @@ def main(argv=None):
     ap.add_argument("--no-report", action="store_true")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--fresh", action="store_true", help="ignore the checkpoint of an interrupted run")
+    ap.add_argument("--recheck-misses", action="store_true",
+                    help="resume, but check again the documented names the checkpoint has as not found")
     args = ap.parse_args(argv)
     args.jobs = max(1, min(4, args.jobs))
     mods = modules()

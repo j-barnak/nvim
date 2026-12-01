@@ -38,6 +38,12 @@ MIN_COUNTS = [
     ("field:file_operations", 25, 0), ("field:platform_driver", 5, 0), ("field:net_device_ops", 60, 0),
     ("field:clk_ops", 20, 20), ("macro:driver", 40, 0), ("abi", 3000, 3000), ("kconfig", 600, 600),
     ("dt:compatible", 10000, 8000),
+    # round 4: syscalls, tracepoints, boot/module parameters, ioctl numbers,
+    # every uapi and include/ declaration (Universal Ctags)
+    ("syscall", 500, 100), ("tracepoint", 3500, 250), ("bootparam", 1100, 1000), ("module_param", 3700, 1300),
+    ("ioctl", 2000, 600), ("uapi:macro", 30000, 5000), ("uapi:struct", 4500, 600), ("uapi:enumerator", 20000, 2000),
+    ("uapi:", 60000, 8000), ("decl:function", 20000, 2500), ("decl:struct", 11000, 700),
+    ("decl:macro", 120000, 1800), ("decl:dt-binding", 65000, 4000), ("decl:", 270000, 10000),
 ]
 
 
@@ -105,7 +111,8 @@ def _make_kind_test(kind):
     def t(self):
         if not have_docs():
             self.skipTest("Linux docs not downloaded")
-        bad = [r for r in rows() if kind_of(r) == kind and r["class"] == "documented" and r["found"] != "yes"]
+        bad = [r for r in rows() if (kind_of(r) == kind or (kind.endswith(":") and r["kind"].startswith(kind)))
+               and r["class"] == "documented" and r["found"] != "yes"]
         for r in bad:
             with self.subTest(name=r["name"]):
                 self.fail("%s %r (%s): rank %s, sym %s, file %s; %s [owner: %s]; top row: %s"
@@ -119,9 +126,10 @@ class Documented(unittest.TestCase):
     subtest per missing name)."""
 
 
-for _k in sorted({k for k, _a, _d in MIN_COUNTS} | {"kdoc:enum", "kdoc:union", "kdoc:typedef", "field"}):
+for _k in sorted({k for k, _a, _d in MIN_COUNTS if not (k.startswith(("uapi:", "decl:")) and not k.endswith(":"))}
+                 | {"kdoc:enum", "kdoc:union", "kdoc:typedef", "field"}):
     _kk = "field" if _k.startswith("field") else _k
-    setattr(Documented, "test_%s" % _kk.replace(":", "_").replace("-", "_"), _make_kind_test(_kk))
+    setattr(Documented, "test_%s" % _kk.rstrip(":").replace(":", "_").replace("-", "_"), _make_kind_test(_kk))
 
 
 class SourceOnly(unittest.TestCase):

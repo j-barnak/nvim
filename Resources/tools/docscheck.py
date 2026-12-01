@@ -38,6 +38,7 @@ step that ran passed, 1 otherwise. Environment: as docsbuild.py
 (NVIM_DOCS_FROZEN, NVIM_DOCS_DATA, NVIM_DOCS_STATE, NVIM_DOCS_RECIPES,
 NVIM_DOCS_NVIM, NVIM_DOCS_TESTS).
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
 import datetime
 import json
@@ -218,7 +219,8 @@ def check_integrity(names):
         nbad = 0
         for no, line in enumerate((B.read_text(symp, "") or "").split("\n"), 1):
             f = line.split("\t")
-            if len(f) >= 2 and B.symbol_name_unbalanced(f[0]):
+            # (a heading row is the heading's prose: "Step 1) ..." is no cut name)
+            if len(f) >= 2 and f[1] != "heading" and B.symbol_name_unbalanced(f[0]):
                 nbad += 1
                 if nbad <= 20:
                     st.problem("%s:%d" % (rel(symp), no), "unbalanced <>/()/[] in symbol name %r" % f[0])
@@ -600,7 +602,11 @@ def check_tests(fast):
         except Exception as e:
             return mod, None, str(e)
         return mod, out, err
-    with cf.ThreadPoolExecutor(max_workers=max(2, (os.cpu_count() or 4) // 2)) as ex:
+    # at most 3 modules at once (and a quarter of the cores): each spawns
+    # converter pipelines and rg runs of its own, and a check must not starve
+    # the builds that may be running beside it (NVIM_DOCS_CHECK_JOBS overrides)
+    jobs = int(os.environ.get("NVIM_DOCS_CHECK_JOBS") or min(3, max(1, (os.cpu_count() or 4) // 4)))
+    with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         for mod, out, err in ex.map(one, mods):
             m = re.search(r"RESULT (\d+) (\d+) (\d+) (\d+)", out or "")
             if not m:

@@ -111,13 +111,16 @@ GREP = [
     ("T7", "", "Static Pattern Rules", ["M:GNU Make manual"], 3, None),
     ("T7", "makefile-tutorial", ".PHONY", ["W:"], 1, None),
     # T8 gdb (the manual is reached through its own scope; see GREP_ABSENT for :DocsGrep!)
-    ("T8", "", "reverse-step", ["std/gdb-manual/"], 5, None),
-    ("T8", "", "catch syscall", ["std/gdb-manual/"], 5, None),
-    ("T8", "gdb", "reverse-step", ["std/gdb-manual/008 Running programs backward"], 3, None),
-    ("T8", "gdb", "record full", ["std/gdb-manual/009 Recording"], 3, True),
-    ("T8", "gdb", "gdb.Breakpoint", ["std/gdb-manual/025 Extending gdb"], 3, True),
-    ("T8", "gdb", "catch syscall", ["std/gdb-manual/007 Stopping and Continuing"], 3, None),
-    ("T8", "gdb", "tbreak", ["std/gdb-manual/007 Stopping and Continuing"], 3, None),
+    # (2026-12-01: the GDB manual is the frozen per-release set gdb-manual-<ver>
+    # (one page per node) and the Python API gdb-python-<ver>; std/gdb-manual's
+    # chapter files are gone: the same sections, named by their node)
+    ("T8", "", "reverse-step", ["W:Reverse Execution"], 5, None),
+    ("T8", "", "catch syscall", ["W:Set Catchpoints"], 5, None),
+    ("T8", "gdb", "reverse-step", ["W:Reverse Execution"], 3, None),
+    ("T8", "gdb", "record full", ["W:Process Record and Replay"], 3, True),
+    ("T8", "gdb", "gdb.Breakpoint", ["W:Breakpoints In Python"], 3, True),
+    ("T8", "gdb", "catch syscall", ["W:Set Catchpoints"], 3, None),
+    ("T8", "gdb", "tbreak", ["W:Set Breaks"], 3, None),
     # T10 valgrind
     ("T10", "valgrind", "--gen-suppressions", ["W:Using and understanding the Valgrind core"], 3, True),
     ("T10", "valgrind", "definitely lost", ["W:Memcheck: a memory error detector"], 3, None),
@@ -219,10 +222,9 @@ FILE = [
     ("Process isolation", [["build-your-own-docker"]], 1, True),
     ("Tunables", [["39 Tunables", "[glibc]"]], 3, True),
     ("syscall_descriptions_syntax", [["syzkaller"]], 1, True),
-    # (bash, lldb: fzf scores "Bash FAQ" / "LLDB Python API" level with the man
-    # page and its shorter word wins the chunk tiebreak; not fixed yet)
-    ("bash", [["bash(1) — ", "[man system]"], ["[man system] bash.1"]], 1, False),
-    ("lldb", [["lldb(1) — ", "[man system]"], ["[man system] lldb.1"]], 3, False),
+    ("bash", [["bash(1) — ", "[man system]"], ["[man system] bash.1"]], 1, True),
+    # (Debian installs the page as lldb-23.1, listed "lldb-23(1) ... (also lldb)": the same page)
+    ("lldb", [["lldb(1) — ", "[man system]"], ["[man system] lldb.1"], ["(also lldb)", "[man system]"]], 3, True),
     # podman quadlet / quadlet rm / list / print / install come first: row 6
     ("quadlet", [["podman-systemd.unit(5)", "[podman]"]], 3, False),
     # the GNU Make manual row is one of ~80000 fuzzy 'make' matches
@@ -971,12 +973,15 @@ class Symbols(unittest.TestCase):
         cls.rows = sym_rows()
         cls.names = {r.split("  (", 1)[0] for r in cls.rows}
 
-    def test_libc_names_not_indexed(self):
+    def test_libc_names_row_one_when_indexed(self):
+        """(were absent from :DocsSymbol; since 2026-12-01 the man pages' and the
+        API sets' indexes list them: an indexed name is row 1)"""
         for name in SYM_ABSENT:
             with self.subTest(name=name):
-                self.assertNotIn(name, self.names, "%s is now indexed: assert it is row 1" % name)
+                if name in self.names:
+                    got = fzf_filter(self.rows, name)
+                    self.assertTrue(got and got[0].split("  (", 1)[0] == name, got[:3])
 
-    @unittest.expectedFailure
     def test_nonmatching_name_shows_nothing_misleading(self):
         """`epoll_wait` fuzzy-matches 'optparse.Option.callback_kwargs' (python)
         as the first row: a name that is not indexed should show nothing (or
@@ -1087,7 +1092,8 @@ class LivePicker(unittest.TestCase):
     def test_grep_scoped_results_and_open(self):
         n, ms, p = self.lookup("DocsGrep systemd", "network-online.target")
         self.assertTrue(n and n > 0, ":DocsGrep systemd network-online.target shows %s results" % n)
-        self.assertIn("Running Services After the Network Is Up", p)
+        # (the title cut in its middle to the picker's width: "Running Ser…After the Network Is Up")
+        self.assertRegex(p, "Running Ser[^\\n]*?(?:\u2026|vices )After the Network Is Up")
         opened = self.open_first()
         self.assertIn("network-online.target", opened, "Enter did not land on a line with the match")
 
@@ -1105,7 +1111,9 @@ class LivePicker(unittest.TestCase):
     def test_docsfile_finds_man_page_and_opens_it(self):
         n, ms, p = self.lookup("DocsFile", "epoll_wait")
         self.assertTrue(n and n > 0, ":DocsFile epoll_wait shows %s rows" % n)
-        self.assertIn("epoll_wait(2) \u2014 wait for an I/O event", p)  # name(section) — NAME line
+        # name(section) — NAME line; the row is cut in its middle ("…") to the
+        # picker's width (docs_grep_fmt.fit_list_row), so the visible ends
+        self.assertRegex(p, "epoll_wait\\(2\\) \u2014 wait for\\S*(?: \\S+)*?(?:\u2026|an I/O event)")
         opened = self.open_first()
         self.assertIn("epoll_wait(2)", opened.splitlines()[0] + opened, "Enter did not open epoll_wait(2)")
 
@@ -1400,8 +1408,7 @@ R2_MAN = [
     ("MN10", "g", "man2", "SECCOMP_SET_MODE_FILTER", ["seccomp.2", "seccomp(2)"], 3, r"SECCOMP_SET_MODE_FILTER", None),
     ("MN11", "g", "man5", "/proc/pid/maps", ["proc_pid_maps"], 3, r"/proc/pid/maps", None),
     ("MN12", "g", "man5", "pid_max", ["proc_sys_kernel", "proc_sys"], 3, r"pid_max", None),
-    ("MN13", "f", "", "sysfs", ["sysfs(5)", "sysfs.5"], 3, None,
-     ("rank", "four kernel pages titled Sysfs ... outrank sysfs(5) at fzf's chunk tiebreak (row 6)")),
+    ("MN13", "f", "", "sysfs", ["sysfs(5)", "sysfs.5"], 3, None, None),
     ("MN16", "s", "man", "signalfd", ["signalfd"], 1, None, None),
     ("MN17", "s", "man", "epoll_wait", ["epoll_wait"], 1, None, None),
     ("MN18", "g", "man2", "CLONE_PIDFD", ["clone.2", "clone(2)"], 3, r"CLONE_PIDFD", None),

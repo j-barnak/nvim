@@ -41,7 +41,7 @@ function P.setup(M, E)
 		return E.docs_fzf_exec(...)
 	end
 	local function notify(msg, lvl)
-		vim.notify("pydoc: " .. msg, lvl or vim.log.levels.INFO)
+		M.notify("pydoc: " .. msg, lvl or vim.log.levels.INFO)
 	end
 
 	-- ── interpreters ─────────────────────────────────────────────────────
@@ -70,24 +70,53 @@ function P.setup(M, E)
 		if sys == "" or inside(sys, venv) or inside(sys, conda) then
 			sys = vim.fn.executable("/usr/bin/python3") == 1 and "/usr/bin/python3" or sys
 		end
-		add(sys, "system")
+		-- (the environment Neovim runs in first: :DocsPython requests means
+		-- that environment's requests)
 		if venv then
 			add(venv .. "/bin/python", "venv")
 		end
 		if conda then
 			add(conda .. "/bin/python", "conda")
 		end
+		add(sys, "system")
 		for _, p in ipairs(vim.g.docs_python_interpreters or {}) do
 			add(p, "configured")
 		end
 		for _, p in ipairs(M._pydoc_added) do
 			add(p, "added")
 		end
+		-- interpreters used before (a venv Neovim ran in another day) that
+		-- still exist: their packages stay listed and searchable
+		-- (never one in a temporary directory: a test's venv is not the
+		-- owner's inventory)
+		local used = M._pydoc_summary_all and M._pydoc_summary_all() or {}
+		local keys = vim.tbl_keys(used)
+		table.sort(keys)
+		for _, p in ipairs(keys) do
+			if not M._pydoc_is_temp(p) then
+				add(p, "used")
+			end
+		end
 		return out
 	end
 
 	-- ── an interpreter's index ───────────────────────────────────────────
+	-- An interpreter in a temporary directory (/tmp, $TMPDIR, the docs
+	-- tools' ~/Scratch/tmp): a test's, never kept in the inventory.
+	M._pydoc_is_temp = function(py)
+		local real = vim.uv.fs_realpath(py) or py
+		for _, d in ipairs({ "/tmp", "/var/tmp", vim.env.TMPDIR or "", vim.fs.dirname(vim.fn.tempname()),
+			vim.fn.expand("~/Scratch/tmp") }) do
+			if d ~= "" and (vim.startswith(py, d .. "/") or vim.startswith(real, d .. "/")) then
+				return true
+			end
+		end
+		return false
+	end
 	M._pydoc_idx = M._pydoc_idx or {}
+	-- the index's format: 2 = a distribution's place is its content (RECORD)
+	-- where it has one, so identical installs share their pages
+	M._PYDOC_INDEX_V = "2"
 	local function cache_file(py)
 		return CACHE .. "/index-" .. vim.fn.sha256(py):sub(1, 16) .. ".json"
 	end
@@ -143,7 +172,8 @@ function P.setup(M, E)
 			local ok, idx = pcall(function()
 				return vim.json.decode(table.concat(vim.fn.readfile(cf), "\n"))
 			end)
-			if ok and type(idx) == "table" and idx.python and idx._stamp == stamp_of(idx.python.path) then
+			if ok and type(idx) == "table" and idx.python and idx._stamp == stamp_of(idx.python.path)
+				and idx._v == M._PYDOC_INDEX_V then
 				M._pydoc_idx[py] = prepare(idx)
 				return M._pydoc_idx[py]
 			end
@@ -154,6 +184,7 @@ function P.setup(M, E)
 			return nil, vim.trim((r.stderr or ""):sub(-400))
 		end
 		idx._stamp = stamp_of(idx.python.path)
+		idx._v = M._PYDOC_INDEX_V
 		vim.fn.mkdir(CACHE, "p")
 		local enc = vim.json.encode(idx)
 		-- (the stored copy has no derived tables: prepare() makes them)
@@ -205,15 +236,17 @@ function P.setup(M, E)
 	-- (the same key and title as pydoc_browse.page_key / page_title: a page
 	-- is one module of one distribution in one location, so a venv and its
 	-- base share their standard library's pages)
+	M._PYDOC_PAGE_V = "r3" -- (= pydoc_browse.PAGE_V: a new renderer makes its pages again)
 	M._pydoc_key = function(idx, mod)
 		local d = M._pydoc_dist_of(idx, mod)
 		local locid = d.locid or vim.fn.sha256(d.location or ""):sub(1, 10)
-		return ("pydoc:%s@%s==%s@%s"):format(mod, d.name, d.version, locid), d
+		return ("pydoc:%s@%s==%s@%s@%s"):format(mod, d.name, d.version, locid, M._PYDOC_PAGE_V), d
 	end
 	M._pydoc_title = function(mod, d, idx)
 		local t = ("pydoc %s (%s %s"):format(mod, d.name, d.version)
 		local py = idx and idx.python or {}
-		if not d.stdlib and (py.venv or py.conda) then
+		-- (a page shared by identical installs, keyed by content, names none)
+		if not d.stdlib and (py.venv or py.conda) and not tostring(d.locid or ""):match("^r") then
 			t = t .. ", " .. (py.conda and "conda " or "venv ") .. vim.fn.fnamemodify(py.prefix or "", ":~")
 		end
 		return t .. ")"
@@ -305,10 +338,9 @@ function P.setup(M, E)
 				f:close()
 			end
 			local exe = head and head:match("^#\tpage\t([^\t]+)")
-			if exe and vim.fn.executable(exe) == 1 then
-				return exe
-			end
-			local locid = m.key:match("^pydoc:.-@.-@(%x+)$")
+			-- (the interpreters in their order, the active venv first: a page
+			-- identical installs share is the active one's)
+			local locid = m.key:match("^pydoc:.-@.-@(%w+)")
 			for _, p in ipairs(M._pydoc_pythons()) do
 				local idx = M._pydoc_index(p.exe)
 				if idx and locid then
@@ -321,6 +353,9 @@ function P.setup(M, E)
 						end
 					end
 				end
+			end
+			if exe and vim.fn.executable(exe) == 1 then
+				return exe
 			end
 		end
 		local pys = M._pydoc_pythons()
@@ -386,6 +421,12 @@ function P.setup(M, E)
 						{ buffer = ev.buf, silent = true, desc = "Docs: this module's source" })
 					pcall(vim.api.nvim_buf_create_user_command, ev.buf, "Src", function() M._pydoc_page_source(ev.buf) end,
 						{ desc = "This module's source (pydoc page)" })
+					-- the docs lookup on a name of the page (the language server
+					-- never attaches to a :Docs page)
+					vim.keymap.set("n", "<leader>dk", function() require("config.docs_ls").hover_here("python") end,
+						{ buffer = ev.buf, silent = true, desc = "Docs: hover the name (docs index)" })
+					vim.keymap.set("n", "<leader>dd", function() require("config.docs_ls").definition_here("python") end,
+						{ buffer = ev.buf, silent = true, desc = "Docs: open the name's page (docs index)" })
 				end
 			end)
 		end,
@@ -723,11 +764,17 @@ function P.setup(M, E)
 						or "The project's Sphinx site (objects.inv), found from its metadata, built at the installed",
 					d.stdlib and "" or "version when it has one (else its stable / latest build); asks before building." })
 		end
-		action("Render every module  (so :DocsGrep pydoc finds the text of all of " .. d.name .. ")",
-			function() M._pydoc_render_all(py, d) end,
-			{ "Render every module of " .. d.name .. " " .. d.version .. " (" .. #(d.modules or {}) .. " modules)", "",
-				"In the background; afterwards :DocsGrep pydoc searches their full text.",
-				"(Names are searchable already: :DocsSymbol pydoc lists every module's names.)" })
+		if #(d.modules or {}) > 0 then -- (a stubs-only distribution has nothing to render)
+			action("Render every module  (so :DocsGrep pydoc finds the text of all of " .. d.name .. ")",
+				function()
+					M._pydoc_render_all(py, d)
+					-- (it runs in the background: back to this package's menu)
+					vim.schedule(function() M._pydoc_package(py, d) end)
+				end,
+				{ "Render every module of " .. d.name .. " " .. d.version .. " (" .. #(d.modules or {}) .. " modules)", "",
+					"In the background; afterwards :DocsGrep pydoc searches their full text.",
+					"(Names are searchable already: :DocsSymbol pydoc lists every module's names.)" })
+		end
 		local mods = {}
 		for _, m in ipairs(d.modules or {}) do
 			mods[#mods + 1] = m
@@ -1014,6 +1061,9 @@ function P.setup(M, E)
 		local ok, t = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(SUMMARY), "\n")) end)
 		return ok and type(t) == "table" and t or {}
 	end
+	M._pydoc_summary_all = function()
+		return summary()
+	end
 	M._pydoc_summary_put = function(py, idx)
 		local t = summary()
 		t[py] = { version = idx.python.version, n = #idx.dists, stamp = idx._stamp, venv = idx.python.venv,
@@ -1040,8 +1090,11 @@ function P.setup(M, E)
 	-- index, name scan and tag files go.
 	M._pydoc_prune_interpreters = function()
 		local t, changed = summary(), false
+		local active = vim.env.VIRTUAL_ENV or vim.env.CONDA_PREFIX
 		for py, _ in pairs(t) do
-			if vim.fn.executable(py) ~= 1 then
+			-- gone, or a temporary one (a test's venv) this session is not in
+			if vim.fn.executable(py) ~= 1
+				or (M._pydoc_is_temp(py) and not (active and vim.startswith(py, active .. "/"))) then
 				local h = vim.fn.sha256(py):sub(1, 16)
 				for _, f in ipairs({ CACHE .. "/index-" .. h .. ".json", CACHE .. "/names-" .. h .. ".tsv",
 					CACHE .. "/names-" .. h .. ".tsv.stamp" }) do
@@ -1072,6 +1125,7 @@ function P.setup(M, E)
 	-- .webcache/local/pydoc-names/ (modules.tsv, symbols.tsv for the search,
 	-- list.tsv for the docs language server). In the background, niced.
 	M._pydoc_names_dir = LOCAL .. "/pydoc-names"
+	M._PYDOC_NAMES_V = "7" -- 7: content-keyed pages, foreign pages pruned; 6: __all__ names bound at run time and from other distributions; 5: page keys r3; 2: re-exports (pexpect.spawn, star imports); 3: a row for every module; 4: __all__ names
 	local function bg(argv, cb)
 		if have("nice") then
 			table.insert(argv, 1, "nice")
@@ -1101,10 +1155,12 @@ function P.setup(M, E)
 			if idx then
 				local raw = CACHE .. "/names-" .. vim.fn.sha256(p.exe):sub(1, 16) .. ".tsv"
 				local st = vim.fn.filereadable(raw .. ".stamp") == 1 and vim.fn.readfile(raw .. ".stamp")[1] or nil
-				if force or st ~= idx._stamp or vim.fn.filereadable(raw) ~= 1 then
-					pending[#pending + 1] = { exe = p.exe, raw = raw, stamp = idx._stamp }
+				-- (NAMES_V: what the scan records; a new one rescans)
+				local want_st = idx._stamp .. "|" .. M._PYDOC_NAMES_V
+				if force or st ~= want_st or vim.fn.filereadable(raw) ~= 1 then
+					pending[#pending + 1] = { exe = p.exe, raw = raw, stamp = want_st }
 				end
-				pairs_[#pairs_ + 1] = { p.exe, cache_file(p.exe), raw, idx._stamp }
+				pairs_[#pairs_ + 1] = { p.exe, cache_file(p.exe), raw, want_st }
 			end
 		end
 		local stampf = CACHE .. "/names-build.stamp"
@@ -1207,12 +1263,15 @@ function P.setup(M, E)
 		local stamp = vim.fn.getftime(f)
 		local memo = M._pydoc_names_memo
 		if not memo or memo.stamp ~= stamp then
-			memo = { stamp = stamp, rows = {} }
+			memo = { stamp = stamp, rows = {}, sha = {} }
 			local ok, lines = pcall(vim.fn.readfile, f)
 			for _, ln in ipairs(ok and lines or {}) do
 				local i, mod, key, title, sha, exe = ln:match("^(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
 				if i then
 					memo.rows[tonumber(i)] = { mod = mod, key = key, title = title, sha = sha, exe = exe }
+					if sha ~= "" then
+						memo.sha[sha] = memo.sha[sha] or tonumber(i)
+					end
 				end
 			end
 			M._pydoc_names_memo = memo
@@ -1221,6 +1280,16 @@ function P.setup(M, E)
 	end
 	M._pydoc_fly_open = function(row)
 		local n, name = (row.key or ""):match("^pydoc:@(%d+)#(.+)$")
+		if not n then
+			-- the name index's own path form ("pydoc:../<sha>.txt#<name>"),
+			-- for a page not rendered yet (or rendered by an older version)
+			local sha
+			sha, name = (row.key or ""):match("^pydoc:%.%./(%x+)%.txt#(.+)$")
+			if sha then
+				M._pydoc_module_row(1)
+				n = M._pydoc_names_memo and M._pydoc_names_memo.sha[sha]
+			end
+		end
 		local r = n and M._pydoc_module_row(n)
 		if not r then
 			return false

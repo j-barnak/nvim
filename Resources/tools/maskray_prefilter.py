@@ -9,6 +9,7 @@
 # collapse onto one line, then the raw HTML is stripped - losing all code. Replace
 # each such figure with a clean <pre><code> holding the code column with real
 # newlines, so pandoc emits a fenced block. Reads HTML on stdin, writes on stdout.
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import sys
 from bs4 import BeautifulSoup
 

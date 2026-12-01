@@ -40,6 +40,7 @@ documents it. Names are qualified as Python spells them (gdb.Value.cast,
 gdb.events.stop, gdb.printing.register_pretty_printer); the manual's own
 short form (Value.cast) is the last part of it, so the search finds both.
 """
+import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _toolpy  # noqa: E401,E402  (re-exec under a python with bs4/lxml/yaml)
 import ast
 import html as htmlmod
 import os
@@ -338,7 +339,9 @@ def page_rows(url, text, anc):
                     out.append((t if t.startswith("gdb.") else _const_owner(t, page), "py:data", page, i))
                 elif t.startswith("events."):
                     out.append(("gdb." + t, "py:data", page, i))
-                elif t.startswith("gdb."):
+                elif t.startswith("gdb.") and not re.search(r"\.[A-Z]\w*[a-z]\w*$", t):
+                    # (a class written as a term, "gdb.Value" in the list of
+                    # what Value.__init__ converts, is not its definition)
                     out.append((t, "py:data" if re.search(r"\.[A-Z][A-Z0-9_]+$", t) else "py:attribute",
                                 page, i))
     return out
@@ -352,6 +355,16 @@ MODULE_PAGE = {"gdb": "Python-API.html", "gdb.events": "Events-In-Python.html",
                "gdb.missing_debug": "Missing-Debug-Info-In-Python.html",
                "gdb.missing_objfile": "Missing-Objfiles-In-Python.html",
                "gdb.unwinder": "Unwinding-Frames-in-Python.html"}
+
+
+def module_line(t, mod):
+    """Where a module is introduced on its page: a heading that names it
+    ("The `gdb.unwinder` Module"), else the page's first line (the page is
+    the module: Disassembly In Python for gdb.disassembler)."""
+    for i, ln in enumerate(t.split("\n"), 1):
+        if re.match(r"^\s*#{1,6} ", ln) and re.search(r"`%s`|\b%s\b" % (re.escape(mod), re.escape(mod)), ln):
+            return i
+    return 1
 
 
 def decode_anchor(ident):
@@ -496,7 +509,7 @@ def rows(index, text, anc, log=None):
     pages = {u.split("#")[0].rsplit("/", 1)[-1]: u.split("#")[0] for _t, u in index}
     for mod, node in MODULE_PAGE.items():
         if mod not in names and node in pages and text(pages[node]):
-            out.append((mod, "py:module", pages[node], 1))
+            out.append((mod, "py:module", pages[node], module_line(text(pages[node]), mod)))
     return out
 
 

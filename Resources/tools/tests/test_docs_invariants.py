@@ -207,7 +207,8 @@ class EndToEnd(unittest.TestCase):
                                 "--seed", "5", "--jobs", "1"], env=env, capture_output=True, text=True, timeout=1500)
             f = os.path.join(out, "c10k.json")
             self.assertTrue(os.path.exists(f), r.stderr[-2000:])
-            d = json.load(open(f))
+            with open(f) as fh:
+                d = json.load(fh)
             self.assertEqual(set(d), {"key", "tool", "tier", "seed", "generated", "complete", "secs", "checks"})
             self.assertEqual((d["key"], d["tool"], d["tier"], d["seed"]), ("c10k", "docs_invariants.py", "fast", 5))
             self.assertEqual(set(d["checks"]), {"File", "Grep", "Symbol", "Menus"})

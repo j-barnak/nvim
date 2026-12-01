@@ -77,7 +77,7 @@ Each of the `pwntools` modules is documented here.
 - [`pwnlib.elf.corefile` — Core Files](https://docs.pwntools.com/en/stable/elf/corefile.html)
 - [`pwnlib.elf.elf` — ELF Files](https://docs.pwntools.com/en/stable/elf/elf.html)
 - [`pwnlib.exception` — Pwnlib exceptions](https://docs.pwntools.com/en/stable/exception.html)
-- [`pwnlib.filepointer` — *FILE\** structure exploitation](https://docs.pwntools.com/en/stable/filepointer.html)
+- [`pwnlib.filepointer` — *`FILE*`* structure exploitation](https://docs.pwntools.com/en/stable/filepointer.html)
 - [`pwnlib.filesystem` — Manipulating Files Locally and Over SSH](https://docs.pwntools.com/en/stable/filesystem.html)
 - [`pwnlib.flag` — CTF Flag Management](https://docs.pwntools.com/en/stable/flag.html)
 - [`pwnlib.fmtstr` — Format string bug exploitation tools](https://docs.pwntools.com/en/stable/fmtstr.html)

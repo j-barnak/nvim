@@ -27,12 +27,60 @@ def tree():
     return U.src_tree("unicorn", "https://github.com/unicorn-engine/unicorn", TAG, ["/include/", "/docs/", "/README.md", "/bindings/python/"])
 
 
+def py_rows(tree):
+    """The Python binding's public API (classes, functions, methods; the
+    *_const modules repeat the C enumerators and are skipped), looked up by
+    the short name the binding docs use."""
+    rows, seen = [], set()
+    root = os.path.join(tree, "bindings/python/unicorn")
+    for it in U.py_items(root, "unicorn"):
+        if it["kind"] == "module" or it["name"].split(".")[1:2] and it["name"].split(".")[1].endswith(("_const", "_py2")):
+            continue
+        short = it["name"].split(".", 1)[1] if it["kind"] != "method" else ".".join(it["name"].split(".")[-2:])
+        nm = it["name"].rsplit(".", 1)[1]
+        if (nm, it["kind"]) in seen:
+            continue
+        seen.add((nm, it["kind"]))
+        rows.append({"name": nm, "kind": "py-" + it["kind"], "where": "%s:%d [%s]" % (os.path.relpath(it["file"], tree), it["line"], it["name"]),
+                     "py": True})
+    return rows
+
+
 def extract(tree):
-    return U.header_rows(tree, ["include/unicorn/*.h"], ('UNICORN_EXPORT', 'UNICORN_DEPRECATED',))
+    return py_rows(tree) + U.header_rows(tree, ["include/unicorn/*.h"], ('UNICORN_EXPORT', 'UNICORN_DEPRECATED',))
 
 
 def classify(rows, docs):
-    return U.classify_header_rows(rows, [os.path.join(docs.tree, "docs"), os.path.join(docs.tree, "README.md")])
+    py = [r for r in rows if r.get("py")]
+    c = U.classify_header_rows([r for r in rows if not r.get("py")],
+                               [os.path.join(docs.tree, "docs"), os.path.join(docs.tree, "README.md")])
+    # the binding is documented by the project's docs / its Python tutorial page
+    words = U.doc_words([p for p in (os.path.join(docs.tree, "docs"), os.path.join(docs.tree, "README.md"),
+                                     os.path.join(docs.tree, "bindings", "python")) if os.path.exists(p)],
+                        (".md", ".rst", ".txt", ".html")) | web_words()
+    for r in py:
+        if r["name"] in words and len(r["name"]) > 2:
+            r.update({"cls": "documented", "need": "mention", "evidence": "unicorn docs (Python binding)"})
+        else:
+            r["cls"] = "source-only"
+    return py + c
+
+
+def web_words():
+    """Words of the frozen unicorn web pages :Docs pairs with the entry (the
+    official site's Python tutorial)."""
+    import hashlib
+    fz = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs")
+    idx = os.path.join(fz, "unicorn-docs", "index.tsv")
+    words = set()
+    if os.path.exists(idx):
+        for ln in open(idx, errors="replace"):
+            p = ln.rstrip("\n").split("\t")
+            if len(p) >= 2 and p[1].startswith("http"):
+                cf = os.path.join(fz, ".webcache", hashlib.sha256(p[1].encode()).hexdigest() + ".txt")
+                if os.path.exists(cf):
+                    words |= U.words_in(open(cf, errors="replace").read())
+    return words
 
 
 def expected_page(row):

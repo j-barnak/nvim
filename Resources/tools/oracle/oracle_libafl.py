@@ -41,9 +41,15 @@ def extract(tree):
         root = os.path.join(tree, "crates", c, "src")
         if not os.path.isdir(root):
             continue
+        private = U.rust_private_files(root)
+        reexp = U.rust_reexported_names(root, private)
         for it in U.rust_items(root, skip=("tests", "benches", "examples", "target", "bindings")):
             if it["inner"] or it["kind"] in ("const", "static", "union", "mod"):
                 continue
+            mod = os.path.basename(os.path.dirname(it["file"])) if it["file"].endswith("mod.rs") \
+                else os.path.splitext(os.path.basename(it["file"]))[0]
+            if it["file"] in private and it["name"] not in reexp and "mod:" + mod not in reexp:
+                continue      # pub in a private module, not re-exported: no API
             key = (it["name"], it["kind"])
             if key in seen:
                 continue
