@@ -28,6 +28,14 @@ return {
 					if require("config.src_lsp").is_src_path(path) then
 						return false
 					end
+					-- Only inside a Cargo project (or a rust-project.json one).
+					-- On a stable toolchain rust-analyzer cannot load a lone .rs
+					-- file (it asks cargo for `-Zscript`, nightly-only), and its
+					-- multi-line "Failed to load workspaces" notice then raised a
+					-- Press-ENTER prompt (cmdheight=0).
+					if not vim.fs.root(bufnr, { "Cargo.toml", "rust-project.json" }) then
+						return false
+					end
 					return vim.fn.executable("rust-analyzer") == 1
 				end,
 				default_settings = {
