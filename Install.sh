@@ -30,6 +30,9 @@
 #      with them, each from its language's own toolchain at user level; the
 #      ones that need root or a toolchain this script does not install
 #      (clangd, opam for OCaml and Rocq, Nix) are printed as commands instead
+#   8. installs the :Docs extras (clangd for :Docs src, the kernel/QEMU source
+#      preparation tools, QEMU system emulators and dev headers) and generates
+#      the local :Docs data: this machine's rendered man pages and search caches
 #
 # It is idempotent: re-running it re-checks packages and re-syncs plugins.
 # Usage:  ./Install.sh            (interactive: asks before sudo installs)
@@ -438,8 +441,39 @@ link_config() {
 bootstrap_plugins() {
   have nvim || { err "neovim not installed; skipping plugin bootstrap"; return; }
   log "bootstrapping plugins (lazy.nvim) — first run clones them, needs network"
-  # Lazy auto-clones itself from init.lua; +Lazy! sync installs/updates the rest.
-  nvim --headless "+Lazy! sync" +qa 2>&1 | tail -20 || warn "plugin sync reported an issue; open nvim and run :Lazy"
+  # Lazy auto-clones itself from init.lua; +Lazy! restore installs every plugin
+  # at the commit pinned in lazy-lock.json. (Not `sync`: that would also UPDATE
+  # every pinned plugin and rewrite the lockfile.)
+  nvim --headless "+Lazy! restore" +qa 2>&1 | tail -20 || warn "plugin restore reported an issue; open nvim and run :Lazy"
+}
+
+# ── 8. :Docs extras: source navigation, builds, and local data ──────────────
+# What :Docs src (Explore source / :Src) and the doc builders use beyond step 1:
+# clangd (C/C++ navigation in source trees), the kernel/QEMU tree preparation
+# tools (bison, flex, libelf, bear, meson, ninja), the run/boot tools (QEMU
+# system emulators, nasm, iasl, xorriso, mtools), and dev headers
+# (Resources/tools/install_docs_test_deps.sh lists them, apt only). Then the
+# local data that is generated rather than frozen in the repo: the rendered man
+# pages of THIS machine (searchable by :DocsGrep/:DocsFile/:DocsSymbol) and the
+# search caches, so the first :DocsGrep is fast.
+install_docs_extras() {
+  local pm; pm="$(detect_pm)"
+  if [ "$pm" = apt-get ]; then
+    if ask "Install the :Docs source-navigation and build packages (clangd, bison/flex, qemu-system, dev headers; needs sudo, ~3 GB)?"; then
+      $SUDO apt-get install -y clangd 2>/dev/null || warn "clangd not packaged here: see the apt.llvm.org note above"
+      bash "$REPO_DIR/Resources/tools/install_docs_test_deps.sh" || warn ":Docs extra packages reported an issue"
+    fi
+  else
+    warn ":Docs extra packages are listed for apt only (Resources/tools/install_docs_test_deps.sh); install their equivalents for $pm by hand"
+  fi
+  have nvim && have python3 || { warn "nvim/python3 missing: skipping the :Docs local data"; return; }
+  log "rendering this machine's man pages for :Docs (once; :DocsUpdate keeps them current)"
+  ( cd "$REPO_DIR/Resources/tools" && nice python3 docsbuild.py update man ) 2>&1 | tail -3 \
+    || warn "man page render reported an issue; run :DocsUpdate man later"
+  log "warming the :Docs search caches"
+  nice nvim --headless -l "$REPO_DIR/Resources/tools/docs_file_cache.lua" 2>&1 | tail -3 \
+    || warn "search cache build reported an issue; it is rebuilt on first use"
+  log ":Docs is ready. :DocsCheck fast verifies the library; :DocsUpdate refreshes it."
 }
 
 # ── run ─────────────────────────────────────────────────────────────────────
@@ -451,6 +485,7 @@ install_language_servers
 install_shell_tools
 link_config
 bootstrap_plugins
+install_docs_extras
 
 # ── report ──────────────────────────────────────────────────────────────────
 echo
