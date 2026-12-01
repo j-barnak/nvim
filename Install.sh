@@ -69,7 +69,7 @@ if [ "$(id -u)" -ne 0 ]; then have sudo && SUDO="sudo" || warn "not root and no 
 #   man(man-db) col    - man-page providers and their rendering (col -bx)
 #   perl               - kernel-doc on older kernel trees
 #   python3            - runs the doc builders
-# Optional (installed if the manager has them, never fatal): cppman,
+# Optional (installed if the manager has them, never fatal):
 # imagemagick(convert)+xdg-utils (Intel SDM figures), tmux.
 # Formatters (conform.nvim, on <leader>fk; see lua/plugins/conform.lua):
 #   clang-format ormolu ocamlformat racket nodejs+npm from the package manager
@@ -96,8 +96,8 @@ install_packages() {
       if ! have fd && have fdfind; then
         $SUDO ln -sf "$(command -v fdfind)" /usr/local/bin/fd 2>/dev/null || true
       fi
-      # optional: cppman (CppReference), imagemagick+xdg-utils (Intel SDM figures), tmux
-      $SUDO apt-get install -y cppman imagemagick xdg-utils tmux 2>/dev/null || true
+      # optional: imagemagick+xdg-utils (Intel SDM figures), tmux
+      $SUDO apt-get install -y imagemagick xdg-utils tmux 2>/dev/null || true
       # formatters (ruff/prettier are not packaged: install_formatters handles them)
       $SUDO apt-get install -y clang-format ormolu ocamlformat racket nodejs npm 2>/dev/null \
         || warn "some formatter packages failed (clang-format ormolu ocamlformat racket nodejs npm)"
@@ -111,7 +111,7 @@ install_packages() {
       $SUDO dnf install -y neovim git curl ripgrep fd-find fzf pandoc \
         poppler-utils mupdf ctags texinfo man-db util-linux perl \
         python3 python3-pip python3-beautifulsoup4 python3-lxml python3-pyyaml || warn "some dnf packages failed"
-      $SUDO dnf install -y cppman ImageMagick xdg-utils tmux 2>/dev/null || true
+      $SUDO dnf install -y ImageMagick xdg-utils tmux 2>/dev/null || true
       $SUDO dnf install -y clang-tools-extra ormolu ocamlformat racket nodejs npm ruff 2>/dev/null || true
       $SUDO dnf install -y zoxide atuin bat eza git-delta tealdeer ripgrep-all sd dust duf procs btop entr just direnv \
         ShellCheck shfmt glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null || true
@@ -145,7 +145,7 @@ install_packages() {
       # macOS ships man, col and perl; add mutool and imagemagick.
       brew install neovim git curl ripgrep fd fzf pandoc poppler mupdf-tools \
         universal-ctags texinfo python3 || warn "some brew packages failed"
-      brew install cppman imagemagick tmux 2>/dev/null || true
+      brew install imagemagick tmux 2>/dev/null || true
       brew install clang-format ormolu ocamlformat minimal-racket node ruff prettier 2>/dev/null || true
       brew install zoxide atuin bat eza git-delta tealdeer ripgrep-all sd dust duf procs btop entr just direnv \
         shellcheck shfmt glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null || true
@@ -282,6 +282,11 @@ install_language_servers() {
       || warn "npm install of vtsls / vscode-langservers-extracted failed"
   else
     warn "npm missing: no JavaScript/TypeScript language servers"
+  fi
+  # moxygen turns doxygen XML into Markdown for the :Docs libdrgn and SFML
+  # header references (the doxygen binary itself is fetched on first use).
+  if ! have moxygen && have npm; then
+    npm install -g --prefix "$HOME/.local" moxygen || warn "npm install of moxygen failed (:Docs libdrgn/SFML)"
   fi
 
   # Python: ty (types, navigation, completion; ruff from step 5 lints beside
