@@ -24,7 +24,6 @@ local TOOLS = {
 	{ "perl", "kernel-doc on older kernel trees" },
 	{ "makeinfo", "GCC internals/user/cpp manuals (texinfo)" },
 	{ "ctags", ":Src source explorer tag index" },
-	{ "cppman", "CppReference provider" },
 	{ "sha256sum", "background pre-conversion of browsed .rst/.xml/.html sets (optional)" },
 	{ "nice", "background pre-conversion runs at low priority (optional)" },
 	{ "setsid", "background pre-conversion is killed cleanly on exit (optional)" },
@@ -93,6 +92,52 @@ function M.check()
 	else
 		health.warn("Resources/tools missing: PDF spec / doxygen builds need it")
 	end
+
+	-- The last :DocsUpdate and :DocsCheck (their JSON reports).
+	health.start("Updates and checks (:DocsUpdate, :DocsCheck)")
+	local st = vim.env.NVIM_DOCS_STATE
+	local rdir = (st and st ~= "") and (vim.fs.normalize(st) .. "/docs-reports") or (vim.fn.stdpath("state") .. "/docs-reports")
+	local function last(file, what, cmd)
+		local f = rdir .. "/" .. file
+		if vim.fn.filereadable(f) ~= 1 then
+			return health.warn("no " .. what .. " has run yet", { "Run " .. cmd })
+		end
+		local ok, r = pcall(vim.json.decode, table.concat(vim.fn.readfile(f), "\n"))
+		if not ok or type(r) ~= "table" then
+			return health.warn(what .. ": unreadable report " .. f)
+		end
+		local when = os.date("%Y-%m-%d %H:%M", math.floor(tonumber(r.time) or 0))
+		local age = math.floor((os.time() - (tonumber(r.time) or 0)) / 86400)
+		if file == "latest.json" then
+			local by, bad = {}, {}
+			for _, t in ipairs(r.targets or {}) do
+				local k = (t.status or "?"):match("^([^:]+)")
+				by[k] = (by[k] or 0) + 1
+				if k == "kept-old" then
+					bad[#bad + 1] = t.target .. " (" .. t.status .. ")"
+				end
+			end
+			local msg = string.format("last update %s%s (%d days ago): %d updated, %d unchanged, %d kept-old, %d skipped",
+				when, r.dry_run and " (dry run)" or "", age, by.updated or 0, by.unchanged or 0, by["kept-old"] or 0, by.skipped or 0)
+			if #bad > 0 then
+				health.warn(msg, { "Kept their old copy: " .. table.concat(vim.list_slice(bad, 1, 8), ", ") .. (#bad > 8 and ", ..." or ""), ":DocsReport for the gates that failed" })
+			elseif age > 60 then
+				health.warn(msg, { "Run :DocsUpdate" })
+			else
+				health.ok(msg)
+			end
+		else
+			local steps = {}
+			for _, s in ipairs(r.steps or {}) do
+				steps[#steps + 1] = s.name .. " " .. s.status
+			end
+			local msg = string.format("last check %s (%d days ago)%s: %s; %s", when, age, r.fast and " (fast)" or "",
+				r.ok and "PASS" or "FAIL", table.concat(steps, ", "))
+			if r.ok then health.ok(msg) else health.warn(msg, { ":DocsReport check" }) end
+		end
+	end
+	last("latest.json", ":DocsUpdate", ":DocsUpdate")
+	last("latest-check.json", ":DocsCheck", ":DocsCheck")
 
 	health.start("Plugins")
 	local ok_fzf = pcall(require, "fzf-lua")

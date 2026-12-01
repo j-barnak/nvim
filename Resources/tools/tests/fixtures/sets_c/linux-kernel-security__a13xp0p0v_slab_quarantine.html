@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+
+
+
+
+
+
+
+
+
+
+
+<title>Linux kernel heap quarantine versus use-after-free exploits | Alexander Popov</title>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</head>
+<body><header class="site-header" role="banner">
+<div class="wrapper"><a class="site-title" href="/" rel="author"><img height="60px" id="logo" src="/img/favicons/a13xp0p0v_ava.png"/> Alexander Popov</a><nav class="site-nav">
+<input class="nav-trigger" id="nav-trigger" type="checkbox"/>
+<label for="nav-trigger">
+<span class="menu-icon">
+
+</span>
+</label>
+<div class="trigger"><a class="page-link" href="/about/">About</a><a class="page-link" href="/articles/">Articles</a><a class="page-link" href="/conference_talks/">Conference Talks</a></div>
+</nav></div>
+</header>
+<main aria-label="Content" class="page-content">
+<div class="wrapper">
+<article class="post h-entry" itemscope="" itemtype="http://schema.org/BlogPosting">
+<header class="post-header">
+<h1 class="post-title p-name" itemprop="name headline">Linux kernel heap quarantine versus use-after-free exploits</h1>
+<p class="post-meta">
+<time class="dt-published" datetime="2020-11-30T10:37:00+00:00" itemprop="datePublished">Nov 30, 2020
+      </time></p>
+</header>
+<div class="post-content e-content" itemprop="articleBody">
+<p>It's 2020. Quarantines are everywhere – and here I'm writing about one, too.
+But this quarantine is of a different kind. In this article I'll describe the Linux Kernel Heap Quarantine that I developed
+for mitigating kernel use-after-free exploitation.</p>
+<p>I will also summarize the discussion about the prototype of this security feature on the Linux Kernel Mailing List (LKML).</p>
+<h1 id="use-after-free-in-the-linux-kernel">Use-after-free in the Linux kernel</h1>
+<p>Use-after-free (UAF) vulnerabilities in the Linux kernel are very popular for
+exploitation. There are many exploit examples, some of them include:</p>
+<ul>
+<li><a href="https://seclists.org/oss-sec/2016/q4/607">CVE-2016-8655</a></li>
+<li><a href="https://www.openwall.com/lists/oss-security/2017/02/26/2">CVE-2017-6074</a></li>
+<li><a href="https://a13xp0p0v.tech/2017/03/24/CVE-2017-2636.html">CVE-2017-2636</a></li>
+<li><a href="https://ssd-disclosure.com/ssd-advisory-linux-kernel-af_packet-use-after-free/">CVE-2017-15649</a></li>
+<li><a href="https://a13xp0p0v.tech/2020/02/15/CVE-2019-18683.html">CVE-2019-18683</a></li>
+</ul>
+<p>UAF exploits usually involve <strong>heap spraying</strong>.
+Generally speaking, this technique aims to put attacker-controlled bytes at a defined memory
+location on the heap. Heap spraying for exploiting UAF in the
+Linux kernel relies on the fact that when <code class="language-plaintext highlighter-rouge">kmalloc()</code> is called, the slab
+allocator returns the address of memory that was recently freed:</p>
+<center><a href="/img/no_quarantine.png"><img src="/img/no_quarantine.png" width="60%"/></a></center>
+<p><br/></p>
+<p>So allocating a kernel object with the same size and attacker-controlled
+contents allows overwriting the vulnerable freed object:</p>
+<center><a href="/img/uaf.png"><img src="/img/uaf.png" width="70%"/></a></center>
+<p><br/></p>
+<p>Note: Heap spraying for out-of-bounds exploitation is a separate technique.</p>
+<h1 id="an-idea">An idea</h1>
+
+
+
+
+
+
+
+<p>The first test is called <code class="language-plaintext highlighter-rouge">lkdtm_HEAP_SPRAY</code>. It allocates and frees an object
+from a separate <code class="language-plaintext highlighter-rouge">kmem_cache</code> and then allocates 400,000 similar objects.
+In other words, this test attempts an original heap spraying technique for UAF
+exploitation:</p>
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#define SPRAY_LENGTH 400000
+</span>    <span class="p">...</span>
+    <span class="n">addr</span> <span class="o">=</span> <span class="n">kmem_cache_alloc</span><span class="p">(</span><span class="n">spray_cache</span><span class="p">,</span> <span class="n">GFP_KERNEL</span><span class="p">);</span>
+    <span class="p">...</span>
+    <span class="n">kmem_cache_free</span><span class="p">(</span><span class="n">spray_cache</span><span class="p">,</span> <span class="n">addr</span><span class="p">);</span>
+    <span class="n">pr_info</span><span class="p">(</span><span class="s">"Allocated and freed spray_cache object %p of size %d</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span>
+                    <span class="n">addr</span><span class="p">,</span> <span class="n">SPRAY_ITEM_SIZE</span><span class="p">);</span>
+    <span class="p">...</span>
+    <span class="n">pr_info</span><span class="p">(</span><span class="s">"Original heap spraying: allocate %d objects of size %d...</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span>
+                    <span class="n">SPRAY_LENGTH</span><span class="p">,</span> <span class="n">SPRAY_ITEM_SIZE</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">SPRAY_LENGTH</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">spray_addrs</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">kmem_cache_alloc</span><span class="p">(</span><span class="n">spray_cache</span><span class="p">,</span> <span class="n">GFP_KERNEL</span><span class="p">);</span>
+        <span class="p">...</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">spray_addrs</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">==</span> <span class="n">addr</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">pr_info</span><span class="p">(</span><span class="s">"FAIL: attempt %lu: freed object is reallocated</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">i</span><span class="p">);</span>
+            <span class="k">break</span><span class="p">;</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    
+    <span class="k">if</span> <span class="p">(</span><span class="n">i</span> <span class="o">==</span> <span class="n">SPRAY_LENGTH</span><span class="p">)</span>
+        <span class="n">pr_info</span><span class="p">(</span><span class="s">"OK: original heap spraying hasn't succeeded</span><span class="se">\n</span><span class="s">"</span><span class="p">);</span>
+</code></pre></div></div>
+<p>If <code class="language-plaintext highlighter-rouge">CONFIG_SLAB_QUARANTINE</code> is disabled, the freed object is instantly
+reallocated and overwritten:</p>
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>  # echo HEAP_SPRAY &gt; /sys/kernel/debug/provoke-crash/DIRECT
+   lkdtm: Performing direct entry HEAP_SPRAY
+   lkdtm: Allocated and freed spray_cache object 000000002b5b3ad4 of size 333
+   lkdtm: Original heap spraying: allocate 400000 objects of size 333...
+   lkdtm: FAIL: attempt 0: freed object is reallocated
+</code></pre></div></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h1 id="what-about-performance">What about performance?</h1>
+<p>I made <a href="https://www.openwall.com/lists/kernel-hardening/2020/10/01/7">brief performance tests</a> of the quarantine PoC on real hardware and in virtual machines:</p>
+<ol>
+<li>
+<p>Network throughput test using <code class="language-plaintext highlighter-rouge">iperf</code> <br/>
+server: <code class="language-plaintext highlighter-rouge">iperf -s -f K</code> <br/>
+client: <code class="language-plaintext highlighter-rouge">iperf -c 127.0.0.1 -t 60 -f K</code></p>
+</li>
+<li>
+<p>Scheduler stress test <br/>
+<code class="language-plaintext highlighter-rouge">hackbench -s 4000 -l 500 -g 15 -f 25 -P</code></p>
+</li>
+<li>
+<p>Building the defconfig kernel <br/>
+<code class="language-plaintext highlighter-rouge">time make -j2</code></p>
+</li>
+</ol>
+<p>I compared vanilla Linux kernel in three modes:</p>
+<ul>
+<li><code class="language-plaintext highlighter-rouge">init_on_free=off</code></li>
+<li><code class="language-plaintext highlighter-rouge">init_on_free=on</code> (upstreamed feature)</li>
+<li><code class="language-plaintext highlighter-rouge">CONFIG_SLAB_QUARANTINE=y</code> (which enables <code class="language-plaintext highlighter-rouge">init_on_free</code>)</li>
+</ul>
+<p>Network throughput test with <code class="language-plaintext highlighter-rouge">iperf</code> showed that:</p>
+<ul>
+<li><code class="language-plaintext highlighter-rouge">init_on_free=on</code> gives <strong>28.0 percent</strong> less throughput compared to <code class="language-plaintext highlighter-rouge">init_on_free=off</code>.</li>
+<li><code class="language-plaintext highlighter-rouge">CONFIG_SLAB_QUARANTINE</code> gives <strong>2.0 percent</strong> less throughput compared to <code class="language-plaintext highlighter-rouge">init_on_free=on</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+<p>Amazingly, that discussion with Jann happened during Kees's Twitch stream in which
+he was testing my patch series (by the way, I recommend <a href="https://www.youtube.com/watch?v=1sBMwnKNSw0">watching the recording</a>).</p>
+<p>Quoting the mailing list:</p>
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>On 06.10.2020 21:37, Jann Horn wrote:
+&gt; On Tue, Oct 6, 2020 at 7:56 PM Alexander Popov wrote:
+&gt;&gt; So I think the control over the time of the use-after-free access doesn't help
+&gt;&gt; attackers, if they don't have an "infinite spray" -- unlimited ability to store
+&gt;&gt; controlled data in the kernelspace objects of the needed size without freeing them.
+   [...]
+&gt;&gt; Would you agree?
+&gt;
+&gt; But you have a single quarantine (per CPU) for all objects, right? So
+&gt; for a UAF on slab A, the attacker can just spam allocations and
+&gt; deallocations on slab B to almost deterministically flush everything
+&gt; in slab A back to the SLUB freelists?
+
+Aaaahh! Nice shot Jann, I see.
+
+Another slab cache can be used to flush the randomized quarantine, so eventually
+the vulnerable object returns into the allocator freelist in its cache, and
+original heap spraying can be used again.
+
+For now I think the idea of a global quarantine for all slab objects is dead.
+</code></pre></div></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</div><a class="u-url" hidden="" href="/2020/11/30/slab-quarantine.html"></a>
+</article>
+</div>
+</main><footer class="site-footer">
+<div class="wrapper">
+<h2 class="footer-heading">Contacts</h2>
+<div class="footer-col footer-col-1">
+<ul class="social-media-list">
+<li>
+<a href="mailto:alex.popov@linux.com">
+<span class="icon icon--email">
+
+</span>
+<span class="username">alex.popov@linux.com</span>
+</a>
+</li>
+<li>
+<a href="https://twitter.com/a13xp0p0v"><span class="icon icon--twitter">
+</span><span class="username">a13xp0p0v</span></a>
+</li>
+<li>
+<a href="https://infosec.exchange/@a13xp0p0v" rel="me">
+<span class="icon icon--mastodon">
+
+</span>
+<span class="username">@a13xp0p0v@infosec.exchange</span>
+</a>
+</li>
+<li>
+<a href="https://github.com/a13xp0p0v"><span class="icon icon--github">
+</span><span class="username">a13xp0p0v</span></a>
+</li>
+<li>
+<a href="https://t.me/a13xp0p0v">
+<span class="icon icon--telegram">
+
+</span>
+<span class="username">a13xp0p0v</span>
+</a>
+</li>
+<li>
+<a href="https://www.linkedin.com/in/a13xp0p0v">
+<span class="icon icon--linkedin">
+
+</span>
+<span class="username">a13xp0p0v</span>
+</a>
+</li>
+</ul>
+</div>
+</div>
+</footer>
+</body>
+</html>

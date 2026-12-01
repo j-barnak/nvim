@@ -8,8 +8,9 @@
 #   - expand rowspan/colspan by copying each source cell's INNER HTML into every
 #     grid position it spans (inline links/code survive for pandoc)
 #   - lift a full-width row (one cell spanning the whole table, i.e. Intel's
-#     "Basic CPUID Information" sub-headers) OUT of the table as a bold heading,
-#     splitting the table into clean segments instead of a row with a blank column
+#     "Basic CPUID Information" sub-headers) OUT of the table as a paragraph
+#     with the cell's own markup, splitting the table into segments, each of
+#     which repeats the table's header row
 # Runs first in the pipeline; compact_tables.py narrows the widths afterwards.
 import sys
 from bs4 import BeautifulSoup
@@ -63,6 +64,10 @@ def normalise(table):
     #           content (a malformed header with blank trailing columns) -> lift
     #           OUT as a bold line, never a table row trailed by empty columns
     #   data  - keep
+    def all_th(r):
+        src = rows[r].find_all(["td", "th"])
+        return bool(src) and all(c.name == "th" for c in src)
+
     kind, headtext = {}, {}
     for r in range(nrows):
         ne = nonempty(rowcells(r))
@@ -70,21 +75,44 @@ def normalise(table):
             kind[r] = "head"; headtext[r] = srcfull[r]
         elif not ne:
             kind[r] = "empty"
-        elif ne == [0] and ncols > 1:
+        elif ne == [0] and ncols > 1 and not all_th(r):
             kind[r] = "head"; headtext[r] = rowcells(r)[0]
         else:
+            # (a row of <th> whose later cells are empty is still the table's
+            # header: "Initial EAX Value | <blank>" on cpuid was lifted out
+            # as a bold line on 35 pages)
             kind[r] = "data"
 
-    # emit table segments broken by lifted sub-headers. A segment with no <th>
-    # header of its own would make pandoc write an empty header row, so the
-    # segment's first data row is promoted to <th>.
-    parts, seg, seg_has_header = [], [], [False]
+    # The table's own header row, repeated at the top of every segment a
+    # lifted sub-header starts. A table with no header keeps none: pandoc
+    # then writes an empty header row, which is what the page shows. This
+    # used to promote the segment's first DATA row to <th> instead, so 1,119
+    # of 3,116 tables (every exception table) had a data row as their header.
+    #
+    # One kind of all-<td> first row IS a header: the "Op/En | Operand 1 |
+    # Operand 2" row of an operand-encoding table, which the site marks up
+    # as data. It is recognised by being nothing but short labels: every
+    # cell filled, none a sentence (no closing full stop, at most 40
+    # characters) and the first not an exception class ("#UD", "#GP(0)").
+    def labels(r):
+        cells = [BeautifulSoup(c, "lxml").get_text(" ", strip=True) for c in rowcells(r)]
+        return (all(cells) and not cells[0].startswith("#")
+                and all(len(c) <= 40 and not c.endswith(".") for c in cells))
+
+    header, header_row = None, None
+    data_rows = [r for r in range(nrows) if kind[r] == "data"]
+    if data_rows:
+        r = data_rows[0]
+        if all_th(r) or (len(data_rows) > 1 and labels(r)):
+            header = "<tr>" + "".join("<th>%s</th>" % c for c in rowcells(r)) + "</tr>"
+            header_row = r
+
+    parts, seg = [], []
 
     def flush():
-        if seg:
+        if seg and not (len(seg) == 1 and seg[0] is header):
             parts.append("<table>" + "".join(seg) + "</table>")
-            seg.clear()
-        seg_has_header[0] = False
+        seg.clear()
 
     for r in range(nrows):
         k = kind[r]
@@ -92,15 +120,15 @@ def normalise(table):
             continue
         if k == "head":
             flush()
-            parts.append("<p><strong>" + headtext[r] + "</strong></p>")
+            # as written: Intel sets these in italics, and forcing bold on
+            # top gave "***Basic CPUID Information***"
+            parts.append("<p>" + headtext[r] + "</p>")
             continue
-        src = rows[r].find_all(["td", "th"])
-        is_th = bool(src) and all(c.name == "th" for c in src)
-        if not seg and not is_th and not seg_has_header[0]:
-            is_th = True  # promote the first data row of a headerless segment
-        if is_th:
-            seg_has_header[0] = True
-        tag = "th" if is_th else "td"
+        if not seg and header is not None:
+            seg.append(header)
+        if r == header_row:
+            continue
+        tag = "th" if all_th(r) else "td"
         seg.append("<tr>" + "".join("<%s>%s</%s>" % (tag, c, tag) for c in rowcells(r)) + "</tr>")
     flush()
     return BeautifulSoup("".join(parts), "lxml")

@@ -29,11 +29,16 @@ copy but what follows it:
             that was already broken) loses its destination and keeps its text,
             the way epub_build.sh treats a dead intra-epub link.
 
-Chapter text is otherwise byte-identical to the source document.  The two
-exceptions are the ir0nstone book, whose GitBook YAML front matter is stripped
-and whose "description:" key is kept as an italic line under the heading, and
-the CodeCrafters courses, whose stage descriptions carry no heading of their
-own so one is prepended (see plan_codecrafters).
+The ir0nstone book's GitBook YAML front matter is stripped and its
+"description:" key kept as an italic line under the heading; the CodeCrafters
+stage descriptions carry no heading of their own so one is prepended (see
+plan_codecrafters).  The books whose source is written for a site renderer
+(the CodeCrafters courses, linux-insides, heap-exploitation, ir0nstone) then
+go through the repair passes in mdrepo_polish.py: renderer tags and raw HTML
+become markdown, headings are re-levelled under one h1, fence info strings
+become language names, links to the book's own site point at the chapter
+files, and mdnorm.py normalises the result.  A book that is not listed in
+mdrepo_polish.POLISHED keeps its chapter text as the source wrote it.
 
 Slugs:
   linux-insides                    0xAX/linux-insides, ordered by SUMMARY.md
@@ -63,6 +68,9 @@ import re
 import shutil
 import sys
 import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mdrepo_polish  # noqa: E402  (repair passes; see its docstring)
 
 # ── generic helpers ─────────────────────────────────────────────────────
 
@@ -712,14 +720,15 @@ def plan_ir0nstone(src):
 #     last stage has should_skip_previous_stages_for_test_run), so key order
 #     is not something to key off either.
 #
-# What ships is deliberately not cleaned up.  A stage description is written
-# for the course renderer, so it still carries unresolved Mustache
-# conditionals ({{#lang_is_rust}} ... {{/lang_is_rust}}) fencing off
-# language-specific advice, literal <details>/<summary> HTML around optional
-# material, and in one case a whole description commented out with "<!-- -->".
-# The difficulty likewise ships as the raw enum the YAML writes (very_easy).
-# The first two of these books shipped that way and this keeps it: the three
-# read alike, and nothing the course says is silently dropped from the book.
+# A stage description is written for the course renderer, not for a reader of
+# the file, so the chapters go through mdrepo_polish.py (see main): Mustache
+# conditionals ({{#lang_is_rust}} ... {{/lang_is_rust}}) become labelled
+# per-language notes and the bot-only {{#reader_is_bot}} block is dropped,
+# the <details>/<summary> wrappers around optional material are unwrapped,
+# and the stage headings (written at h3 for the course page) are re-levelled
+# under the chapter's h1.  The difficulty is the YAML's enum with its
+# underscore read as a space ("very easy"), and the overview's stage list
+# links each stage to its chapter.
 
 STAGE_DESC = re.compile(r"^base-\d+-(.+)\.md$")
 
@@ -744,14 +753,15 @@ def plan_codecrafters(src):
     recs = []
     for i, stage in enumerate(course["stages"], 1):
         slug, name, hard = stage["slug"], stage["name"], stage["difficulty"]
-        overview.append("%d. %s  (%s)" % (i, name, hard))
         if slug not in files:
             raise SystemExit("stage %r (%s) has no stage_descriptions file" % (slug, name))
         rel = os.path.join("stage_descriptions", files.pop(slug))
+        overview.append("%d. [%s](%s) (%s)" % (i, name, rel, hard.replace("_", " ")))
         recs.append({
             "title": name,
             "src": rel,
-            "body": "# %s\n\n*Difficulty: %s*\n\n%s" % (name, hard, read(os.path.join(src, rel))),
+            "body": "# %s\n\n*Difficulty: %s*\n\n%s" % (
+                name, hard.replace("_", " "), read(os.path.join(src, rel))),
         })
     # A description the stage list never claims would be a chapter of the
     # course that silently never reached the book, so stop rather than ship a
@@ -923,6 +933,13 @@ def plan_linternals(src, out_dir):
     return label_linternals_fences(recs, src)
 
 
+def plan_nightmare(src):
+    """guyinatuxedo/nightmare: the chapter table and every per-chapter repair
+    live in mdrepo_nightmare.py (headings, fence languages, URL fences)."""
+    import mdrepo_nightmare
+    return mdrepo_nightmare.plan(src, read)
+
+
 # slug -> (plan, upstream base, terminate).  "terminate" adds the final newline
 # a few upstream files end without; it is per book because each book's shipped
 # chapters have to keep reproducing byte for byte.
@@ -934,8 +951,11 @@ BOOKS = {
     "build-your-own-sqlite": (plan_codecrafters, "https://github.com/codecrafters-io/build-your-own-sqlite/blob/main/", False),
     "build-your-own-docker": (plan_codecrafters, "https://github.com/codecrafters-io/build-your-own-docker/blob/main/", False),
     # a browser capture's "<page>_files/" directories exist only on disk, so
-    # this book has no upstream path to fall back on
+    # this book has no upstream path to fall back on.  SUPERSEDED: the book is
+    # now built end to end by sam4k_build.py (the capture was never kept, so
+    # this attach-mode recipe cannot be re-run); kept for reference only.
     "linternals-sam4k": (plan_linternals, None, False),
+    "nightmare-binary-exploitation": (plan_nightmare, "https://github.com/guyinatuxedo/nightmare/blob/master/", False),
 }
 
 
@@ -984,7 +1004,15 @@ def main():
     try:
         clean_out(a.out)
         stats = {}
+        # Repair passes (mdrepo_polish.py) for the books whose source is
+        # written for a site renderer: before the link pass so the references
+        # they produce are repointed with the rest, after it for the library
+        # normaliser.  Other slugs are untouched.
+        if a.slug in mdrepo_polish.POLISHED:
+            mdrepo_polish.pre(a.slug, records, a.src)
         copied = rewrite(records, a.src, a.out, upstream, stats, cap, prev)
+        if a.slug in mdrepo_polish.POLISHED:
+            mdrepo_polish.post(a.slug, records)
         write_book(a.out, records, terminate)
     finally:
         if prev:

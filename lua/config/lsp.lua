@@ -28,6 +28,12 @@
 --   <leader>th     toggle inlay hints (off until asked for)
 --   <leader>fs     document symbols   <leader>fS  workspace symbols
 --   <leader>fd     workspace diagnostics
+-- The "docs" client (lua/config/docs_ls.lua, :DocsLsp on; off by default) is
+-- skipped here: none of these keys are bound for it and it is invisible to
+-- vim.lsp.buf.*, so gd / <leader>k stay with the real servers. It has its
+-- own buffer-local keys, free everywhere else in this config:
+--   <leader>dk     docs hover (the :Docs entry for the symbol, in a float)
+--   <leader>dd     open the :Docs page at the symbol
 -- Language-specific extras sit under <leader>l: the EXTRA table below for
 -- servers enabled here, after/ftplugin/<ft>.lua for the plugin-owned ones.
 local util = require("config.util")
@@ -40,17 +46,12 @@ vim.diagnostic.config({
 	float = { border = "rounded", source = true },
 })
 
--- True when `buf` carries the :Src explorer's own buffer-local gd (ripgrep
--- for the definition, lua/config/src.lua). That one stays: LSP must not
--- replace it in source trees opened through :Src.
-local function has_src_gd(buf)
-	for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, "n")) do
-		if m.lhs == "gd" and (m.desc or ""):find("^src:") then
-			return true
-		end
-	end
-	return false
-end
+-- The :Docs source trees (stdpath("data")/src) have their own servers and
+-- keys (lua/config/src_lsp.lua). It is set up before vim.lsp.enable below:
+-- its FileType autocmd has to run before Neovim's, so that the servers
+-- enabled here are kept out of those trees (and its clients out of
+-- everything else).
+local src_lsp = require("config.src_lsp")
 
 -- Run one "source" code action (organize imports and the like) without the
 -- picker.
@@ -127,7 +128,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 	callback = function(ev)
 		local buf = ev.buf
 		local client = vim.lsp.get_client_by_id(ev.data.client_id)
-		if not client then
+		-- the docs server binds its own keys (lua/config/docs_ls.lua)
+		if not client or client.name == "docs" then
+			return
+		end
+		-- Source-tree buffers and clients get src_lsp's keys, not these.
+		if src_lsp.is_src_client(client) or src_lsp.in_tree(buf) then
 			return
 		end
 		local function map(mode, lhs, rhs, desc)
@@ -139,9 +145,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			end
 		end
 
-		if not has_src_gd(buf) then
-			map("n", "gd", vim.lsp.buf.definition, "definition")
-		end
+		map("n", "gd", vim.lsp.buf.definition, "definition")
 		map("n", "gD", vim.lsp.buf.declaration, "declaration")
 		map("n", "<leader>rn", vim.lsp.buf.rename, "rename")
 		map("n", "<leader>rr", fzf("lsp_references"), "references")
@@ -206,4 +210,5 @@ for name, bin in pairs(SERVERS) do
 	end
 end
 table.sort(enable)
+src_lsp.setup()
 vim.lsp.enable(enable)

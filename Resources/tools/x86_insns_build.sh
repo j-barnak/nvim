@@ -28,7 +28,8 @@ curl -fsSL --compressed "$BASE/" -o /tmp/fc_index.html
 # of instruction rows (first <td> = mnemonic link, last <td> = summary). Emit
 # "[<Category> Instruction] MNEM - summary<TAB>url" rows in site order. Some
 # mnemonics share a page (the 3 MOV forms, the gather pairs); every mnemonic
-# still gets its own index row so it is findable.
+# still gets its own index row so it is findable, and x86_insns_titles.py then
+# appends the page's mnemonic list to each of those rows.
 python3 - > "$OUT/index.tsv" 2>/tmp/fc_idx.err <<'PY'
 import sys
 from bs4 import BeautifulSoup
@@ -61,6 +62,9 @@ sys.stdout.write("\n".join(rows)+"\n")
 sys.stderr.write(f"index rows: {len(rows)}\n")
 PY
 cat /tmp/fc_idx.err >&2
+# rows of a shared page name all its mnemonics (a search hit titled by any
+# one row still says VMLAUNCH/VMRESUME)
+python3 "$CFG/Resources/tools/x86_insns_titles.py" "$OUT/index.tsv"
 idxrows=$(wc -l < "$OUT/index.tsv")
 
 ok=0; fail=0; n=0

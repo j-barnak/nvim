@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="yes" name="apple-mobile-web-app-capable"/>
+<meta content="width=device-width, initial-scale=1" name="viewport"/>
+<meta content="light dark" name="color-scheme"/>
+<meta content="This post explores the double fault exception in detail, which occurs when the CPU fails to invoke an exception handler. By handling this exception, w…" name="description"/>
+<meta content="Philipp Oppermann" name="author"/>
+
+
+
+
+
+<title>Double Faults | Writing an OS in Rust</title>
+</head>
+<body>
+<div class="container content">
+<header class="masthead">
+<div style="position:relative">
+<h2 class="masthead-title">
+<a href="https://os.phil-opp.com" title="Home">Writing an OS in Rust</a>
+</h2>
+<p><small>Philipp Oppermann's blog</small></p>
+<aside id="all-posts-link"><a href="https://os.phil-opp.com" title="All Posts">« All Posts</a></aside>
+</div>
+</header>
+<div class="theme-switch">
+<div class="light-switch" onclick="toggle_lights()" title="Switch between light and dark theme"></div>
+<div class="light-switch-reset" onclick="clear_theme_override()" title="Clear the theme override and go back to the system theme"></div>
+</div>
+<div>
+<aside class="" id="toc-aside">
+<h2>Table of Contents</h2>
+<ol>
+<li>
+<a href="#what-is-a-double-fault">What is a Double Fault?</a>
+<ol>
+<li>
+<a href="#triggering-a-double-fault">Triggering a Double Fault</a>
+</li>
+</ol>
+</li><li>
+<a href="#a-double-fault-handler">A Double Fault Handler</a>
+</li><li>
+<a href="#causes-of-double-faults">Causes of Double Faults</a>
+<ol>
+<li>
+<a href="#kernel-stack-overflow">Kernel Stack Overflow</a>
+</li>
+</ol>
+</li><li>
+<a href="#switching-stacks">Switching Stacks</a>
+<ol>
+<li>
+<a href="#the-ist-and-tss">The IST and TSS</a>
+</li><li>
+<a href="#creating-a-tss">Creating a TSS</a>
+</li><li>
+<a href="#the-global-descriptor-table">The Global Descriptor Table</a>
+</li><li>
+<a href="#the-final-steps">The Final Steps</a>
+</li>
+</ol>
+</li><li>
+<a href="#a-stack-overflow-test">A Stack Overflow Test</a>
+<ol>
+<li>
+<a href="#implementing-start">Implementing _start</a>
+</li><li>
+<a href="#the-test-idt">The Test IDT</a>
+</li><li>
+<a href="#the-double-fault-handler">The Double Fault Handler</a>
+</li>
+</ol>
+</li><li>
+<a href="#summary">Summary</a>
+</li><li>
+<a href="#what-s-next">What’s next?</a>
+</li>
+<li class="toc-comments-link"><a href="#comments">Comments</a></li>
+</ol>
+</aside>
+<main>
+<div class="">
+<h1>Double Faults</h1>
+<time class="post-date" datetime="2018-06-18">
+        Jun 18, 2018
+        
+    </time>
+</div>
+<div class="">
+<p>This post explores the double fault exception in detail, which occurs when the CPU fails to invoke an exception handler. By handling this exception, we avoid fatal <em>triple faults</em> that cause a system reset. To prevent triple faults in all cases, we also set up an <em>Interrupt Stack Table</em> to catch double faults on a separate kernel stack.</p>
+<span id="continue-reading"></span>
+<p>This blog is openly developed on <a href="https://github.com/phil-opp/blog_os" rel="external">GitHub</a>. If you have any problems or questions, please open an issue there. You can also leave comments <a href="https://os.phil-opp.com/double-fault-exceptions/#comments">at the bottom</a>.  The complete source code for this post can be found in the <a href="https://github.com/phil-opp/blog_os/tree/post-06" rel="external"><code>post-06</code></a> branch.</p>
+<!-- fix for zola anchor checker (target is in template): <a id="comments"> -->
+<details id="toc-inline">
+<summary><b>Table of Contents</b></summary>
+<ul>
+<li>
+<a href="#what-is-a-double-fault">What is a Double Fault?</a>
+<ul>
+<li>
+<a href="#triggering-a-double-fault">Triggering a Double Fault</a>
+</li>
+</ul>
+</li><li>
+<a href="#a-double-fault-handler">A Double Fault Handler</a>
+</li><li>
+<a href="#causes-of-double-faults">Causes of Double Faults</a>
+<ul>
+<li>
+<a href="#kernel-stack-overflow">Kernel Stack Overflow</a>
+</li>
+</ul>
+</li><li>
+<a href="#switching-stacks">Switching Stacks</a>
+<ul>
+<li>
+<a href="#the-ist-and-tss">The IST and TSS</a>
+</li><li>
+<a href="#creating-a-tss">Creating a TSS</a>
+</li><li>
+<a href="#the-global-descriptor-table">The Global Descriptor Table</a>
+</li><li>
+<a href="#the-final-steps">The Final Steps</a>
+</li>
+</ul>
+</li><li>
+<a href="#a-stack-overflow-test">A Stack Overflow Test</a>
+<ul>
+<li>
+<a href="#implementing-start">Implementing _start</a>
+</li><li>
+<a href="#the-test-idt">The Test IDT</a>
+</li><li>
+<a href="#the-double-fault-handler">The Double Fault Handler</a>
+</li>
+</ul>
+</li><li>
+<a href="#summary">Summary</a>
+</li><li>
+<a href="#what-s-next">What’s next?</a>
+</li>
+<li class="toc-comments-link"><a href="#comments">Comments</a></li>
+</ul>
+</details>
+<h2 id="what-is-a-double-fault"><a aria-label="Anchor link for: what-is-a-double-fault" class="zola-anchor" href="#what-is-a-double-fault">🔗</a>What is a Double Fault?</h2>
+<p>In simplified terms, a double fault is a special exception that occurs when the CPU fails to invoke an exception handler. For example, it occurs when a page fault is triggered but there is no page fault handler registered in the <a href="https://os.phil-opp.com/cpu-exceptions/#the-interrupt-descriptor-table">Interrupt Descriptor Table</a> (IDT). So it’s kind of similar to catch-all blocks in programming languages with exceptions, e.g., <code>catch(...)</code> in C++ or <code>catch(Exception e)</code> in Java or C#.</p>
+<p>A double fault behaves like a normal exception. It has the vector number <code>8</code> and we can define a normal handler function for it in the IDT. It is really important to provide a double fault handler, because if a double fault is unhandled, a fatal <em>triple fault</em> occurs. Triple faults can’t be caught, and most hardware reacts with a system reset.</p>
+<h3 id="triggering-a-double-fault"><a aria-label="Anchor link for: triggering-a-double-fault" class="zola-anchor" href="#triggering-a-double-fault">🔗</a>Triggering a Double Fault</h3>
+<p>Let’s provoke a double fault by triggering an exception for which we didn’t define a handler function:</p>
+<pre class="giallo" style="color: #D4D4D4; background-color: #1E1E1E;"><code data-lang="rust"><span class="giallo-l"><span style="color: #6A9955;">// in src/main.rs</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span>#[</span><span style="color: #569CD6;">unsafe</span><span>(no_mangle)]</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">pub extern</span><span style="color: #CE9178;"> "C"</span><span style="color: #569CD6;"> fn</span><span style="color: #DCDCAA;"> _start</span><span>() -&gt; ! {</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    println!</span><span>(</span><span style="color: #CE9178;">"Hello World{}"</span><span>,</span><span style="color: #CE9178;"> "!"</span><span>);</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #4EC9B0;">    blog_os</span><span>::</span><span style="color: #DCDCAA;">init</span><span>();</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #6A9955;">    // trigger a page fault</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">    unsafe</span><span> {</span></span>
+<span class="giallo-l"><span>        *(</span><span style="color: #B5CEA8;">0xdeadbeef</span><span style="color: #569CD6;"> as</span><span> *</span><span style="color: #569CD6;">mut</span><span style="color: #4EC9B0;"> u8</span><span>) =</span><span style="color: #B5CEA8;"> 42</span><span>;</span></span>
+<span class="giallo-l"><span>    };</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #6A9955;">    // as before</span></span>
+<span class="giallo-l"><span>    #[cfg(test)]</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    test_main</span><span>();</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    println!</span><span>(</span><span style="color: #CE9178;">"It did not crash!"</span><span>);</span></span>
+<span class="giallo-l"><span style="color: #C586C0;">    loop</span><span> {}</span></span>
+<span class="giallo-l"><span>}</span></span></code></pre>
+<p>We use <code>unsafe</code> to write to the invalid address <code>0xdeadbeef</code>. The virtual address is not mapped to a physical address in the page tables, so a page fault occurs. We haven’t registered a page fault handler in our <a href="https://os.phil-opp.com/cpu-exceptions/#the-interrupt-descriptor-table">IDT</a>, so a double fault occurs.</p>
+<p>When we start our kernel now, we see that it enters an endless boot loop. The reason for the boot loop is the following:</p>
+<ol>
+<li>The CPU tries to write to <code>0xdeadbeef</code>, which causes a page fault.</li>
+<li>The CPU looks at the corresponding entry in the IDT and sees that no handler function is specified. Thus, it can’t call the page fault handler and a double fault occurs.</li>
+<li>The CPU looks at the IDT entry of the double fault handler, but this entry does not specify a handler function either. Thus, a <em>triple</em> fault occurs.</li>
+<li>A triple fault is fatal. QEMU reacts to it like most real hardware and issues a system reset.</li>
+</ol>
+<p>So in order to prevent this triple fault, we need to either provide a handler function for page faults or a double fault handler. We want to avoid triple faults in all cases, so let’s start with a double fault handler that is invoked for all unhandled exception types.</p>
+<h2 id="a-double-fault-handler"><a aria-label="Anchor link for: a-double-fault-handler" class="zola-anchor" href="#a-double-fault-handler">🔗</a>A Double Fault Handler</h2>
+<p>A double fault is a normal exception with an error code, so we can specify a handler function similar to our breakpoint handler:</p>
+<pre class="giallo" style="color: #D4D4D4; background-color: #1E1E1E;"><code data-lang="rust"><span class="giallo-l"><span style="color: #6A9955;">// in src/interrupts.rs</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">lazy_static!</span><span> {</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">    static ref</span><span> IDT:</span><span style="color: #4EC9B0;"> InterruptDescriptorTable</span><span> = {</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">        let mut</span><span style="color: #9CDCFE;"> idt</span><span> =</span><span style="color: #4EC9B0;"> InterruptDescriptorTable</span><span>::</span><span style="color: #DCDCAA;">new</span><span>();</span></span>
+<span class="giallo-l"><span style="color: #9CDCFE;">        idt</span><span>.breakpoint.</span><span style="color: #DCDCAA;">set_handler_fn</span><span>(</span><span style="color: #9CDCFE;">breakpoint_handler</span><span>);</span></span>
+<span class="giallo-l"><span style="color: #9CDCFE;">        idt</span><span>.double_fault.</span><span style="color: #DCDCAA;">set_handler_fn</span><span>(</span><span style="color: #9CDCFE;">double_fault_handler</span><span>);</span><span style="color: #6A9955;"> // new</span></span>
+<span class="giallo-l"><span style="color: #9CDCFE;">        idt</span></span>
+<span class="giallo-l"><span>    };</span></span>
+<span class="giallo-l"><span>}</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #6A9955;">// new</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">extern</span><span style="color: #CE9178;"> "x86-interrupt"</span><span style="color: #569CD6;"> fn</span><span style="color: #DCDCAA;"> double_fault_handler</span><span>(</span></span>
+<span class="giallo-l"><span style="color: #9CDCFE;">    stack_frame</span><span>:</span><span style="color: #4EC9B0;"> InterruptStackFrame</span><span>,</span><span style="color: #9CDCFE;"> _error_code</span><span>:</span><span style="color: #4EC9B0;"> u64</span><span>) -&gt; !</span></span>
+<span class="giallo-l"><span>{</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    panic!</span><span>(</span><span style="color: #CE9178;">"EXCEPTION: DOUBLE FAULT</span><span style="color: #D7BA7D;">\n</span><span style="color: #CE9178;">{:#?}"</span><span>,</span><span style="color: #9CDCFE;"> stack_frame</span><span>);</span></span>
+<span class="giallo-l"><span>}</span></span></code></pre>
+<p>Our handler prints a short error message and dumps the exception stack frame. The error code of the double fault handler is always zero, so there’s no reason to print it. One difference to the breakpoint handler is that the double fault handler is <a href="https://doc.rust-lang.org/stable/rust-by-example/fn/diverging.html" rel="external"><em>diverging</em></a>. The reason is that the <code>x86_64</code> architecture does not permit returning from a double fault exception.</p>
+<p>When we start our kernel now, we should see that the double fault handler is invoked:</p>
+<p><img alt="QEMU printing EXCEPTION: DOUBLE FAULT and the exception stack frame" src="https://os.phil-opp.com/double-fault-exceptions/qemu-catch-double-fault.png"/></p>
+<p>It worked! Here is what happened this time:</p>
+<ol>
+<li>The CPU tries to write to <code>0xdeadbeef</code>, which causes a page fault.</li>
+<li>Like before, the CPU looks at the corresponding entry in the IDT and sees that no handler function is defined. Thus, a double fault occurs.</li>
+<li>The CPU jumps to the – now present – double fault handler.</li>
+</ol>
+<p>The triple fault (and the boot-loop) no longer occurs, since the CPU can now call the double fault handler.</p>
+<p>That was quite straightforward! So why do we need a whole post for this topic? Well, we’re now able to catch <em>most</em> double faults, but there are some cases where our current approach doesn’t suffice.</p>
+<h2 id="causes-of-double-faults"><a aria-label="Anchor link for: causes-of-double-faults" class="zola-anchor" href="#causes-of-double-faults">🔗</a>Causes of Double Faults</h2>
+<p>Before we look at the special cases, we need to know the exact causes of double faults. Above, we used a pretty vague definition:</p>
+<blockquote>
+<p>A double fault is a special exception that occurs when the CPU fails to invoke an exception handler.</p>
+</blockquote>
+<p>What does <em>“fails to invoke”</em> mean exactly? The handler is not present? The handler is <a href="http://pages.cs.wisc.edu/~remzi/OSTEP/vm-beyondphys.pdf" rel="external">swapped out</a>? And what happens if a handler causes exceptions itself?</p>
+<p>For example, what happens if:</p>
+<ol>
+<li>a breakpoint exception occurs, but the corresponding handler function is swapped out?</li>
+<li>a page fault occurs, but the page fault handler is swapped out?</li>
+<li>a divide-by-zero handler causes a breakpoint exception, but the breakpoint handler is swapped out?</li>
+<li>our kernel overflows its stack and the <em>guard page</em> is hit?</li>
+</ol>
+<p>Fortunately, the AMD64 manual (<a href="https://www.amd.com/system/files/TechDocs/24593.pdf" rel="external">PDF</a>) has an exact definition (in Section 8.2.9). According to it, a “double fault exception <em>can</em> occur when a second exception occurs during the handling of a prior (first) exception handler”. The <em>“can”</em> is important: Only very specific combinations of exceptions lead to a double fault. These combinations are:</p>
+<table><thead><tr><th>First Exception</th><th>Second Exception</th></tr></thead><tbody>
+<tr><td><a href="https://wiki.osdev.org/Exceptions#Division_Error" rel="external">Divide-by-zero</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Invalid_TSS" rel="external">Invalid TSS</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Segment_Not_Present" rel="external">Segment Not Present</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Stack-Segment_Fault" rel="external">Stack-Segment Fault</a>,<br/><a href="https://wiki.osdev.org/Exceptions#General_Protection_Fault" rel="external">General Protection Fault</a></td><td><a href="https://wiki.osdev.org/Exceptions#Invalid_TSS" rel="external">Invalid TSS</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Segment_Not_Present" rel="external">Segment Not Present</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Stack-Segment_Fault" rel="external">Stack-Segment Fault</a>,<br/><a href="https://wiki.osdev.org/Exceptions#General_Protection_Fault" rel="external">General Protection Fault</a></td></tr>
+<tr><td><a href="https://wiki.osdev.org/Exceptions#Page_Fault" rel="external">Page Fault</a></td><td><a href="https://wiki.osdev.org/Exceptions#Page_Fault" rel="external">Page Fault</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Invalid_TSS" rel="external">Invalid TSS</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Segment_Not_Present" rel="external">Segment Not Present</a>,<br/><a href="https://wiki.osdev.org/Exceptions#Stack-Segment_Fault" rel="external">Stack-Segment Fault</a>,<br/><a href="https://wiki.osdev.org/Exceptions#General_Protection_Fault" rel="external">General Protection Fault</a></td></tr>
+</tbody></table>
+<p>So, for example, a divide-by-zero fault followed by a page fault is fine (the page fault handler is invoked), but a divide-by-zero fault followed by a general-protection fault leads to a double fault.</p>
+<p>With the help of this table, we can answer the first three of the above questions:</p>
+<ol>
+<li>If a breakpoint exception occurs and the corresponding handler function is swapped out, a <em>page fault</em> occurs and the <em>page fault handler</em> is invoked.</li>
+<li>If a page fault occurs and the page fault handler is swapped out, a <em>double fault</em> occurs and the <em>double fault handler</em> is invoked.</li>
+<li>If a divide-by-zero handler causes a breakpoint exception, the CPU tries to invoke the breakpoint handler. If the breakpoint handler is swapped out, a <em>page fault</em> occurs and the <em>page fault handler</em> is invoked.</li>
+</ol>
+<p>In fact, even the case of an exception without a handler function in the IDT follows this scheme: When the exception occurs, the CPU tries to read the corresponding IDT entry. Since the entry is 0, which is not a valid IDT entry, a <em>general protection fault</em> occurs. We did not define a handler function for the general protection fault either, so another general protection fault occurs. According to the table, this leads to a double fault.</p>
+<h3 id="kernel-stack-overflow"><a aria-label="Anchor link for: kernel-stack-overflow" class="zola-anchor" href="#kernel-stack-overflow">🔗</a>Kernel Stack Overflow</h3>
+<p>Let’s look at the fourth question:</p>
+<blockquote>
+<p>What happens if our kernel overflows its stack and the guard page is hit?</p>
+</blockquote>
+<p>A guard page is a special memory page at the bottom of a stack that makes it possible to detect stack overflows. The page is not mapped to any physical frame, so accessing it causes a page fault instead of silently corrupting other memory. The bootloader sets up a guard page for our kernel stack, so a stack overflow causes a <em>page fault</em>.</p>
+<p>When a page fault occurs, the CPU looks up the page fault handler in the IDT and tries to push the <a href="https://os.phil-opp.com/cpu-exceptions/#the-interrupt-stack-frame">interrupt stack frame</a> onto the stack. However, the current stack pointer still points to the non-present guard page. Thus, a second page fault occurs, which causes a double fault (according to the above table).</p>
+<p>So the CPU tries to call the <em>double fault handler</em> now. However, on a double fault, the CPU tries to push the exception stack frame, too. The stack pointer still points to the guard page, so a <em>third</em> page fault occurs, which causes a <em>triple fault</em> and a system reboot. So our current double fault handler can’t avoid a triple fault in this case.</p>
+<p>Let’s try it ourselves! We can easily provoke a kernel stack overflow by calling a function that recurses endlessly:</p>
+<pre class="giallo" style="color: #D4D4D4; background-color: #1E1E1E;"><code data-lang="rust"><span class="giallo-l"><span style="color: #6A9955;">// in src/main.rs</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span>#[</span><span style="color: #569CD6;">unsafe</span><span>(no_mangle)]</span><span style="color: #6A9955;"> // don't mangle the name of this function</span></span>
+<span class="giallo-l"><span style="color: #569CD6;">pub extern</span><span style="color: #CE9178;"> "C"</span><span style="color: #569CD6;"> fn</span><span style="color: #DCDCAA;"> _start</span><span>() -&gt; ! {</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    println!</span><span>(</span><span style="color: #CE9178;">"Hello World{}"</span><span>,</span><span style="color: #CE9178;"> "!"</span><span>);</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #4EC9B0;">    blog_os</span><span>::</span><span style="color: #DCDCAA;">init</span><span>();</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #569CD6;">    fn</span><span style="color: #DCDCAA;"> stack_overflow</span><span>() {</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">        stack_overflow</span><span>();</span><span style="color: #6A9955;"> // for each recursion, the return address is pushed</span></span>
+<span class="giallo-l"><span>    }</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span style="color: #6A9955;">    // trigger a stack overflow</span></span>
+<span class="giallo-l"><span style="color: #DCDCAA;">    stack_overflow</span><span>();</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span>    […]</span><span style="color: #6A9955;"> // test_main(), println(…), and loop {}</span></span>
+<span class="giallo-l"><span>}</span></span></code></pre>
+<p>When we try this code in QEMU, we see that the system enters a bootloop again.</p>
+<p>So how can we avoid this problem? We can’t omit the pushing of the exception stack frame, since the CPU itself does it. So we need to ensure somehow that the stack is always valid when a double fault exception occurs. Fortunately, the x86_64 architecture has a solution to this problem.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h2 id="summary"><a aria-label="Anchor link for: summary" class="zola-anchor" href="#summary">🔗</a>Summary</h2>
+<p>In this post, we learned what a double fault is and under which conditions it occurs. We added a basic double fault handler that prints an error message and added an integration test for it.</p>
+<p>We also enabled the hardware-supported stack switching on double fault exceptions so that it also works on stack overflow. While implementing it, we learned about the task state segment (TSS), the contained interrupt stack table (IST), and the global descriptor table (GDT), which was used for segmentation on older architectures.</p>
+<h2 id="what-s-next"><a aria-label="Anchor link for: what-s-next" class="zola-anchor" href="#what-s-next">🔗</a>What’s next?</h2>
+<p>The next post explains how to handle interrupts from external devices such as timers, keyboards, or network controllers. These hardware interrupts are very similar to exceptions, e.g., they are also dispatched through the IDT. However, unlike exceptions, they don’t arise directly on the CPU. Instead, an <em>interrupt controller</em> aggregates these interrupts and forwards them to the CPU depending on their priority. In the next post, we will explore the <a href="https://en.wikipedia.org/wiki/Intel_8259" rel="external">Intel 8259</a> (“PIC”) interrupt controller and learn how to implement keyboard support.</p>
+</div>
+<div class="post-footer-support">
+<h2>Support Me</h2>
+<p>Creating and maintaining this blog and the associated libraries is a lot of work, but I really enjoy doing it. By supporting me, you allow me to invest more time in new content, new features, and continuous maintenance. The best way to support me is to <a href="https://github.com/sponsors/phil-opp"><em>sponsor me on GitHub</em></a>. Thank you!</p>
+</div>
+<hr/>
+<div class="PageNavigation">
+<a class="prev" href="/cpu-exceptions/">« CPU Exceptions</a>
+<a class="next" href="/hardware-interrupts/">Hardware Interrupts »</a>
+</div>
+<hr/>
+<section>
+<h2 class="" id="comments">Comments</h2>
+<p class="comment-note">
+        Do you have a problem, want to share feedback, or discuss further ideas? Feel free to leave a comment here! Please stick to English and follow Rust's <a href="https://www.rust-lang.org/policies/code-of-conduct">code of conduct</a>. This comment thread directly maps to a <a href="https://github.com/phil-opp/blog_os/discussions/1005"><em>discussion on GitHub</em></a>, so you can also comment there if you prefer.
+
+    </p>
+<div class="giscus"></div>
+<script async="" crossorigin="anonymous" data-category="Post Comments" data-category-id="MDE4OkRpc2N1c3Npb25DYXRlZ29yeTMzMDE4OTg1" data-emit-metadata="1" data-lang="en" data-mapping="number" data-reactions-enabled="1" data-repo="phil-opp/blog_os" data-repo-id="MDEwOlJlcG9zaXRvcnkzOTU3NTEwMQ==" data-term="1005" data-theme="preferred_color_scheme" src="https://giscus.app/client.js">
+</script>
+<p class="comment-directly-on-github">
+        Instead of authenticating the <a href="https://giscus.app">giscus</a> application, you can also comment directly <a href="https://github.com/phil-opp/blog_os/discussions/1005"><em>on GitHub</em></a>.
+    </p>
+</section>
+<aside class="page-aside-right">
+<div class="block" id="language-selector">
+<h2>Other Languages</h2>
+<ul><li class="" data-lang-switch-to="ar"><a href="https://os.phil-opp.com/ar/double-fault-exceptions/">
+                        العربية
+                    </a></li><li class="" data-lang-switch-to="es"><a href="https://os.phil-opp.com/es/double-fault-exceptions/">
+                        Español
+                    </a></li><li class="" data-lang-switch-to="fa"><a href="https://os.phil-opp.com/fa/double-fault-exceptions/">
+                        فارسی
+                    </a></li><li class="" data-lang-switch-to="ja"><a href="https://os.phil-opp.com/ja/double-fault-exceptions/">
+                        日本語
+                    </a></li><li class="" data-lang-switch-to="ko"><a href="https://os.phil-opp.com/ko/double-fault-exceptions/">
+                        한국어
+                    </a></li><li class="" data-lang-switch-to="pt-BR"><a href="https://os.phil-opp.com/pt-BR/double-fault-exceptions/">
+                        Português (Brasil)
+                    </a></li><li class="" data-lang-switch-to="tr"><a href="https://os.phil-opp.com/tr/double-fault-exceptions/">
+                        Türkçe
+                    </a></li><li class="" data-lang-switch-to="zh-CN"><a href="https://os.phil-opp.com/zh-CN/double-fault-exceptions/">
+                        中文（简体）
+                    </a></li></ul>
+</div>
+</aside>
+</main>
+</div>
+<div></div>
+<footer class="footer">
+<hr/>
+<small>
+                © <time datetime="2022">2022</time>. All rights reserved.
+                <a class="spaced" href="https://github.com/phil-opp/blog_os#license">License</a>
+<a class="spaced" href="https://os.phil-opp.com/contact/">Contact</a>
+</small>
+</footer>
+</div>
+</body>
+</html>

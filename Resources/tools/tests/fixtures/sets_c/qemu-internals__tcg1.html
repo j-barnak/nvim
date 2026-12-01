@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en-US">
+  <head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- Begin Jekyll SEO tag v2.8.0 -->
+<title>A deep dive into QEMU: The Tiny Code Generator (TCG), part 1 | QEMU internals</title>
+<meta name="generator" content="Jekyll v3.9.3" />
+<meta property="og:title" content="A deep dive into QEMU: The Tiny Code Generator (TCG), part 1" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="A series of posts about QEMU internals:" />
+<meta property="og:description" content="A series of posts about QEMU internals:" />
+<link rel="canonical" href="https://airbus-seclab.github.io/qemu_blog/tcg_p1.html" />
+<meta property="og:url" content="https://airbus-seclab.github.io/qemu_blog/tcg_p1.html" />
+<meta property="og:site_name" content="QEMU internals" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta property="twitter:title" content="A deep dive into QEMU: The Tiny Code Generator (TCG), part 1" />
+
+<!-- End Jekyll SEO tag -->
+
+    <link rel="stylesheet" href="/qemu_blog/assets/css/style.css?v=9a10010173ee2287aed36aac4ca6e146de82785c">
+    <!--[if lt IE 9]>
+    
+    <![endif]-->
+    <!-- start custom head snippets, customize with your own _includes/head-custom.html file -->
+
+<!-- Setup Google Analytics -->
+
+
+
+<!-- You can set your favicon here -->
+<!-- link rel="shortcut icon" type="image/x-icon" href="/qemu_blog/favicon.ico" -->
+
+<!-- end custom head snippets -->
+
+  </head>
+  <body>
+    <div class="wrapper">
+      <header>
+        <h1><a href="https://airbus-seclab.github.io/qemu_blog/">QEMU internals</a></h1>
+
+        
+
+        <p>A series of posts about QEMU internals: </p>
+
+        
+        <p class="view"><a href="https://github.com/airbus-seclab/qemu_blog">View the Project on GitHub <small>airbus-seclab/qemu_blog</small></a></p>
+        
+
+        
+
+        
+      </header>
+      <section>
+
+      <h1 id="a-deep-dive-into-qemu-the-tiny-code-generator-tcg-part-1">A deep dive into QEMU: The Tiny Code Generator (TCG), part 1</h1>
+
+<p>This blog post details some internals of the QEMU TCG engine, the
+machinery responsible for executing target instructions on the host.</p>
+
+<p>You should have already read <a href="/qemu_blog/exec.html">Execution loop</a> and
+<a href="/qemu_blog/brk.html">Breakpoints handling</a> blog posts to have some pointers.</p>
+
+<h2 id="be-kind-rewind">Be kind rewind</h2>
+
+<p>The vCPU thread executes instructions through
+<a href="https://github.com/qemu/qemu/tree/v4.2.0/cpus.c#L1461"><code class="language-plaintext highlighter-rouge">tcg_cpu_exec</code></a>
+which finds and/or generates translated blocks.</p>
+
+<p>As previously explained,
+<a href="https://github.com/qemu/qemu/blob/v4.2.0/accel/tcg/translate-all.c#L1734"><code class="language-plaintext highlighter-rouge">tb_gen_code</code></a>
+will generate <em>intermediate representation</em> (IR) code thanks to
+<a href="https://github.com/qemu/qemu/blob/v4.2.0/target/i386/translate.c#L8615"><code class="language-plaintext highlighter-rouge">gen_intermediate_code</code></a>
+and then host architecture assembly instructions with
+<a href="https://github.com/qemu/qemu/blob/v4.2.0/tcg/tcg.c#L4013"><code class="language-plaintext highlighter-rouge">tcg_gen_code</code></a>:</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">TranslationBlock</span> <span class="o">*</span><span class="nf">tb_gen_code</span><span class="p">(</span><span class="n">CPUState</span> <span class="o">*</span><span class="n">cpu</span><span class="p">,</span>
+                              <span class="n">target_ulong</span> <span class="n">pc</span><span class="p">,</span> <span class="n">target_ulong</span> <span class="n">cs_base</span><span class="p">,</span>
+                              <span class="kt">uint32_t</span> <span class="n">flags</span><span class="p">,</span> <span class="kt">int</span> <span class="n">cflags</span><span class="p">)</span>
+<span class="p">{</span>
+    <span class="n">tb</span> <span class="o">=</span> <span class="n">tb_alloc</span><span class="p">(</span><span class="n">pc</span><span class="p">);</span>
+<span class="p">...</span>
+    <span class="cm">/* generate IR code */</span>
+    <span class="n">gen_intermediate_code</span><span class="p">(</span><span class="n">cpu</span><span class="p">,</span> <span class="n">tb</span><span class="p">,</span> <span class="n">max_insns</span><span class="p">);</span>
+<span class="p">...</span>
+    <span class="cm">/* generate machine code */</span>
+    <span class="n">gen_code_size</span> <span class="o">=</span> <span class="n">tcg_gen_code</span><span class="p">(</span><span class="n">tcg_ctx</span><span class="p">,</span> <span class="n">tb</span><span class="p">);</span>
+<span class="p">...</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>The QEMU TCG has a notion of
+<a href="https://wiki.qemu.org/Documentation/TCG/frontend-ops">frontend</a> and
+<a href="https://wiki.qemu.org/Documentation/TCG/backend-ops">backend</a>
+operations. The <em>frontend-ops</em> are the generated intermediate code
+which is <strong>what</strong> QEMU will execute. The <em>backend-ops</em> are the
+operations implemented on the host CPU, which is <strong>where</strong> the code is
+executed.</p>
+
+<h3 id="translating-instructions">Translating instructions</h3>
+
+<p>The operator used to translate target instructions to IR is
+<code class="language-plaintext highlighter-rouge">translate_insn</code>
+(<a href="https://github.com/qemu/qemu/blob/v4.2.0/target/ppc/translate.c#L7845"><code class="language-plaintext highlighter-rouge">ppc_tr_translate_insn</code></a>
+for PowerPC). This function makes use of the target CPU
+<a href="https://github.com/qemu/qemu/blob/v4.2.0/target/ppc/translate.c#L6883"><code class="language-plaintext highlighter-rouge">opcodes</code></a>
+handlers table which implements IR generation for every target native
+instructions.</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">static</span> <span class="kt">void</span> <span class="nf">ppc_tr_translate_insn</span><span class="p">(</span><span class="n">DisasContextBase</span> <span class="o">*</span><span class="n">dcbase</span><span class="p">,</span> <span class="n">CPUState</span> <span class="o">*</span><span class="n">cs</span><span class="p">)</span>
+<span class="p">{</span>
+    <span class="n">opc_handler_t</span> <span class="o">**</span><span class="n">table</span><span class="p">,</span> <span class="o">*</span><span class="n">handler</span><span class="p">;</span>
+
+    <span class="n">table</span> <span class="o">=</span> <span class="n">cpu</span><span class="o">-&gt;</span><span class="n">opcodes</span><span class="p">;</span>
+    <span class="n">handler</span> <span class="o">=</span> <span class="n">table</span><span class="p">[</span><span class="n">opc1</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">)];</span>
+<span class="p">...</span>
+    <span class="p">(</span><span class="o">*</span><span class="p">(</span><span class="n">handler</span><span class="o">-&gt;</span><span class="n">handler</span><span class="p">))(</span><span class="n">ctx</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="k">struct</span> <span class="n">PowerPCCPU</span> <span class="p">{</span>
+<span class="p">...</span>
+    <span class="cm">/* Those resources are used only during code translation */</span>
+    <span class="cm">/* opcode handlers */</span>
+    <span class="n">opc_handler_t</span> <span class="o">*</span><span class="n">opcodes</span><span class="p">[</span><span class="n">PPC_CPU_OPCODES_LEN</span><span class="p">];</span>
+<span class="p">...</span>
+<span class="p">}</span>
+
+<span class="k">static</span> <span class="n">opcode_t</span> <span class="n">opcodes</span><span class="p">[]</span> <span class="o">=</span> <span class="p">{</span>
+<span class="n">GEN_HANDLER</span><span class="p">(</span><span class="n">cmp</span><span class="p">,</span> <span class="mh">0x1F</span><span class="p">,</span> <span class="mh">0x00</span><span class="p">,</span> <span class="mh">0x00</span><span class="p">,</span> <span class="mh">0x00400000</span><span class="p">,</span> <span class="n">PPC_INTEGER</span><span class="p">),</span>
+<span class="n">GEN_HANDLER</span><span class="p">(</span><span class="n">cmpi</span><span class="p">,</span> <span class="mh">0x0B</span><span class="p">,</span> <span class="mh">0xFF</span><span class="p">,</span> <span class="mh">0xFF</span><span class="p">,</span> <span class="mh">0x00400000</span><span class="p">,</span> <span class="n">PPC_INTEGER</span><span class="p">),</span>
+<span class="n">GEN_HANDLER</span><span class="p">(</span><span class="n">cmpl</span><span class="p">,</span> <span class="mh">0x1F</span><span class="p">,</span> <span class="mh">0x00</span><span class="p">,</span> <span class="mh">0x01</span><span class="p">,</span> <span class="mh">0x00400001</span><span class="p">,</span> <span class="n">PPC_INTEGER</span><span class="p">),</span>
+<span class="p">...</span>
+<span class="n">GEN_LDS</span><span class="p">(</span><span class="n">lbz</span><span class="p">,</span> <span class="n">ld8u</span><span class="p">,</span> <span class="mh">0x02</span><span class="p">,</span> <span class="n">PPC_INTEGER</span><span class="p">)</span>
+<span class="n">GEN_LDS</span><span class="p">(</span><span class="n">lha</span><span class="p">,</span> <span class="n">ld16s</span><span class="p">,</span> <span class="mh">0x0A</span><span class="p">,</span> <span class="n">PPC_INTEGER</span><span class="p">)</span>
+<span class="p">...</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p>For the PowerPC <code class="language-plaintext highlighter-rouge">cmp</code> instruction, the associated handler will be
+<a href="https://github.com/qemu/qemu/blob/v4.2.0/target/ppc/translate.c#L666"><code class="language-plaintext highlighter-rouge">gen_cmp</code></a>
+which will emit the following IR instructions:</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">static</span> <span class="kt">void</span> <span class="nf">gen_cmp</span><span class="p">(</span><span class="n">DisasContext</span> <span class="o">*</span><span class="n">ctx</span><span class="p">)</span>
+<span class="p">{</span>
+    <span class="k">if</span> <span class="p">((</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span> <span class="o">&amp;</span> <span class="mh">0x00200000</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">insns_flags</span> <span class="o">&amp;</span> <span class="n">PPC_64B</span><span class="p">))</span> <span class="p">{</span>
+        <span class="n">gen_op_cmp</span><span class="p">(</span><span class="n">cpu_gpr</span><span class="p">[</span><span class="n">rA</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">)],</span> <span class="n">cpu_gpr</span><span class="p">[</span><span class="n">rB</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">)],</span>
+                   <span class="mi">1</span><span class="p">,</span> <span class="n">crfD</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">));</span>
+    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+        <span class="n">gen_op_cmp32</span><span class="p">(</span><span class="n">cpu_gpr</span><span class="p">[</span><span class="n">rA</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">)],</span> <span class="n">cpu_gpr</span><span class="p">[</span><span class="n">rB</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">)],</span>
+                     <span class="mi">1</span><span class="p">,</span> <span class="n">crfD</span><span class="p">(</span><span class="n">ctx</span><span class="o">-&gt;</span><span class="n">opcode</span><span class="p">));</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="k">static</span> <span class="kr">inline</span> <span class="kt">void</span> <span class="nf">gen_op_cmp</span><span class="p">(</span><span class="n">TCGv</span> <span class="n">arg0</span><span class="p">,</span> <span class="n">TCGv</span> <span class="n">arg1</span><span class="p">,</span> <span class="kt">int</span> <span class="n">s</span><span class="p">,</span> <span class="kt">int</span> <span class="n">crf</span><span class="p">)</span>
+<span class="p">{</span>
+    <span class="n">TCGv</span> <span class="n">t0</span> <span class="o">=</span> <span class="n">tcg_temp_new</span><span class="p">();</span>
+    <span class="n">TCGv</span> <span class="n">t1</span> <span class="o">=</span> <span class="n">tcg_temp_new</span><span class="p">();</span>
+    <span class="n">TCGv_i32</span> <span class="n">t</span> <span class="o">=</span> <span class="n">tcg_temp_new_i32</span><span class="p">();</span>
+
+    <span class="n">tcg_gen_movi_tl</span><span class="p">(</span><span class="n">t0</span><span class="p">,</span> <span class="n">CRF_EQ</span><span class="p">);</span>
+    <span class="n">tcg_gen_movi_tl</span><span class="p">(</span><span class="n">t1</span><span class="p">,</span> <span class="n">CRF_LT</span><span class="p">);</span>
+    <span class="n">tcg_gen_movcond_tl</span><span class="p">((</span><span class="n">s</span> <span class="o">?</span> <span class="n">TCG_COND_LT</span> <span class="o">:</span> <span class="n">TCG_COND_LTU</span><span class="p">),</span>
+                       <span class="n">t0</span><span class="p">,</span> <span class="n">arg0</span><span class="p">,</span> <span class="n">arg1</span><span class="p">,</span> <span class="n">t1</span><span class="p">,</span> <span class="n">t0</span><span class="p">);</span>
+    <span class="n">tcg_gen_movi_tl</span><span class="p">(</span><span class="n">t1</span><span class="p">,</span> <span class="n">CRF_GT</span><span class="p">);</span>
+    <span class="n">tcg_gen_movcond_tl</span><span class="p">((</span><span class="n">s</span> <span class="o">?</span> <span class="n">TCG_COND_GT</span> <span class="o">:</span> <span class="n">TCG_COND_GTU</span><span class="p">),</span>
+                       <span class="n">t0</span><span class="p">,</span> <span class="n">arg0</span><span class="p">,</span> <span class="n">arg1</span><span class="p">,</span> <span class="n">t1</span><span class="p">,</span> <span class="n">t0</span><span class="p">);</span>
+
+    <span class="n">tcg_gen_trunc_tl_i32</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">t0</span><span class="p">);</span>
+    <span class="n">tcg_gen_trunc_tl_i32</span><span class="p">(</span><span class="n">cpu_crf</span><span class="p">[</span><span class="n">crf</span><span class="p">],</span> <span class="n">cpu_so</span><span class="p">);</span>
+    <span class="n">tcg_gen_or_i32</span><span class="p">(</span><span class="n">cpu_crf</span><span class="p">[</span><span class="n">crf</span><span class="p">],</span> <span class="n">cpu_crf</span><span class="p">[</span><span class="n">crf</span><span class="p">],</span> <span class="n">t</span><span class="p">);</span>
+
+    <span class="n">tcg_temp_free</span><span class="p">(</span><span class="n">t0</span><span class="p">);</span>
+    <span class="n">tcg_temp_free</span><span class="p">(</span><span class="n">t1</span><span class="p">);</span>
+    <span class="n">tcg_temp_free_i32</span><span class="p">(</span><span class="n">t</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h4 id="example-powerpc-basic-block-translation">Example PowerPC basic block translation</h4>
+
+<p>The PowerPC code here after shows 3 types of operations:</p>
+<ul>
+  <li>simple instructions: arithmetic, immediate operands (<code class="language-plaintext highlighter-rouge">lis, ori, xor</code>)</li>
+  <li>a memory write (<code class="language-plaintext highlighter-rouge">stw</code>)</li>
+  <li>a system register write (<code class="language-plaintext highlighter-rouge">mtmsr</code>)</li>
+</ul>
+
+<pre><code class="language-asm">0xfff00100:  lis    r1,1
+
+0xfff00104:  ori    r1,r1,0x409c
+
+0xfff00108:  xor    r0,r0,r0
+
+0xfff0010c:  stw    r0,4(r1)
+
+0xfff00110:  mtmsr  r0
+</code></pre>
+
+<p>The following code gives the TCG IR equivalent:</p>
+
+<pre><code class="language-asm">0xfff00100:  movi_i32    r1,$0x10000
+
+0xfff00104:  movi_i32    tmp0,$0x409c
+             or_i32      r1,r1,tmp0
+
+0xfff00108:  movi_i32    r0,$0x0
+
+0xfff0010c:  movi_i32    tmp1,$0x4
+             add_i32     tmp0,r1,tmp1
+             qemu_st_i32 r0,tmp0,beul,3
+
+0xfff00110:  movi_i32    nip,$0xfff00114
+             mov_i32     tmp0,r0
+             call        store_msr,$0,tmp0
+             movi_i32    nip,$0xfff00114
+             exit_tb     $0x0
+             set_label   $L0
+             exit_tb     $0x7f5a0caf8043
+</code></pre>
+
+<p>We notice that the memory write operation as well as the <code class="language-plaintext highlighter-rouge">MSR</code> access
+are translated into <em>strange</em> IR opcodes:</p>
+<ul>
+  <li>qemu_st_i32</li>
+  <li>call store_msr</li>
+</ul>
+
+<p>We will detail them in a blog post dedicated to TCG helpers.</p>
+
+<p>Also notice the operands of the <code class="language-plaintext highlighter-rouge">exit_tb</code> opcode. The first one is
+<code class="language-plaintext highlighter-rouge">$0x0</code> and might eventually be fixed with the <strong>absolute host
+address</strong> of the next TB to be executed.</p>
+
+<p>The last one is also a <strong>host address</strong> (<code class="language-plaintext highlighter-rouge">$0x7f5a0caf8043</code>) where code
+is directly executed by the physical CPU. In this case, it goes back
+to the QEMU translator.</p>
+
+<p>At this point however, no <em>target translated</em> code is still
+executed. We only end up with IR code which needs a final translation
+step to the <strong>host</strong> architecture.</p>
+
+
+      </section>
+      <footer>
+        
+        <p>This project is maintained by <a href="https://github.com/airbus-seclab">airbus-seclab</a></p>
+        
+        <p><small>Hosted on GitHub Pages &mdash; Theme by <a href="https://github.com/orderedlist">orderedlist</a></small></p>
+      </footer>
+    </div>
+    <script src="/qemu_blog/assets/js/scale.fix.js"></script>
+  </body>
+</html>

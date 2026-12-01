@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html><head><title>Tips for more effective fuzz testing with AFL++</title>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<link href="/feed/" rel="alternate" title="Atom Feed" type="application/atom+xml"/>
+<link href="/0xAFD1503A8C8FF42A.pgp" rel="pgpkey" type="application/pgp-keys"/>
+<link href="/css/full.css" rel="stylesheet"/>
+<main lang="en">
+<article class="single">
+<h2><a href="/blog/2025/02/05/">Tips for more effective fuzz testing with AFL++</a></h2>
+<time datetime="2025-02-05">
+    February 05, 2025
+  </time>
+<div class="print-only url">
+    nullprogram.com/blog/2025/02/05/
+  </div>
+<p>Fuzz testing is incredibly effective for mechanically discovering software
+defects, yet remains underused and neglected. Pick any program that must
+gracefully accept complex input, written <em>in any language</em>, which has not
+yet been been fuzzed, and fuzz testing usually reveals at least one bug.
+At least one program currently installed on your own computer certainly
+qualifies. Perhaps even most of them. <a href="https://danluu.com/everything-is-broken/">Everything is broken</a> and
+low-hanging fruit is everywhere. After fuzz testing ~1,000 projects <a href="/blog/2019/01/25/">over
+the past six years</a>, I’ve accumulated tips for picking that fruit.
+The checklist format has worked well in the past (<a href="/blog/2024/12/20/">1</a>, <a href="/blog/2023/01/08/">2</a>), so
+I’ll use it again. This article discusses <a href="https://aflplus.plus/">AFL++</a> on source-available
+C and C++ targets, running on glibc-based Linux distributions, currently
+the <em>indisputable</em> best fuzzing platform for C and C++.</p>
+<p>My tips complement the official, upstream documentation, so consult them,
+too:</p>
+<ul>
+<li><a href="https://afl-1.readthedocs.io/en/latest/tips.html">Performance Tips</a> on the AFL++ website</li>
+<li><a href="https://lcamtuf.coredump.cx/afl/technical_details.txt">Technical “whitepaper” for afl-fuzz</a></li>
+</ul>
+<p>Even if a program has been fuzz tested, applying the techniques in this
+article may reveal defects missed by previous fuzz testing.</p>
+<h3 id="1-configure-sanitizers-and-assertions">(1) Configure sanitizers and assertions</h3>
+<p>More assertions means more effective fuzzing, and sanitizers are a kind of
+automatically-inserted assertions. By default, fuzz with both Address
+Sanitizer (ASan) and Undefined Behavior Sanitizer (UBSan):</p>
+<pre class="highlight"><code>$ afl-gcc-fast -g3 -fsanitize=address,undefined ...
+</code></pre>
+<p>ASan’s default configuration is not ideal, and should be adjusted via the
+<code>ASAN_OPTIONS</code> environment variable. If customized at all, AFL++ requires
+at least these options:</p>
+<pre class="highlight"><code>export ASAN_OPTIONS="abort_on_error=1:halt_on_error=1:symbolize=0"
+</code></pre>
+<p>Except <code>symbolize=0</code>, <a href="/blog/2022/06/26/">this <em>ought to be</em> the ASan default</a>. When
+debugging a discovered crash, you’ll want UBSan set up the same way so
+that it behaves under in a debugger. To improve fuzzing, make ASan even
+more sensitive to defects by detecting use-after-return bugs. It slows
+fuzzing slightly, but it’s well worth the cost:</p>
+<pre class="highlight"><code>ASAN_OPTIONS+=":detect_stack_use_after_return=1"
+</code></pre>
+<p>By default ASan fills the first 4KiB of fresh allocations with a pattern,
+to help detect use-after-free bugs. That’s not nearly enough for fuzzing.
+Crank it up to completely fill virtually all allocations with a pattern:</p>
+<pre class="highlight"><code>ASAN_OPTIONS+=":max_malloc_fill_size=$((1&lt;&lt;30))"
+</code></pre>
+<p>In the default configuration, if a program allocates more than 4KiB with
+<code>malloc</code> then, say, uses <code>strlen</code> on the uninitialized memory, no bug will
+be detected. There’s almost certainly a zero somewhere after 4KiB. Until I
+noticed it, the 4KiB limit hid a number of bugs from my fuzz testing. Per
+(4), fulling filling allocations with a pattern better isolates tests when
+using persistent mode.</p>
+<p>When fuzzing C++ and linking GCC’s libstdc++, consider <code>-D_GLIBCXX_DEBUG</code>.
+ASan cannot “see” out-of-bounds accesses within a container’s capacity,
+and the extra assertions fill in the gaps. Mind that it changes the ABI,
+though fuzz testing will instantly highlight such mismatches.</p>
+<h3 id="2-prefer-the-persistent-mode">(2) Prefer the persistent mode</h3>
+<p>While AFL++ can fuzz many programs in-place without writing a single line
+of code (<code>afl-gcc</code>, <code>afl-clang</code>), prefer AFL++’s <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/instrumentation/README.persistent_mode.md">persistent mode</a>
+(<code>afl-gcc-fast</code>, <code>afl-clang-fast</code>). It’s typically an order of magnitude
+faster and worth the effort. Though it also has pitfalls (see (4), (5)). I
+keep a file on hand, <code>fuzztmpl.c</code> — the progenitor of all my fuzz testers:</p>
+<pre class="highlight"><code><span class="p">#include</span> <span class="s">&lt;unistd.h&gt;</span>
+
+__AFL_FUZZ_INIT();
+
+<span class="t">int</span> <span class="f">main</span>(<span class="t">void</span>)
+{
+    __AFL_INIT();
+    <span class="t">char</span> *src = <span class="m">0</span>;
+    <span class="t">unsigned</span> <span class="t">char</span> *buf = __AFL_FUZZ_TESTCASE_BUF;
+    <span class="k">while</span> (__AFL_LOOP(<span class="m">10000</span>)) {
+        <span class="t">int</span> len = __AFL_FUZZ_TESTCASE_LEN;
+        src = realloc(src, len);
+        memcpy(src, buf, len);
+        <span class="c">// ... send src to target ...</span>
+    }
+}
+</code></pre>
+<p>I <a href="https://vimhelp.org/insert.txt.html#%3Aread"><code>:r</code></a> this into my Vim buffer, then modify as needed. It’s a
+stripped and improved version of the official template, which itself has a
+serious flaw (see (5)). There are unstated constraints about the position
+of <code>buf</code> and <code>len</code> in the code, so if in doubt, refer to the original
+template.</p>
+<h3 id="3-include-source-files-not-header-files">(3) Include source files, not header files</h3>
+<p>We’re well into the 21st century. Nobody is compiling software on 16-bit
+machines anymore. Don’t get hung up on the one translation unit (TU) per
+source file mindset. When fuzz testing, we need at most two TUs: One TU
+for instrumented code and one TU for uninstrumented code. In most cases
+the latter takes the form of a library (libc, libstdc++, etc.) and we
+don’t need to think about it.</p>
+<p>Fuzz testing typically requires only a subset of the program. Including
+just those sources straight in the template is both effective and simple.
+In my template I put includes just <em>above</em> <code>unistd.h</code> so that the header
+isn’t visible to the sources unless they include it themselves.</p>
+<pre class="highlight"><code><span class="p">#include</span> <span class="s">"src/utils.c"</span>
+<span class="p">#include</span> <span class="s">"src/parser.c"</span>
+<span class="p">#include</span> <span class="s">&lt;unistd.h&gt;</span>
+</code></pre>
+<p>I know, if you’ve never seen this before it looks bonkers. This isn’t what
+they taught you in college. Trust me, <a href="https://en.wikipedia.org/wiki/Unity_build">this simple technique</a> will
+save you a thousand lines of build configuration. Otherwise you’ll need to
+manage different object files between fuzz testing and otherwise.</p>
+<p>Perhaps more importantly, you can now fuzz test <em>any arbitrary function</em>
+in the program, including static functions! They’re all right there in the
+same TU. You’re not limited to public-facing interfaces. Perhaps you can
+skip (7) and test against a better internal interface. It also gives you
+direct access to static variables so that you can clear/reset them between
+tests, per (4).</p>
+<p>Programs are often not designed for fuzz testing, or testing generally,
+and it may be difficult to tease apart tightly-coupled components. Many of
+the programs I’ve fuzz tested look like this. This technique lets you take
+a hacksaw to the program and substitute troublesome symbols just for fuzz
+testing without modifying a single original source line. For example, if
+the source I’m testing contains a <code>main</code> function, I can remove it:</p>
+<pre class="highlight"><code><span class="p">#define</span> <span class="f">main</span> oldmain
+<span class="p">#  include</span> <span class="s">"src/utils.c"</span>
+<span class="p">#  include</span> <span class="s">"src/parser.c"</span>
+<span class="p">#undef</span> main
+<span class="p">#include</span> <span class="s">&lt;unistd.h&gt;</span>
+</code></pre>
+<p>Sure, better to improve the program so that such hacks are unnecessary,
+but most cases I’m fuzz testing as part of a drive-by review of some open
+source project. It allows me to quickly discover defects in the original,
+unmodified program, and produces simpler bug reports like, “Compile with
+ASan, open this 50-byte file, and then the program will crash.”</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h3 id="8-configure-the-target-for-smaller-buffers">(8) Configure the target for smaller buffers</h3>
+<p>A common sight in <a href="http://catb.org/jargon/html/C/C-Programmers-Disease.html">diseased programs</a> are “generous” fixed buffer
+sizes:</p>
+<pre class="highlight"><code><span class="p">#define</span> <span class="f">MY_MAX_BUFFER_LENGTH</span> <span class="m">65536</span>
+
+<span class="t">void</span> <span class="f">example</span>(...)
+{
+    <span class="t">char</span> path[PATH_MAX];  <span class="c">// typically 4,096</span>
+    <span class="t">char</span> buf[MY_MAX_BUFFER_LENGTH];
+    <span class="c">// ...</span>
+}
+</code></pre>
+<p>These huge buffers tend to hide bugs. Turn those stones over! It takes a
+lot of fuzzing time to max them out and excite the unhappy paths — or the
+super-unhappy paths, overflows. Better if the fuzz test can reach worst
+case conditions quickly and explore the execution paths out of it.</p>
+<p>So when you see these, cut them way down, possibly using (3). Change 65536
+to, say, 16 and see what happens. If fuzzing finds a crash on the short
+buffer, typically extending the input to crash on the original buffer size
+is straightforward, e.g. repeat one of the bytes even more than it already
+repeats.</p>
+<h3 id="conclusion-and-samples">Conclusion and samples</h3>
+<p>Hopefully something here will help you catch a defect that would have
+otherwise gone unnoticed. Even better, perhaps awareness of these fuzzing
+techniques will prevent the bug in the first place. Thanks to my template,
+some solid tooling, and the know-how in this article, I can whip up a fuzz
+test in a couple of minutes. But that ease means I discard it as just as
+casually, and so I don’t take time to capture and catalog most. If you’d
+like to see some samples, <a href="https://web.archive.org/web/20260630141357/https://old.reddit.com/r/C_Programming/comments/15wouat/i_need_to_fuzz_my_program_but_i_have_never_done/jx2ld4a/">I do have an old, short list</a>. Perhaps
+after another kiloproject of fuzz testing I’ll pick up more techniques.</p>
+<ul class="tags">
+<li><a href="/tags/c/">c</a></li>
+<li><a href="/tags/cpp/">cpp</a></li>
+<li><a href="/tags/tutorial/">tutorial</a></li>
+</ul>
+<ol class="references print-only"></ol>
+<div class="no-print comments">
+<p>Have a comment on this article? Start a discussion in my
+    <a href="https://lists.sr.ht/~skeeto/public-inbox">public inbox</a>
+    by sending an email to
+    <a href="mailto:~skeeto/public-inbox@lists.sr.ht?Subject=Re%3A%20Tips%20for%20more%20effective%20fuzz%20testing%20with%20AFL++">
+        ~skeeto/public-inbox@lists.sr.ht
+    </a>
+<span class="etiquette">
+    [<a href="https://man.sr.ht/lists.sr.ht/etiquette.md">mailing list etiquette</a>]
+    </span>,
+    or see
+    <a href="https://lists.sr.ht/~skeeto/public-inbox?search=Tips+for+more+effective+fuzz+testing+with+AFL%2B%2B">existing discussions</a>.
+    </p>
+</div>
+<nav class="no-print">
+<div class="prev">
+<span class="marker">«</span>
+<a href="/blog/2025/01/19/">
+        Examples of quick hash tables and dynamic arrays in C
+      </a>
+</div>
+<div class="next">
+<span class="marker">»</span>
+<a href="/blog/2025/02/17/">
+        Meet the new xxd for w64devkit: rexxd
+      </a>
+</div>
+</nav>
+</article>
+</main>
+<header>
+<div class="container">
+<div class="portrait identity"></div>
+<h1 class="site-title identity"><a href="/">null program</a></h1>
+<h2 class="full-name identity">Chris Wellons</h2>
+<address class="identity">
+<div><a href="mailto:wellons@nullprogram.com" id="email">wellons@nullprogram.com</a> (<a href="/0xAFD1503A8C8FF42A.pgp" rel="publickey" type="application/pgp-keys">PGP</a>)</div>
+<div><a href="mailto:~skeeto/public-inbox@lists.sr.ht" id="public-inbox">~skeeto/public-inbox@lists.sr.ht</a> (<a href="https://lists.sr.ht/~skeeto/public-inbox">view</a>)</div>
+</address>
+<nav>
+<ul>
+<li class="nav index"><a href="/index/">Index</a></li>
+<li class="nav tags"><a href="/tags/">Tags</a></li>
+<li class="nav feed"><a href="/feed/">Feed</a></li>
+<li class="nav about"><a href="/about/">About</a></li>
+<li class="nav tools"><a href="/tools/">Tools</a></li>
+<li class="nav toys"><a href="/toys/">Toys</a></li>
+<li class="nav github"><a href="https://github.com/skeeto">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<footer>
+<p>
+    All information on this blog, unless otherwise noted, is
+    hereby released into the public domain, with no rights
+    reserved.
+  </p>
+</footer>
+</head></html>

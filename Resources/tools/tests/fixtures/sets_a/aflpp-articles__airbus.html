@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta content="IE=edge" http-equiv="X-UA-Compatible"/>
+<meta content="width=device-width,maximum-scale=2" name="viewport"/>
+<link href="/AFLplusplus-blogpost/assets/css/style.css?v=7b23eaa5966a21f6103fc08ce82a3588fc611476" media="screen" rel="stylesheet" type="text/css"/>
+<!-- Begin Jekyll SEO tag v2.8.0 -->
+<title>Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing | Blogpost about optimizing binary-only fuzzing with AFL++</title>
+<meta content="Jekyll v3.9.3" name="generator"/>
+<meta content="Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing" property="og:title"/>
+<meta content="en_US" property="og:locale"/>
+<meta content="Blogpost about optimizing binary-only fuzzing with AFL++" name="description"/>
+<meta content="Blogpost about optimizing binary-only fuzzing with AFL++" property="og:description"/>
+<link href="https://airbus-seclab.github.io/AFLplusplus-blogpost/" rel="canonical"/>
+<meta content="https://airbus-seclab.github.io/AFLplusplus-blogpost/" property="og:url"/>
+<meta content="Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing" property="og:site_name"/>
+<meta content="website" property="og:type"/>
+<meta content="summary" name="twitter:card"/>
+<meta content="Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing" property="twitter:title"/>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","description":"Blogpost about optimizing binary-only fuzzing with AFL++","headline":"Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing","name":"Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing","url":"https://airbus-seclab.github.io/AFLplusplus-blogpost/"}</script>
+<!-- End Jekyll SEO tag -->
+<!-- start custom head snippets, customize with your own _includes/head-custom.html file -->
+<!-- Setup Google Analytics -->
+<!-- You can set your favicon here -->
+<!-- link rel="shortcut icon" type="image/x-icon" href="/AFLplusplus-blogpost/favicon.ico" -->
+<!-- end custom head snippets -->
+</head>
+<body>
+<!-- HEADER -->
+<div class="outer" id="header_wrap">
+<header class="inner">
+<a href="https://github.com/airbus-seclab/AFLplusplus-blogpost" id="forkme_banner">View on GitHub</a>
+<h1 id="project_title">Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing</h1>
+<h2 id="project_tagline">Blogpost about optimizing binary-only fuzzing with AFL++</h2>
+</header>
+</div>
+<!-- MAIN CONTENT -->
+<div class="outer" id="main_content_wrap">
+<section class="inner" id="main_content">
+<h1 id="advanced-binary-fuzzing-using-afl-qemu-and-libprotobuf-a-practical-case-of-grammar-aware-in-memory-persistent-fuzzing">Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing</h1>
+<p>Imagine you identified a function that may be vulnerable in a binary for which
+you do <strong>not have the source code</strong>. To help you identify vulnerabilities, you
+want to <strong>fuzz it with the most relevant AFL++ configuration possible</strong>.
+However, as implementing such tooling in practice is not trivial, we decided to
+summarize our experience and approach in a blog post to help future endeavors.</p>
+<p>This blog post describes how to <strong>benefit from advanced features</strong> of AFL++-QEMU
+to start grammar-aware in-memory persistent fuzzing on <strong>a practical case</strong> step
+by step. We provide all scripts and data (as well as an ELF target) to follow
+along as you read this post by experimenting on your own. Though encouraged, it
+is entirely optional; you can also enjoy this post by simply reading through,
+and we hope you’ll still learn from it!</p>
+
+
+
+
+
+
+<p><img alt="Illustrated command line" src="/AFLplusplus-blogpost/img/basic-fuzzing.png"/></p>
+<p>With QEMU mode, different aspects are configurable to optimize fuzzing
+performance and coverage.
+The <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/qemu_mode/README.md">official documentation</a>
+describes all the features available. Among them:</p>
+<ul>
+<li>Instrumentation and coverage:
+    <ul>
+<li><code class="language-plaintext highlighter-rouge">AFL_INST_LIBS</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_QEMU_INST_RANGES</code></li>
+</ul>
+</li>
+<li>Mutations:
+    <ul>
+<li><code class="language-plaintext highlighter-rouge">AFL_CUSTOM_MUTATOR_LIBRARY</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_CUSTOM_MUTATOR_ONLY</code></li>
+</ul>
+</li>
+<li>Execution:
+    <ul>
+<li><code class="language-plaintext highlighter-rouge">AFL_ENTRYPOINT</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_QEMU_PERSISTENT_ADDR</code>/<code class="language-plaintext highlighter-rouge">AFL_QEMU_PERSISTENT_ADDR_RET</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_QEMU_PERSISTENT_HOOK</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_DISABLE_TRIM</code></li>
+<li><code class="language-plaintext highlighter-rouge">AFL_DEBUG</code>/<code class="language-plaintext highlighter-rouge">AFL_DEBUG_CHILD</code>.</li>
+</ul>
+</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<p>Though some tools (such as <a href="https://github.com/ex0dus-0x/fuzzable">fuzzable</a>)
+exist to help with some of these steps, they most often remain a required,
+tedious, and manual part of fuzzing binary targets.</p>
+<p>Since our example is straightforward, it should not take you too long to find
+the vulnerable code, the call trace, and to <strong>identify the function of
+interest</strong>: <code class="language-plaintext highlighter-rouge">parse_cert_buf</code>.</p>
+<pre><code class="language-asm">00000000000013d4 &lt;parse_cert_buf&gt;:
+    13d4: 55                    push   rbp
+    13d5: 48 89 e5              mov    rbp,rsp
+    13d8: 53                    push   rbx
+    13d9: 48 83 ec 68           sub    rsp,0x68
+...
+    1473: 48 89 d6              mov    rsi,rdx
+    1476: 48 89 c7              mov    rdi,rax
+    1479: e8 92 fc ff ff        call   1110 &lt;strcpy@plt&gt;
+...
+    14d9: b8 00 00 00 00        mov    eax,0x0
+    14de: 48 8b 5d f8           mov    rbx,QWORD PTR [rbp-0x8]
+    14e2: c9                    leave
+    14e3: c3                    ret
+</code></pre>
+<p><strong>Note:</strong> The addresses you obtain might change depending on your compiler, its
+version, the options used etc. As long as they are consistent, don’t worry about
+it!</p>
+
+<h2 id="corpus">Corpus</h2>
+<h3 id="collecting-inputs">Collecting inputs</h3>
+<p>Before anything, we need to collect sample input files to build a corpus.
+Indeed, the <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_in_depth.md#a-collecting-inputs">AFL++ documentation</a>
+states that:</p>
+<blockquote>
+<p>To operate correctly, the fuzzer requires one or more starting files that
+contain a good example of the input data normally expected by the targeted
+application.</p>
+</blockquote>
+<p>In our case, since the target parses certificates, we simply generate one using
+openssl:</p>
+<div class="language-sh highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$ </span>openssl req <span class="nt">-nodes</span> <span class="nt">-new</span> <span class="nt">-x509</span> <span class="nt">-keyout</span> key.pem <span class="nt">-out</span> cert.pem
+</code></pre></div></div>
+<p>To make things simpler, we already provide one in the <a href="https://github.com/airbus-seclab/AFLplusplus-blogpost/tree/main/step0/corpus">corpus</a>
+folder.</p>
+
+
+
+
+
+
+<h2 id="instrumentation">Instrumentation</h2>
+<p>AFL++ is a “coverage-guided” fuzzer, meaning that the mutation strategy takes
+code coverage of previous executions into account to generate new inputs. To
+build coverage information, AFL++-QEMU needs to know which basic blocks have
+been reached. This is achieved by instrumenting each basic block to track when
+it is hit.</p>
+<h3 id="default-setup-step0">Default setup (<a href="https://github.com/airbus-seclab/AFLplusplus-blogpost/tree/main/step0">step0</a>)</h3>
+<p>By launching AFL++-QEMU by default, as in the <a href="https://github.com/airbus-seclab/AFLplusplus-blogpost/tree/main/step0">step0</a>, <strong>all the basic
+blocks of the target</strong> are instrumented, and shared libraries are <strong>not</strong>
+included in the instrumentation.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h3 id="impact-on-performance">Impact on performance</h3>
+<p>Running the fuzzer lets us see the avantage of adjusting the <code class="language-plaintext highlighter-rouge">AFL_ENTRYPOINT</code>:</p>
+<ul>
+<li>
+<p>with the default <code class="language-plaintext highlighter-rouge">AFL_ENTRYPOINT</code>:</p>
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>exec speed : 18.24/sec (zzzz...)
+</code></pre></div> </div>
+</li>
+<li>
+<p>after having adjusted the <code class="language-plaintext highlighter-rouge">AFL_ENTRYPOINT</code> (in order to skip the <code class="language-plaintext highlighter-rouge">init</code>
+phase):</p>
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>exec speed : 1038/sec
+</code></pre></div> </div>
+</li>
+</ul>
+<p>This illustrates that <strong>the choice of <code class="language-plaintext highlighter-rouge">AFL_ENTRYPOINT</code> is crucial</strong> for the
+maximization of the number of tests per second the fuzzer can execute.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h3 id="multi-device-setup">Multi-device setup</h3>
+<p>For larger fuzzing campaigns, you may use several hosts, each running multiple
+fuzzer processes. This setup is actually fairly simple, and is well covered in
+the <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_in_depth.md#d-using-multiple-machines-for-fuzzing">official documentation</a>.
+For the sake of simplicity and reproducibility, we did not use multiple machines
+in the context of this post.</p>
+<h3 id="applied-to-our-example-3">Applied to our example</h3>
+<p>From the start of this blogpost, the input format and target function changed.
+You can find a summary of these changes in the following table:</p>
+<table>
+<thead>
+<tr>
+<th>Configuration</th>
+<th>Targeted function</th>
+<th>Expected input format</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default entrypoint</td>
+<td><code class="language-plaintext highlighter-rouge">main()</code></td>
+<td><code class="language-plaintext highlighter-rouge">base64(ASN.1)</code></td>
+</tr>
+<tr>
+<td>Custom entrypoint</td>
+<td><code class="language-plaintext highlighter-rouge">main()</code></td>
+<td><code class="language-plaintext highlighter-rouge">base64(ASN.1)</code></td>
+</tr>
+<tr>
+<td>In-memory fuzzing</td>
+<td><code class="language-plaintext highlighter-rouge">parse_cert_buf()</code></td>
+<td><code class="language-plaintext highlighter-rouge">ASN.1 / DER</code></td>
+</tr>
+<tr>
+<td>Custom mutator</td>
+<td><code class="language-plaintext highlighter-rouge">parse_cert_buf()</code></td>
+<td><code class="language-plaintext highlighter-rouge">protobuf</code>-&gt;<code class="language-plaintext highlighter-rouge">ASN.1</code></td>
+</tr>
+</tbody>
+</table>
+<p>In this step, we run an instance with our custom mutator, and several instances
+without this mutator. Thus, we need one corpus in ASN.1 (<code class="language-plaintext highlighter-rouge">corpus_unique</code>), and
+one in protobuf (<code class="language-plaintext highlighter-rouge">corpus_protobuf_unique</code>), with separate output directories.</p>
+
+
+
+<h3 id="monitoring-a-campaign">Monitoring a campaign</h3>
+<p>AFL++ provides the following tools to monitor running instances’ status:</p>
+<ul>
+<li>
+<p><code class="language-plaintext highlighter-rouge">afl-whatsup</code>, which shows the status of instances of the fuzzer running in
+the background:</p>
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$ </span>afl-whatsup <span class="nt">-s</span> output
+Summary stats
+<span class="o">=============</span>
+       Fuzzers alive : 4
+      Total run <span class="nb">time</span> : 4 minutes, 0 seconds
+         Total execs : 1 millions, 849 thousands
+    Cumulative speed : 30829 execs/sec
+       Average speed : 7707 execs/sec
+       Pending items : 0 faves, 0 total
+  Pending per fuzzer : 0 faves, 0 total <span class="o">(</span>on average<span class="o">)</span>
+       Crashes saved : 3
+Cycles without finds : 204/26/1066/264
+  Time without finds : 1 minutes, 26 seconds
+</code></pre></div> </div>
+</li>
+<li>
+<p><code class="language-plaintext highlighter-rouge">afl-plot</code>, which can plot the evolution of a specific instance’s metrics over
+time:</p>
+<div class="language-bash highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$ </span>afl-plot output/afl-main /tmp/plot
+</code></pre></div> </div>
+<p><img alt="Example afl-plot output" src="/AFLplusplus-blogpost/img/afl-plot.png"/></p>
+</li>
+</ul>
+<h3 id="measuring-coverage">Measuring coverage</h3>
+
+
+
+
+
+
+
+
+
+
+
+
+<h2 id="bibliography">Bibliography</h2>
+<h3 id="tools">Tools</h3>
+<ul>
+<li>AFL++ - <a href="https://github.com/AFLplusplus/AFLplusplus">https://github.com/AFLplusplus/AFLplusplus</a></li>
+<li>QEMU - <a href="https://gitlab.com/qemu-project/qemu">https://gitlab.com/qemu-project/qemu</a></li>
+<li>Grammar Mutator, AFL++ grammar-based custom mutator - <a href="https://github.com/AFLplusplus/Grammar-Mutator">https://github.com/AFLplusplus/Grammar-Mutator</a></li>
+<li>Nautilus, grammar-based fuzzer with AFL-QEMU support - <a href="https://github.com/nautilus-fuzz/nautilus">https://github.com/nautilus-fuzz/nautilus</a></li>
+<li>AFL++ protobuf mutator skeleton - <a href="https://github.com/P1umer/AFLplusplus-protobuf-mutator">https://github.com/P1umer/AFLplusplus-protobuf-mutator</a></li>
+</ul>
+<h3 id="papers">Papers</h3>
+<ul>
+<li>AFL++ documentation - <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_in_depth.md">https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_in_depth.md</a></li>
+<li>AFL++ documentation on binary-only fuzzing - <a href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_binary-only_targets.md">https://github.com/AFLplusplus/AFLplusplus/blob/stable/docs/fuzzing_binary-only_targets.md</a></li>
+<li>Series of posts about QEMU internals - <a href="https://airbus-seclab.github.io/qemu_blog">https://airbus-seclab.github.io/qemu_blog</a></li>
+<li>Seed Selection for Successful Fuzzing - <a href="https://hexhive.epfl.ch/publications/files/21ISSTA2.pdf">https://hexhive.epfl.ch/publications/files/21ISSTA2.pdf</a></li>
+<li>Fuzz Testing: Choosing a Seed File for AFL - <a href="https://medium.com/fuzzstation/fuzz-testing-choosing-a-seed-file-for-afl-fee4a09753c2">https://medium.com/fuzzstation/fuzz-testing-choosing-a-seed-file-for-afl-fee4a09753c2</a></li>
+<li>What Applications Should Be Fuzz Tested? - <a href="https://medium.com/fuzzstation/what-applications-should-be-fuzz-tested-e83c77aec84a">https://medium.com/fuzzstation/what-applications-should-be-fuzz-tested-e83c77aec84a</a></li>
+<li>Preparing an Application for AFL-Fuzz - <a href="https://medium.com/fuzzstation/preparing-an-application-for-afl-fuzz-a2a838c949cb">https://medium.com/fuzzstation/preparing-an-application-for-afl-fuzz-a2a838c949cb</a></li>
+<li>AFL Mutation Graph tool - <a href="https://github.com/adrianherrera/afl-mutation-graph">https://github.com/adrianherrera/afl-mutation-graph</a></li>
+<li>The Fuzzing Book: Greybox Fuzzing - <a href="https://www.fuzzingbook.org/html/GreyboxFuzzer.html">https://www.fuzzingbook.org/html/GreyboxFuzzer.html</a></li>
+<li>AFL++: Combining Incremental Steps of Fuzzing Research, a great explanation of AFL++ concepts (e.g. the fork server) - <a href="https://www.usenix.org/system/files/woot20-paper-fioraldi.pdf">https://www.usenix.org/system/files/woot20-paper-fioraldi.pdf</a></li>
+<li>How Fuzzing with QEMU (and AFL) Works - <a href="https://galtashma.com/posts/how-fuzzing-with-qemu-and-afl-work">https://galtashma.com/posts/how-fuzzing-with-qemu-and-afl-work</a></li>
+</ul>
+</section>
+</div>
+<!-- FOOTER  -->
+<div class="outer" id="footer_wrap">
+<footer class="inner">
+<p class="copyright">Advanced binary fuzzing using AFL++-QEMU and libprotobuf: a practical case of grammar-aware in-memory persistent fuzzing maintained by <a href="https://github.com/airbus-seclab">airbus-seclab</a></p>
+<p>Published with <a href="https://pages.github.com">GitHub Pages</a></p>
+</footer>
+</div>
+</body>
+</html>

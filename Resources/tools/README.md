@@ -11,7 +11,20 @@ output under `Resources/docs`):
   Splits by the epub's ncx (anchor-split for books whose spine does not line up
   with chapters), re-fences code, strips running headers, keeps tables/figures.
 - `pdf_build.sh`: pdf -> per-chapter text
-  (`sh -c "$(cat pdf_build.sh)" pdf <src.pdf> <out-dir> "" book`).
+  (`sh -c "$(cat pdf_build.sh)" pdf <src.pdf> <out-dir> "" book`). In book
+  mode it hands the chapter map to `pdf2md.py` (when python3 and mutool are
+  there) and the chapters come out as markdown (`NNN Title.md`, figures in
+  `media/`); spec mode (the std/* clause splits) still writes `.txt`.
+- `pdf2md.py` (+ `pdf_extract.js`, run by `mutool run`): PDF -> markdown from
+  the PDF's geometry: running heads/folios, contents pages, two columns,
+  footnotes, hyphenation, figures, tables and listings. `pdf2md.py book
+  <pdf> <out-dir> [--chapters map.tsv]`, `pdf2md.py page <pdf> --title T
+  [--chapter T] [--first N --last M]`, `pdf2md.py pages [--only S] [--out D]`
+  rebuilds every PDF-derived `.webcache` page listed in `pdf_pages.tsv`
+  (sources cached in `~/.cache/nvim/docs-html/pdf/`, never in the repo).
+- `mdbook_src_build.py <repo> <Resources/docs/rust/name>`: an mdBook's src/
+  for the viewer (fence flags, hidden `# ` lines, `{#id}`, `.html` links,
+  headings).
   Splits by the outline using the printed table-of-contents shape (Parts,
   chapters, appendices), emits front matter before the first bookmark. The
   config also runs it (without the `book` mode) for the downloaded PDF specs.

@@ -19,7 +19,17 @@ end
 local EXCLUDE = {
 	".git", "node_modules", "target", "build", "dist", "out", "bin", "obj",
 	"vendor", "third_party", "testdata", "corpus", ".venv", "venv", "__pycache__",
+	-- what src_prepare.py adds to a tree (kernel O= dir, clangd's index, the
+	-- databases), and JSON that is data rather than declarations
+	".build", ".cache", "compile_commands.json", "rust-project.json", ".src_prepare.json",
+	"package-lock.json", "*.min.js",
 }
+-- Universal Ctags languages. Make/Kconfig/Asm/DTS cover the kernel's and
+-- QEMU's build files, entry code and device trees; QEMU's QAPI schemas are
+-- read as JSON. Bump TAGS_VERSION when this list changes: a tree indexed
+-- with another list is re-indexed on its next open.
+local LANGS = "C,C++,C#,Python,Go,Rust,Java,JavaScript,TypeScript,Lua,Ruby,Sh,Make,Kconfig,Asm,DTS,Yaml,JSON"
+local TAGS_VERSION = "2 " .. LANGS
 
 -- cwd = repo root, so ctags writes "." -relative paths; the tag file lives at
 -- the root and Neovim resolves those against it ('tagrelative'). `excl` adds
@@ -27,9 +37,7 @@ local EXCLUDE = {
 local function ctags_argv(tagfile, excl)
 	local uni = is_universal()
 	local extra = uni and "--extras=+q" or "--extra=+q" -- Exuberant uses the singular flag
-	local langs = uni
-		and "C,C++,C#,Python,Go,Rust,Java,JavaScript,TypeScript,Lua,Ruby,Sh"
-		or "C,C++,C#,Python,Go,Java,JavaScript,Lua,Ruby,Sh"
+	local langs = uni and LANGS or "C,C++,C#,Python,Go,Java,JavaScript,Lua,Ruby,Sh"
 	local argv = { "ctags", extra, "--fields=+n", "--languages=" .. langs, "--sort=yes" }
 	for _, p in ipairs(EXCLUDE) do
 		argv[#argv + 1] = "--exclude=" .. p
@@ -41,24 +49,21 @@ local function ctags_argv(tagfile, excl)
 	return argv
 end
 
--- 'tags' is global-local; set it buffer-local for files under this repo, and
--- give those buffers an instant, index-free `gd` (ripgrep for the symbol's
--- definition) that works before ctags finishes. <C-]> uses ctags once ready.
--- `restore_fn` (when source was entered from a doc via gs) also binds `D` in
--- every source buffer, so the reader can jump straight back to the doc they
--- came from without hunting for the docs window or :q-ing out.
+-- 'tags' is global-local; set it buffer-local for files under this repo.
+-- gd / gr / hover / symbols in these buffers come from config.src_lsp (the
+-- tree's language server when it is ready, else this tag file, else
+-- ripgrep), which also makes them read-only. `restore_fn` (when source was
+-- entered from a doc via gs) also binds ctrl-g in every source buffer, so the
+-- reader can jump straight back to the doc they came from without hunting
+-- for the docs window or :q-ing out.
 local function scope_tags(dir, tagfile, restore_fn)
 	vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
 		group = vim.api.nvim_create_augroup("SrcTags:" .. dir, { clear = true }),
 		pattern = dir .. "/*",
 		callback = function(ev)
 			vim.bo[ev.buf].tags = tagfile
-			vim.keymap.set("n", "gd", function()
-				local w = vim.fn.expand("<cword>")
-				fzf().grep({ cwd = dir, no_esc = true, search = "\\b" .. w .. "\\s*\\(", prompt = "def " .. w .. "> " })
-			end, { buffer = ev.buf, silent = true, desc = "src: definitions (ripgrep)" })
 			if restore_fn then
-				vim.keymap.set("n", "D", function() vim.schedule(restore_fn) end,
+				vim.keymap.set("n", "<C-g>", function() vim.schedule(restore_fn) end,
 					{ buffer = ev.buf, silent = true, desc = "src: back to documentation" })
 			end
 		end,
@@ -125,6 +130,7 @@ local function build_tags(dir, excl, cb)
 			-- <C-]> then searches silently. Drop the partial so the next gs retries.
 			if res.code == 0 and vim.fn.filereadable(tmp) == 1 then
 				vim.uv.fs_rename(tmp, tagfile)
+				pcall(vim.fn.writefile, { TAGS_VERSION }, tagfile .. ".version")
 				cb(tagfile)
 			else
 				pcall(vim.fn.delete, tmp)
@@ -226,16 +232,88 @@ function M.open(name, url, restore_fn, excl, ref, sub, sparse)
 		return vim.notify("git and ctags are needed for source exploration", vim.log.levels.WARN)
 	end
 	local win = vim.api.nvim_get_current_win()
+	-- Entered from a menu (the version picker's "Explore source", :Src)
+	-- rather than from a page: ctrl-g / :q go back to that menu instead.
+	restore_fn = restore_fn or M._back_to_menu(win)
 	ensure_clone(name, url, function(dir)
-		local tagfile = dir .. "/.srctags"
 		-- (ref is consumed by ensure_clone; the tree on disk is already at it)
-		open_picker(win, dir, tagfile, restore_fn)
-		if vim.fn.filereadable(tagfile) == 0 then
-			build_tags(dir, excl, function()
-				vim.notify("ctags index ready: " .. vim.fs.basename(dir))
-			end)
-		end
+		open_picker(win, dir, dir .. "/.srctags", restore_fn)
+		M._index(name, dir, excl)
 	end, ref, sub, sparse)
 end
+
+-- A restore function for source entered from a picker: put back the buffer
+-- the window showed, then reopen the picker that launched Explore source
+-- (fzf-lua's resume data, snapshotted now, before the files picker below
+-- replaces it), with its query.
+function M._back_to_menu(win)
+	local prev = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) or nil
+	local snap
+	local ok, cfg = pcall(require, "fzf-lua.config")
+	if ok and type(cfg.__resume_data) == "table" and cfg.__resume_data.contents then
+		snap = {}
+		for k, v in pairs(cfg.__resume_data) do
+			snap[k] = v
+		end
+	end
+	return function()
+		if prev and vim.api.nvim_buf_is_valid(prev) and vim.api.nvim_win_is_valid(win) then
+			pcall(vim.api.nvim_win_set_buf, win, prev)
+		end
+		if snap then
+			-- Not fzf-lua's resume(): that first un-hides the files picker
+			-- (hidden, not closed, after its last selection); starting the
+			-- menu afresh from its saved contents and options discards it.
+			cfg.__resume_data = snap
+			pcall(function()
+				local o = snap.opts
+				local q = o.__call_opts and o.__call_opts.query
+				if q and #q > 0 then
+					o.query = q
+				end
+				require("fzf-lua.core").fzf_wrap(snap.contents, o)
+			end)
+		end
+	end
+end
+
+-- What follows a clone, picker or not: the ctags index (when missing or
+-- built with another language list) and, in the background, the compile
+-- database / server setup for the tree's language servers
+-- (Resources/tools/src_prepare.py; skipped when this commit was already
+-- prepared). cb(tagfile) once the index is in place.
+function M._index(name, dir, excl, cb)
+	if M.tags_stale(dir) then
+		build_tags(dir, excl, function(tagfile)
+			vim.notify("ctags index ready: " .. vim.fs.basename(dir))
+			if cb then
+				cb(tagfile)
+			end
+		end)
+	elseif cb then
+		cb(dir .. "/.srctags")
+	end
+	require("config.src_lsp").prepare(name:match("^[^/]+"), dir)
+end
+
+-- True when the tree has no tag file, or one built with another language
+-- list (TAGS_VERSION).
+function M.tags_stale(dir)
+	local tagfile = dir .. "/.srctags"
+	if vim.fn.filereadable(tagfile) == 0 then
+		return true
+	end
+	if not is_universal() then
+		return false
+	end
+	local ok, v = pcall(vim.fn.readfile, tagfile .. ".version")
+	return not (ok and v[1] == TAGS_VERSION)
+end
+
+-- For tests and tools: clone a tree exactly as Explore source does, and the
+-- ctags builder (cb(tagfile) once the index is in place).
+M._ensure_clone = ensure_clone
+M._build_tags = build_tags
+M.data_root = data_root
 
 return M

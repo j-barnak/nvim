@@ -81,8 +81,10 @@ while IFS=$'\t' read -r title tail; do
 done <<< "$ROWS"
 
 # Research papers referenced by the docs (Context > Research Papers). Each is a
-# PDF frozen to text (pdftotext), listed indented under the Research Papers node.
-# The Nyx paper shares its cache with the Nyx provider (same URL). Needs pdftotext.
+# PDF converted to markdown (pdf2md.py: headings, footnotes, listings, both
+# columns in reading order), listed indented under the Research Papers node.
+# The Nyx paper shares its cache with the Nyx provider (same URL). Needs mutool.
+# A rebuild of the papers alone: pdf2md.py pages --only nyx-fuzz.com
 PAPERS=$(cat <<'PAP'
     kAFL: Hardware-Assisted Feedback Fuzzing for OS Kernels (2017)	https://nyx-fuzz.com/papers/kafl.pdf
     REDQUEEN: Fuzzing with Input-to-State Correspondence (2019)	https://nyx-fuzz.com/papers/redqueen.pdf
@@ -101,7 +103,7 @@ while IFS=$'\t' read -r title url; do
     tmp=$(mktemp --suffix=.pdf)
     if curl -fsSL --max-time 60 "$url" -o "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
       t=$(printf '%s' "$title" | sed 's/^ *//')
-      { printf '# %s\n\n' "$t"; pdftotext -layout -nopgbrk "$tmp" - 2>/dev/null; } > "$cf"
+      python3 "$CFG/Resources/tools/pdf2md.py" page "$tmp" --title "$t" --url "$url" > "$cf"
     fi
     rm -f "$tmp"
   fi

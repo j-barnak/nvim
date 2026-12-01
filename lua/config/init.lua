@@ -18,9 +18,33 @@ end, {
 -- The same stub for the module's other commands, so :DocsGrep / :DocsFile /
 -- :DocsRust work in a fresh session before :Docs has ever been run (the module
 -- defines the real commands over these when it loads).
-for _, name in ipairs({ "DocsGrep", "DocsFile", "DocsRust", "DocsRoot" }) do
-	vim.api.nvim_create_user_command(name, function()
+for _, name in ipairs({ "DocsGrep", "DocsFile", "DocsSymbol", "DocsUpdate", "DocsCheck", "DocsReport", "DocsRust", "DocsRoot" }) do
+	vim.api.nvim_create_user_command(name, function(o)
 		require("config.docs")
-		vim.cmd[name]()
-	end, { desc = "Browse documentation (" .. name .. ")" })
+		vim.cmd({ cmd = name, args = o.fargs, bang = o.bang })
+	end, { nargs = "*", bang = true, desc = "Browse documentation (" .. name .. ")" })
 end
+-- :KernelCompileDb [arches|cancel]: an every-file compile_commands.json for
+-- the current buffer's kernel tree (Resources/tools/kernel_cdb.py, run in the
+-- background); lua/config/src_lsp.lua has the rules for an existing database.
+vim.api.nvim_create_user_command("KernelCompileDb", function(o)
+	require("config.src_lsp").kernel_cdb_cmd(o.fargs)
+end, {
+	nargs = "*",
+	desc = "Kernel tree: compile_commands.json covering every file (all arches)",
+	complete = function()
+		return { "cancel", "x86_64", "arm64", "riscv", "arm", "powerpc", "s390", "loongarch", "mips" }
+	end,
+})
+-- :DocsLsp on|off|status: the in-process docs language server for your own
+-- code (lua/config/docs_ls.lua). Off on every start; the module loads only
+-- when this runs.
+vim.api.nvim_create_user_command("DocsLsp", function(o)
+	require("config.docs_ls").command(o.fargs)
+end, {
+	nargs = "?",
+	desc = "Docs language server: on | off | status",
+	complete = function()
+		return { "on", "off", "status", "rebuild" }
+	end,
+})

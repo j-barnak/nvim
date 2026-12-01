@@ -41,7 +41,11 @@ function M.find_cmd(dir, args)
 	local i = 1
 	while i <= #toks do
 		local t, v = toks[i], toks[i + 1]
-		if (t == "-e" or t == "--extension") and v then
+		if t == "--no-ignore" or t == "--hidden" then
+			-- fd-only switches; find already ignores no ignore-files, and its
+			-- dot-entry pruning is kept (docs trees keep nothing in dot-dirs).
+			i = i - 1
+		elseif (t == "-e" or t == "--extension") and v then
 			names[#names + 1] = "-name " .. M.shq("*." .. v)
 		elseif t == "--exclude" and v then
 			prunes[#prunes + 1] = "-name " .. M.shq(v) .. " -prune"

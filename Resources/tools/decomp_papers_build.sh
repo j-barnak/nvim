@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Replace the decompilation-wiki "(Paper)" citation stubs with the actual paper
-# text (pdftotext), keeping the citation as a header. Paywalled/unreachable
+# text (pdf2md.py, stub mode; every paper has a row in pdf_pages.tsv), keeping the citation as a header. Paywalled/unreachable
 # papers keep their stub. Idempotent-ish: only rewrites when it extracts >800
 # chars of real text.
 set -u
@@ -53,15 +53,19 @@ while IFS=$'\t' read -r title url; do
   if [ ! -s "$f" ] || [ "$(head -c4 "$f")" != "%PDF" ]; then
     echo "KEEP-STUB (fetch/notpdf): $title  <$pdf>" >&2; kept=$((kept+1)); sleep 1; continue
   fi
-  txt=$(pdftotext -nopgbrk "$f" - 2>/dev/null)
+  txt=$(pdftotext -nopgbrk "$f" - 2>/dev/null)   # only to test that the PDF has text
   if [ "$(printf '%s' "$txt" | wc -c)" -lt 800 ]; then
     echo "KEEP-STUB (short extract): $title" >&2; kept=$((kept+1)); sleep 1; continue
   fi
   cf="$CACHE/$(sha "$url").txt"
-  # keep the existing citation stub as a header, then the full text
-  { if [ -f "$cf" ]; then cat "$cf"; else printf '# %s\n' "$title"; fi
-    printf '\n------------------------------------------------------------------------\n\n## Full text\n\n'
-    printf '%s\n' "$txt"; } > "$cf.new" && mv "$cf.new" "$cf"
+  # keep the existing citation stub as a header, then the full text: the
+  # stub gets its "## Full text" line here, and pdf2md.py (stub mode, row in
+  # pdf_pages.tsv) writes the paper under it as markdown
+  if ! grep -q '^## Full text' "$cf" 2>/dev/null; then
+    { if [ -f "$cf" ]; then cat "$cf"; else printf '# %s\n' "$title"; fi
+      printf '\n------------------------------------------------------------------------\n\n## Full text\n'; } > "$cf.new" && mv "$cf.new" "$cf"
+  fi
+  python3 "$CFG/Resources/tools/pdf2md.py" pages --only "$url" >&2
   echo "GOT ($(printf '%s' "$txt" | wc -c)b): $title"
   got=$((got+1))
   case "$pdf" in *arxiv.org*) sleep 3 ;; *) sleep 1 ;; esac

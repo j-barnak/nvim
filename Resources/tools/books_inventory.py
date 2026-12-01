@@ -37,6 +37,23 @@ def decisions():
     return d
 
 
+def mdbook_chapters(src_dir):
+    """An mdBook's chapters are what its SUMMARY.md links (prefix chapters
+    with no list marker included), each file once: not every *.md under src/
+    (SUMMARY.md itself and unlinked drafts are no chapters)."""
+    summary = os.path.join(src_dir, "SUMMARY.md")
+    if not os.path.isfile(summary):
+        return len(glob.glob(os.path.join(src_dir, "**", "*.md"), recursive=True))
+    with open(summary, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    seen = set()
+    for m in re.finditer(r"\]\(\s*<?([^)>#\s]+\.md)", text):
+        rel = os.path.normpath(m.group(1))
+        if os.path.isfile(os.path.join(src_dir, rel)):
+            seen.add(rel)
+    return len(seen)
+
+
 def chapter_books(src):
     body = src[src.index("local BOOKS = {"):src.index("local function book_slug")]
     mods = re.findall(r'\{ module = "([^"]+)", key = "([^"]+)", items = \{(.*?)\n\t\} \}', body, re.S)
@@ -46,7 +63,7 @@ def chapter_books(src):
             title, fmt, slug, url = m.groups()
             if fmt == "mdbook":
                 d = os.path.join(DOCS, "rust", url.rsplit("/", 1)[1], "src")
-                n = len(glob.glob(os.path.join(d, "**", "*.md"), recursive=True))
+                n = mdbook_chapters(d)
                 ident = "rust/" + url.rsplit("/", 1)[1]
             else:
                 ident = slug or slugify(title)

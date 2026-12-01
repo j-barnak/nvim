@@ -14,6 +14,7 @@ mkdir -p "$OUT"
 # Clean slate; ".complete" (written only on full success) gates reuse, so a
 # build killed midway is retried rather than treated as done.
 rm -f "$OUT"/*.txt "$OUT"/.complete "$OUT"/.folio.keys "$OUT"/.titles
+[ "$MODE" = book ] || [ "$MODE" = sections ] && rm -f "$OUT"/[0-9][0-9][0-9]\ *.md
 JS="$OUT/.ol.js"
 cat > "$JS" <<EOF2
 var doc = Document.openDocument("$PDF");
@@ -167,10 +168,17 @@ cut_anchor() {
   if [ -z "$1" ] && [ -z "$2" ]; then cat; return; fi
   awk -v s="$1" -v e="$2" '
     function sq(x){ gsub(/[ \t]+/, " ", x); sub(/^ /, "", x); sub(/ $/, "", x); return x }
+    # a numbered heading the page wraps ("10.24 DELIVER_ENCAPSULATED_RESPONSE
+    # request and" / "ENCAPSULATED_RESPONSE_ACK response messages") matches on
+    # its first line: a numbered line that is a proper prefix of the anchor.
+    # A spec that numbers its lines in the margin (SPDM: "246   10.2 GET_VERSION
+    # request ...") is matched without that margin number.
+    function hit1(t, a) { return t == a || (t ~ /^[0-9A-Z]+(\.[0-9]+)* [^ ]+ / && length(t) > 12 && index(a, t " ") == 1) }
+    function hit(t, a,   u) { if (hit1(t, a)) return 1; u = t; if (sub(/^[0-9]+ /, "", u)) return hit1(u, a); return 0 }
     BEGIN { on = (s == "") }
     { t = sq($0)
-      if (!on) { if (t == s) on = 1; else next }
-      else if (e != "" && t == e) exit
+      if (!on) { if (hit(t, s)) on = 1; else next }
+      else if (e != "" && hit(t, e)) exit
       print }'
 }
 # emit <first page> <last page> <title> [start anchor] [end anchor]
@@ -393,13 +401,56 @@ if [ "$4" != book ] && [ "$SLUG" = smbios ]; then
     }' "$OUT/.all.tsv" | sort -t"$(printf '\t')" -k1,1n -s \
     | awk -F'\t' '$1!=lastp{print} {lastp=$1}' > "$OUT/.ch.tsv"
 fi
+# Sections mode (a long specification such as SPDM, DSP0274, whose clause 10
+# alone is 150 pages): the outline's top-level entries, but an entry longer than
+# 12 pages is replaced by itself and its sections, recursively
+# (pdf2md.section_bounds), one file per message section ("10.2 GET_VERSION
+# request and VERSION response messages"). Every boundary carries its printed
+# heading as the cut anchor, so sections that start mid-page are cut at their
+# heading (line granularity, cut_anchor) instead of sharing pages, and the
+# text pipeline keeps the message-format tables as text.
+if [ "$4" = sections ]; then
+  python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import pdf2md
+rows = []
+for l in open(sys.argv[2], encoding="utf-8"):
+    f = l.rstrip("\n").split("\t")
+    if len(f) >= 3 and f[1].lstrip("-").isdigit():
+        rows.append((int(f[0]), int(f[1]), 0, f[2].strip()))
+for pg, t, _a in pdf2md.section_bounds(rows, int(sys.argv[3]), 12):
+    print("%d\t%s\t%s" % (pg, t, t))
+' "${AWKF%/*}" "$OUT/.all.tsv" "$TOTAL" > "$OUT/.ch.tsv" || : > "$OUT/.ch.tsv"
+fi
 # Fallback / spec mode: split at the shallowest outline depth with >= 5 entries.
 # Trim the title the way the book branch above already does: some outlines pad
 # every entry with a trailing space, which would end up in the file name as
 # "003 Introduction .txt".
 if [ ! -s "$OUT/.ch.tsv" ]; then
   D=$(awk -F'\t' '{c[$1]++} END{for(d=0;d<8;d++) if(c[d]>=5){print d; exit}}' "$OUT/.all.tsv")
-  [ -n "$D" ] && awk -F'\t' -v D="$D" '$1==D{t=$3; sub(/^[ \t]+/,"",t); sub(/[ \t]+$/,"",t); print $2"\t"t}' "$OUT/.all.tsv" > "$OUT/.ch.tsv"
+  # Entries that open on the same page (SPDM: its title and "Version: 1.4.0"
+  # both on page 1) are one boundary: the second would end the first at page
+  # p-1 < p, and `pdftotext -l 0` reads to the LAST page, so the first file
+  # used to hold the whole document. The first title of the page names it.
+  [ -n "$D" ] && awk -F'\t' -v D="$D" '$1==D{t=$3; sub(/^[ \t]+/,"",t); sub(/[ \t]+$/,"",t); print $2"\t"t}' "$OUT/.all.tsv" \
+    | awk -F'\t' '$1!=lastp{print} {lastp=$1}' > "$OUT/.ch.tsv"
+fi
+# Book mode goes through pdf2md.py when it can (python3 + mutool): it reads the
+# PDF's geometry (fonts, positions, painted boxes) instead of a pdftotext
+# picture of each page, so running heads, folios, contents pages, footnotes,
+# hyphenation, figure labels and listing spacing come out right, and it writes
+# markdown chapters (NNN Title.md, figures under media/) that the viewer renders
+# with headings. The chapter map computed above ($OUT/.ch.tsv: page, title,
+# optional heading anchor) is handed over as is, so the chapters and their
+# names are the same; with no map pdf2md splits at the outline's top level.
+# Spec mode (the std/* clause splits browsed as .txt) keeps the text pipeline.
+P2M="${AWKF%/*}/pdf2md.py"
+if [ "$4" = book ] && [ -f "$P2M" ] && command -v python3 >/dev/null 2>&1 && command -v mutool >/dev/null 2>&1; then
+  python3 "$P2M" book "$PDF" "$OUT" --chapters "$OUT/.ch.tsv" --url "$URL"
+  rm -f "$JS" "$OUT/.all.tsv" "$OUT/.ch.tsv" "$OUT/.folio.keys" "$OUT/.titles"
+  [ -f "$OUT/.complete" ] || { echo "pdf_build: pdf2md.py failed for $PDF" >&2; exit 1; }
+  exit 0
 fi
 # Far-side bound for the last chapter. It is normally the last page of the PDF,
 # but a scan can carry pages after the book ends.

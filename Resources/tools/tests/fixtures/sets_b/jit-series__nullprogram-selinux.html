@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html><head><title>A JIT Compiler Skirmish with SELinux</title>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+
+
+
+<main lang="en">
+<article class="single">
+<h2><a href="/blog/2018/11/15/">A JIT Compiler Skirmish with SELinux</a></h2>
+<time datetime="2018-11-15">
+    November 15, 2018
+  </time>
+<div class="print-only url">
+    nullprogram.com/blog/2018/11/15/
+  </div>
+<p>This is a debugging war story.</p>
+<p>Once upon a time I wrote a fancy data conversion utility. The input
+was a complex binary format defined by a data dictionary supplied at
+run time by the user alongside the input data. Since the converter was
+typically used to process massive quantities of input, and the nature
+of that input wasn’t known until run time, I wrote <a href="/blog/2015/03/19/">an x86-64 JIT
+compiler</a> to speed it up. The converter generated a fast, native
+binary parser in memory according to the data dictionary
+specification. Processing data now took much less time and everyone
+rejoiced.</p>
+<p>Then along came SELinux, Sheriff of Pedantry. Not liking all the
+shenanigans with page protections, SELinux huffed and puffed and made
+<code>mprotect(2)</code> return <code>EACCES</code> (“Permission denied”). Believing I was
+following all the rules and so this would never happen, I foolishly
+did not check the result and the converter was now crashing for its
+users. What made SELinux so unhappy, and could this somehow be
+resolved?</p>
+
+
+
+
+
+
+<h4 id="anonymous-memory-mapping">Anonymous memory mapping</h4>
+<p>The most common and most sensible is to create an anonymous memory
+mapping: a file memory map that’s not actually backed by a file. The
+<code>mmap(2)</code> function has a flag specifically for this purpose:
+<code>MAP_ANONYMOUS</code>.</p>
+<pre class="highlight"><code><span class="p">#include</span> <span class="s">&lt;sys/mman.h&gt;</span>
+
+<span class="t">void</span> *
+<span class="f">anon_alloc</span>(<span class="t">size_t</span> len)
+{
+    <span class="t">int</span> prot = PROT_READ | PROT_WRITE;
+    <span class="t">int</span> flags = MAP_ANONYMOUS | MAP_PRIVATE;
+    <span class="t">void</span> *p = mmap(<span class="m">0</span>, len, prot, flags, -<span class="m">1</span>, <span class="m">0</span>);
+    <span class="k">return</span> p != MAP_FAILED ? p : <span class="m">0</span>;
+}
+
+<span class="t">void</span>
+<span class="f">anon_free</span>(<span class="t">void</span> *p, <span class="t">size_t</span> len)
+{
+    munmap(p, len);
+}
+</code></pre>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<p>Consider this little example program:</p>
+<pre class="highlight"><code><span class="t">int</span>
+<span class="f">main</span>(<span class="t">void</span>)
+{
+    printf(<span class="s">"%p\n"</span>, malloc(<span class="m">1</span>));
+    printf(<span class="s">"%p\n"</span>, malloc(<span class="m">1024</span> * <span class="m">1024</span>));
+}
+</code></pre>
+<p>When <em>not</em> compiled as a Position Independent Executable (PIE), here’s
+what the output looks like. The first pointer is near where the program
+was loaded, low in memory. The second pointer is a randomly selected
+address high in memory.</p>
+<pre class="highlight"><code>0x1077010
+0x7fa9b998e010
+</code></pre>
+
+<h3 id="two-selinux-policies">Two SELinux policies</h3>
+<p>With a little bit of research, I found the <a href="https://akkadia.org/drepper/selinux-mem.html">two SELinux policies</a>
+at play here. In my minimal example, I was blocked by <code>allow_execheap</code>.</p>
+<pre class="highlight"><code>/selinux/booleans/allow_execheap
+</code></pre>
+<p>This prohibits programs from setting the execute protection on any
+“heap” page.</p>
+<blockquote>
+<p>The POSIX specification does not permit it, but the Linux
+implementation of <code>mprotect</code> allows changing the access protection of
+memory on the heap (e.g., allocated using <code>malloc</code>). This error
+indicates that heap memory was supposed to be made executable. Doing
+this is really a bad idea. If anonymous, executable memory is needed
+it should be allocated using <code>mmap</code> which is the only portable
+mechanism.</p>
+</blockquote>
+<p>Obviously this is pretty loose since I was still able to do it with
+<code>posix_memalign(3)</code>, which, technically speaking, allocates from the
+heap. So this policy applies to pages mapped by <code>brk(2)</code>.</p>
+<p>The second policy was <code>allow_execmod</code>.</p>
+<pre class="highlight"><code>/selinux/booleans/allow_execmod
+</code></pre>
+<blockquote>
+<p>The program mapped from a file with <code>mmap</code> and the <code>MAP_PRIVATE</code> flag
+and write permission. Then the memory region has been written to,
+resulting in copy-on-write (COW) of the affected page(s). This memory
+region is then made executable […]. The <code>mprotect</code> call will fail
+with <code>EACCES</code> in this case.</p>
+</blockquote>
+<p>I don’t understand what purpose this policy serves, but this is what
+was causing my original problem. Pages mapped to <code>/dev/zero</code> are not
+<em>actually</em> considered anonymous by Linux, at least as far as this
+policy is concerned. I think this is a mistake, and that mapping the
+special <code>/dev/zero</code> device should result in effectively anonymous
+pages.</p>
+<p>From this I learned a little lesson about baking assumptions — that
+<code>mprotect(2)</code> was solely at fault — into my minimal debugging examples.
+And the fix was ultimately easy: I just had to suck it up and use the
+slightly less pure <code>MAP_ANONYMOUS</code> flag.</p>
+<ul class="tags">
+<li><a href="/tags/c/">c</a></li>
+<li><a href="/tags/linux/">linux</a></li>
+<li><a href="/tags/posix/">posix</a></li>
+</ul>
+<ol class="references print-only"></ol>
+<div class="no-print comments">
+<p>Have a comment on this article? Start a discussion in my
+    <a href="https://lists.sr.ht/~skeeto/public-inbox">public inbox</a>
+    by sending an email to
+    <a href="mailto:~skeeto/public-inbox@lists.sr.ht?Subject=Re%3A%20A%20JIT%20Compiler%20Skirmish%20with%20SELinux">
+        ~skeeto/public-inbox@lists.sr.ht
+    </a>
+<span class="etiquette">
+    [<a href="https://man.sr.ht/lists.sr.ht/etiquette.md">mailing list etiquette</a>]
+    </span>,
+    or see
+    <a href="https://lists.sr.ht/~skeeto/public-inbox?search=A+JIT+Compiler+Skirmish+with+SELinux">existing discussions</a>.
+    </p>
+</div>
+<nav class="no-print">
+<div class="prev">
+<span class="marker">«</span>
+<a href="/blog/2018/10/31/">
+        The Missing Computer Skills of High School Students
+      </a>
+</div>
+<div class="next">
+<span class="marker">»</span>
+<a href="/blog/2018/11/21/">
+        Why Aren't There C Conferences?
+      </a>
+</div>
+</nav>
+</article>
+</main>
+<header>
+<div class="container">
+<div class="portrait identity"></div>
+<h1 class="site-title identity"><a href="/">null program</a></h1>
+<h2 class="full-name identity">Chris Wellons</h2>
+<address class="identity">
+<div><a href="mailto:wellons@nullprogram.com" id="email">wellons@nullprogram.com</a> (<a href="/0xAFD1503A8C8FF42A.pgp" rel="publickey" type="application/pgp-keys">PGP</a>)</div>
+<div><a href="mailto:~skeeto/public-inbox@lists.sr.ht" id="public-inbox">~skeeto/public-inbox@lists.sr.ht</a> (<a href="https://lists.sr.ht/~skeeto/public-inbox">view</a>)</div>
+</address>
+<nav>
+<ul>
+<li class="nav index"><a href="/index/">Index</a></li>
+<li class="nav tags"><a href="/tags/">Tags</a></li>
+<li class="nav feed"><a href="/feed/">Feed</a></li>
+<li class="nav about"><a href="/about/">About</a></li>
+<li class="nav tools"><a href="/tools/">Tools</a></li>
+<li class="nav toys"><a href="/toys/">Toys</a></li>
+<li class="nav github"><a href="https://github.com/skeeto">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<footer>
+<p>
+    All information on this blog, unless otherwise noted, is
+    hereby released into the public domain, with no rights
+    reserved.
+  </p>
+</footer>
+</head></html>

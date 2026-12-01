@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+
+<title>PCIe Part 2 - All About Memory: MMIO, DMA, TLPs, and more! – Reversing Engineering for the Soul</title>
+
+
+
+
+
+
+
+
+
+<!-- Custom CSS -->
+
+<!-- Fonts -->
+
+
+
+<!-- MathJax -->
+<!-- Verifications -->
+<!-- Open Graph -->
+<!-- From: https://github.com/mmistakes/hpstr-jekyll-theme/blob/master/_includes/head.html -->
+
+
+
+
+
+
+
+<!-- Twitter Card -->
+
+
+
+
+
+<!-- Icons -->
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+</head>
+<body class="site">
+<div class="site-wrap">
+<header class="site-header px2 px-responsive">
+<div class="mt2 wrap">
+<div class="measure">
+<a class="site-title" href="https://ctf.re/">Reversing Engineering for the Soul</a>
+<nav class="site-nav">
+<a href="/about/">About this blog</a>
+</nav>
+<div class="clearfix"></div>
+</div>
+</div>
+</header>
+<div class="post p2 p-responsive wrap" role="main">
+<div class="measure">
+<div class="post-header mb2">
+<h1>PCIe Part 2 - All About Memory: MMIO, DMA, TLPs, and more!</h1>
+<span class="post-meta"> </span><br/>
+<span class="post-meta small">
+  
+    33 minute read
+  
+  </span>
+</div>
+<article class="post-content">
+<h1 id="recap-from-part-1">Recap from Part 1</h1>
+<p>In <a href="https://ctf.re/windows/kernel/pcie/tutorial/2023/02/14/pcie-part-1/">Part 1 of this post series</a>, we discussed ECAM and how configuration space accesses looked in both software and on the hardware packet network. In that discussion, the concepts of <strong>TLPs</strong> (Transaction Layer Packets) were introduced, which is the universal packet structure by which all PCIe data is moved across the hierarchy. We also discussed how these packets move similar to Ethernet networks in that an address (the BDF in this case) was used by routing devices to send <strong>Configuration Space</strong> packets across the network.</p>
+<p>Configuration space reads and writes are just one of the few ways that I/O can be performed directly with a device. Given its “configuration” name, it is clear that its intention is not for performing large amounts of data transfer. The major downfall is its speed, as a configuration space packet can only contain at most 64-bits of data being read or written in either direction (often only 32-bits). With that tiny amount of usable data, the overhead of the packet and other link headers is significant and therefore bandwidth is wasted.</p>
+<p>As discussed in Part 1, understanding memory and addresses will continue to be the key to understanding PCIe. In this post, we will look more in-depth into the much faster forms of device I/O transactions and begin to form an understanding of how software device drivers actually interface with PCIe devices to do useful work. I hope you enjoy!</p>
+<blockquote>
+<p>NOTE: You do not need to be an expert in computer architecture or TCP/IP networking to get something from this post. However, knowing the basics of TCP/IP and virtual memory is necessary to grasp some of the core concepts of this post. This post also builds off of information from Part 1. If you need to review these, do so now!</p>
+</blockquote>
+<h1 id="introduction-to-data-transfer-methods-in-pcie">Introduction to Data Transfer Methods in PCIe</h1>
+<p>Configuration space was a simple and effective way of communicating with a device by its BDF during enumeration time. It is a simple mode of transfer for a reason - it must be the basis by which all other data transfer methods are configured and made usable. Once the device is enumerated, configuration space has set up all of the information the device needs to perform actual work together with the host machine. Configuration space is still used to allow the host machine to monitor and respond to changes in the state of the device and its link, but it will not be used to perform actual high speed transfer or functionality of the device.</p>
+<p>What we now need are data transfer methods that let us really begin to take advantage of the high-speed <strong>transfer throughput</strong> that PCIe was designed for. Throughput is a measurement of the # of bytes transferred over a given period of time. This means to maximize throughput, we must minimize the overhead of each packet to transfer the maximum number of bytes per packet. If we only send a few DWORDs (4-bytes each) per packet, like in the case of configuration space, the exceptional high-speed transfer capabilities of the PCIe link are lost.</p>
+<p>Without further ado, let’s introduce the two major forms of high-speed I/O in PCIe:</p>
+<ul>
+<li><strong>Memory Mapped Input/Output</strong> (abbrev. <strong>MMIO</strong>) - In the same way the host CPU reads and writes memory to ECAM to perform config space access, MMIO can be used to map an address space of a device to perform memory transfers. The host machine configures “memory windows” in its physical address space that gives the CPU a window of memory addresses which magically translate into reads and writes directly to the device. The memory window is decoded inside the Root Complex to transform the reads and writes from the CPU into data TLPs that go to and from the device. Hardware optimizations allow this method to achieve a throughput that is quite a bit faster than config space accesses. However, its speed still pales in comparison to the bulk transfer speed of <strong>DMA</strong>.</li>
+<li><strong>Direct Memory Access</strong> (abbrev. <strong>DMA</strong>) - <strong>DMA</strong> is by far the most common form of data transfer due to its raw transfer speed and low latency. Whenever a driver needs to do a transfer of any significant size between the host and the device in either direction, it will assuredly be DMA. <strong>But unlike</strong> <strong>MMIO, DMA is initiated by the device itself, not the host CPU.</strong> The host CPU will tell the device over MMIO where the DMA should go and the device itself is responsible for starting and finishing the DMA transfer. This allows devices to perform DMA transactions without the CPU’s involvement, which saves a huge number of CPU cycles than if the device had to wait for the host CPU to tell it what to do each transfer. Due to its ubiquity and importance, it is incredibly valuable to understand DMA from both the hardware implementation and the software interface.</li>
+</ul>
+<p><img alt="image-20240326175607439" src="/assets/PCIe_Images_Part2/image-20240326175607439.png"/></p>
+<div style="text-align: center"><i>High level overview of MMIO method</i></div>
+<p><img alt="image-20240326175622906" src="/assets/PCIe_Images_Part2/image-20240326175622906.png"/></p>
+<div style="text-align: center"><i>High level overview of performing DMA from device to RAM. The device interrupts the CPU when the transfer to RAM is complete.</i></div><h3 id="how-bars-are-enumerated">How BARs are Enumerated</h3>
+<p>Devices request memory regions from software using its configuration space. It is up to the host machine at enumeration time to determine where in physical memory that region is going to be placed. Each device has six 32-bit values in its configuration space (known as “registers”, hence the name Base Address <em>Register</em>) that the software will read and write to when the device is enumerated. These registers describe the length and alignment requirements of each of the MMIO regions the device wishes to allocate, one per possible BAR up to a total of six different regions. If the device wants the ability to map its BAR to above the 4GB space (a 64-bit BAR), it can combine two of the 32-bit registers together to form one 64-bit BAR, leaving a maximum of only three 64-bit BARs. This retains the layout of config space for legacy purposes.</p>
+<p><img alt="img" src="/assets/PCIe_Images_Part2/RECg6.png"/></p>
+<center><i>A Type 0 configuration space structure, showing the 6 BARs.</i></center>
+<blockquote>
+<p><strong>TERMINOLOGY NOTE:</strong> Despite the acronym BAR meaning Base Address Register, you will see the above text refers to the memory window of MMIO as a BAR as well. This unfortunately means that the name of the register in configuration space is also the same name as the MMIO region given to the device (both are called BARs). You might need to read into the context of what is being talked about to determine if they mean the <em>window of memory</em>, or the actual <em>register</em> in config space itself.</p>
+</blockquote><h1 id="outro---a-small-note-on-complexity">Outro - A Small Note on Complexity</h1>
+<p>If you finished reading this post and felt that you didn’t fully grasp all of the concepts thrown at you or feel overwhelmed by the complexity, you should not worry. The reason these posts are so complex is that it not only spans a wide range of topics, but it also spans a wide range of <em>professions</em> as well. Typically each part of this overall system has distinct teams in the industry who focus only on their “cog” in this complex machine. Often hardware developers focus on the device, driver developers focus on the driver code, and OS developers focus on the resource management. There’s rarely much overlap between these teams, except when handing off at their boundary so another team can link up to it.</p>
+<p>These posts are a bit unique in that they try to document the system as a whole for conceptual understanding, not implementation. This means that where team boundaries are usually drawn, these posts simply do not care. I encourage readers who find this topic interesting to continue to dig into it on their own time. Maybe you can learn a thing about FPGAs and start making your own devices, or maybe you can acquire a device and start trying to reverse engineer how it works and communicate with it over your own custom software.</p>
+<p>An insatiable appetite for opening black boxes is what the “hacker” mindset is all about!</p>
+<h1 id="conclusion">Conclusion</h1>
+<p>I hope you enjoyed this deep dive into memory transfer on PCIe! While I have covered a ton of information in this post, the rabbit hole always goes deeper. Thankfully, by learning about config space access, MMIO (BARs), and DMA, you have now covered every form of data communication available in PCIe! For every device connected to the PCIe bus, the communication between the host system and device will take place with one of these three methods. All of the setup and configuration of a device’s link, resources, and driver software is to eventually facilitate these three forms of communication.</p>
+<p>A huge reason this post took so long to get out there was due to just the sheer amount of information that I would have to present to a reader in order to make sense of all of this. It’s hard to decide what is worth writing about and what is so much depth that the understanding gets muddied. That decision paralysis has made the blog writing process take much longer than I intended. That, combined with a full time job, makes it difficult to find the time to get these posts written.</p>
+<p>In the upcoming posts, I am looking forward to discussing some or all of the following topics:</p>
+<ul>
+<li>PCIe switching/bridging and enumeration of the hierarchy</li>
+<li>More advanced DMA topics, such as DMA Remapping</li>
+<li>Power management; how devices “sleep” and “wake”</li>
+<li>Interrupts and their allocation and handling by the platform/OS</li>
+<li>Simple driver development examples for a device</li>
+</ul>
+<p>As always, if you have any questions or wish to comment or discuss an aspect of this series, you can best find me by “@gbps” in the <strong>#hardware</strong> channel on my discord, the Reverse Engineering discord: https://discord.com/invite/rtfm</p>
+<p>Please look forward to future posts!</p>
+<p>-Gbps</p></article>
+<div class="share-page">
+  Share:
+
+  <div class="share-links">
+<a class="fa fa-twitter" href="https://twitter.com/intent/tweet?text=PCIe+Part+2+-+All+About+Memory%3A+MMIO%2C+DMA%2C+TLPs%2C+and+more%21&amp;url=https%3A%2F%2Fctf.re%2F%2Fkernel%2Fpcie%2Ftutorial%2Fdma%2Fmmio%2Ftlp%2F2024%2F03%2F26%2Fpcie-part-2%2F" rel="nofollow" target="_blank" title="Share on Twitter"></a>
+<a class="fa fa-reddit" href="http://reddit.com/submit?url=https%3A%2F%2Fctf.re%2F%2Fkernel%2Fpcie%2Ftutorial%2Fdma%2Fmmio%2Ftlp%2F2024%2F03%2F26%2Fpcie-part-2%2F&amp;title=PCIe+Part+2+-+All+About+Memory%3A+MMIO%2C+DMA%2C+TLPs%2C+and+more%21" rel="nofollow" target="_blank" title="Share on Reddit"></a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<footer class="center">
+<div class="measure">
+<small>
+      Theme crafted with &lt;3 by <a href="http://johnotander.com">John Otander</a> (<a href="https://twitter.com/4lpine">@4lpine</a>).<br/>
+      &lt;/&gt; available on <a href="https://github.com/johnotander/pixyll">GitHub</a>.
+    </small>
+</div>
+</footer>
+
+</body>
+</html>
