@@ -13,6 +13,10 @@ return {
 			make = { "checkmake" },
 		}
 		local function run()
+			-- Nothing is linted in the :Docs source trees (lua/config/src_lsp.lua).
+			if require("config.src_lsp").is_src_path(vim.api.nvim_buf_get_name(0)) then
+				return
+			end
 			local names = {}
 			for _, name in ipairs(lint.linters_by_ft[vim.bo.filetype] or {}) do
 				local l = lint.linters[name]

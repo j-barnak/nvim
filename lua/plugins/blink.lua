@@ -131,6 +131,11 @@ return {
 				list = { selection = { preselect = false } },
 			},
 		},
+		-- No completion in terminal buffers. blink's main branch completes in
+		-- them by default, and every fzf-lua picker (:DocsGrep, :DocsFile,
+		-- <leader>ff, ...) is a terminal buffer, so typing a search popped a
+		-- menu of buffer words over the picker.
+		term = { enabled = false },
 		-- Default fuzzy = prefer the Rust matcher built above, warn + fall back to
 		-- the Lua matcher if the build is missing.
 		fuzzy = { implementation = "prefer_rust_with_warning" },

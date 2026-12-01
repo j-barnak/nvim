@@ -14,6 +14,22 @@ return {
 	init = function()
 		vim.g.rustaceanvim = {
 			server = {
+				-- rustaceanvim's own test, plus: never in the :Docs source
+				-- trees, which run their own offline rust-analyzer
+				-- (lua/config/src_lsp.lua).
+				auto_attach = function(bufnr)
+					if vim.bo[bufnr].buftype ~= "" then
+						return false
+					end
+					local path = vim.api.nvim_buf_get_name(bufnr)
+					if path == "" or path:match("^%a[%w+.-]*://") then
+						return false
+					end
+					if require("config.src_lsp").is_src_path(path) then
+						return false
+					end
+					return vim.fn.executable("rust-analyzer") == 1
+				end,
 				default_settings = {
 					["rust-analyzer"] = {
 						-- Analyse code behind every feature flag, not just the
