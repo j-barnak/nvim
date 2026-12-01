@@ -828,6 +828,16 @@ def opens_with_heading(md):
     return bool(first)
 
 
+def clamp_anchors(anchors, md):
+    """An anchor on an element the page ends with but that renders to no
+    line (rustdoc's empty "implementors-list" after "## Implementors") is
+    recorded one past the last line: it lands on the last line instead."""
+    if not anchors:
+        return anchors
+    last = max(1, md.rstrip("\n").count("\n") + 1)
+    return [(i, min(n, last)) for i, n in anchors]
+
+
 def anc_text(anchors):
     return "".join("%s\t%s\n" % (i, n) for i, n in anchors)
 
@@ -3835,6 +3845,7 @@ def _set_pages(name, rows, stage, bi, nbi, ctx, res):
             except Exception as e:
                 info.update(kind="failed", reason=str(e)[:500])
                 return info
+        anchors = clamp_anchors(anchors, md)
         w = md_words(md)
         info["new_rec"] = [hh, tid, aw, w]
         info["aw_new"], info["w_new"] = aw, w

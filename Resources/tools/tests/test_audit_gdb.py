@@ -223,7 +223,8 @@ class Rendering(unittest.TestCase):
                 t.unwrap()
             html = str(b2)
             words = util.visible_words(html)
-            lost = util.missing_words(html, md)
+            # (a code span glued to a word, "`0`th", reads as one word too)
+            lost = util.missing_words(html, md.replace("`", ""))
             cov = 1 - len(lost) / max(1, len(words))
             if cov < 0.99:
                 worst.append((round(cov, 4), ver, url.rsplit("/", 1)[1], [w for _i, w in lost[:12]]))

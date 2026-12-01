@@ -584,6 +584,15 @@ local dist = idx.stdlib_dist
 for _, x in ipairs(idx.dists) do if x.name == "pwntools" then dist = x end end
 d._pydoc_package(PY, dist)
 OUT.package_rows = vim.list_slice(captured[#captured].rows, 1, 400)
+-- ("Online documentation" only once a probe found a site: an unknown
+-- package is probed in the background; a known one lists it)
+OUT.probing = d._pydoc_probing and d._pydoc_probing[dist.name .. "@" .. dist.version] or false
+d._pydoc_probed(dist, "https://docs.example.org/")
+d._pydoc_package(PY, dist)
+OUT.package_rows2 = vim.list_slice(captured[#captured].rows, 1, 400)
+d._pydoc_probed(dist, false)
+d._pydoc_package(PY, dist)
+OUT.package_rows3 = vim.list_slice(captured[#captured].rows, 1, 400)
 vim.cmd("Docs pydoc")
 OUT.root_rows = captured[#captured].rows
 OUT.root_prompt = captured[#captured].opts.prompt
@@ -637,6 +646,8 @@ end
 local cap = {}
 local saved2 = d._docs_fzf_exec
 d._docs_fzf_exec = function(r, o) cap[#cap + 1] = r end
+OUT.summaries = {}
+for _, p in ipairs(d._pydoc_pythons()) do OUT.summaries[p.exe] = d._pydoc_summary(p.exe) ~= nil end
 d._pydoc_idx = {}
 local t1 = vim.uv.now()
 d._pydoc_browser()
@@ -737,7 +748,10 @@ class Viewer(unittest.TestCase):
     def test_package_menu(self):
         rows = [r.split("\t")[0] for r in self.d["package_rows"]]
         self.assertTrue(rows[0].startswith("Browse source"), rows[:4])
-        self.assertTrue(any(r.startswith("Online documentation") for r in rows), rows[:4])
+        online = lambda rs: any(r.split("\t")[0].startswith("Online documentation") for r in rs)
+        self.assertTrue(online(rows) or self.d["probing"], rows[:4])
+        self.assertTrue(online(self.d["package_rows2"]), "a found site is listed")
+        self.assertFalse(online(self.d["package_rows3"]), "a package with no site has no row")
         self.assertTrue(any(r.startswith("Render every module") for r in rows), rows[:4])
         if VENV:
             self.assertIn("pwnlib.tubes.tube", rows)
@@ -774,7 +788,9 @@ class Viewer(unittest.TestCase):
         self.assertEqual(self.d["fly_dup"], 0)
         self.assertEqual(self.d["fly_asyncio"], 1, "the stdlib shared by a venv and its base is listed once")
         if VENV:
-            self.assertIn("venv", self.d["fly_tube"])
+            # (a pip-installed package is keyed by its content: one page for
+            # every environment that has the same install, naming none)
+            self.assertEqual(self.d["fly_tube"], "pwnlib.tubes.tube  (pwntools 4.15.1)")
         q = "hook_add" if VENV else "dumps"
         for cmd in (self.d["scoped_cmd"], self.d["live_cmd2"]):
             r = subprocess.run(["sh", "-c", cmd.replace("<query>", q)], capture_output=True, text=True,
@@ -801,7 +817,7 @@ class Viewer(unittest.TestCase):
             self.assertEqual(rows["unicorn.UC_ARCH_X86"][4], "unicorn.unicorn_const.UC_ARCH_X86")
 
     def test_interpreter_picker_is_fast(self):
-        self.assertLess(self.d["picker_ms"], 300)
+        self.assertLess(self.d["picker_ms"], 300, self.d.get("summaries"))
 
     def test_live_symbols(self):
         q = "recvuntil" if VENV else "dumps"

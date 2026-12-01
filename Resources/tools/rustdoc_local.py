@@ -7,7 +7,8 @@ does not show.
     rustdoc_local.py items SPEC                 the item paths of its all.html
 
 SPEC is CRATE@VERSION[+FEATURE+FEATURE][~nd][~native][:TARGET]
-(~nd: no default features; ~native: no DOCS_RS, the build scripts run in
+(~nd: no default features; ~git: a crate of the LibAFL workspace at tag
+VERSION that crates.io does not have, built from the tag's source; ~native: no DOCS_RS, the build scripts run in
 full; ~oldmeson: with ~native, QEMU configured by meson 1.9.2 from a private
 venv). A build directory name holds no "~": meson shell-quotes such paths in
 QEMU's link response file and libafl_qemu_build 0.16.1 passes the quotes on to
@@ -120,7 +121,62 @@ def _dirname(crate, version, feats, nd, target, fl=()):
 def doc_dir(spec):
     crate, version, feats, nd, target = parse(spec)
     d = os.path.join(ROOT, _dirname(crate, version, feats, nd, target, flags(spec)))
-    return d, os.path.join(d, "target", *([target] if target else []), "doc", crate.replace("-", "_"))
+    return d, os.path.join(d, "target", *([target] if target else []), "doc", lib_name(spec))
+
+
+def lib_name(spec):
+    """The crate's library name, its docs directory (a ~git crate may rename
+    it: libafl_libfuzzer_runtime's [lib] is afl_libfuzzer_runtime)."""
+    crate, version = parse(spec)[:2]
+    if "git" in flags(spec):
+        with open(os.path.join(git_crate_dir(crate, version), "Cargo.toml"), encoding="utf-8") as fh:
+            m = re.search(r'^\[lib\][^\[]*?^name\s*=\s*"([^"]+)"', fh.read(), re.M | re.S)
+        if m:
+            return m.group(1).replace("-", "_")
+    return crate.replace("-", "_")
+
+
+# ~git crates: the repository whose tag VERSION holds them, cloned once into
+# ROOT/src/<name>-<version> (shallow, that tag only)
+GIT_REPO = ("LibAFL", "https://github.com/AFLplusplus/LibAFL")
+
+
+def git_crate_dir(crate, version):
+    name, url = GIT_REPO
+    tree = os.path.join(ROOT, "src", "%s-%s" % (name, version))
+    if not os.path.exists(os.path.join(tree, "Cargo.toml")):
+        os.makedirs(os.path.dirname(tree), exist_ok=True)
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", version, url, tree], check=True,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    for d, dirs, files in os.walk(tree):
+        dirs[:] = [x for x in dirs if x not in (".git", "target", "fuzzers")]
+        if "Cargo.toml" in files:
+            with open(os.path.join(d, "Cargo.toml"), encoding="utf-8", errors="replace") as fh:
+                if re.search(r'^name\s*=\s*"%s"' % re.escape(crate), fh.read(), re.M):
+                    return d
+    raise RuntimeError("no crate %s in %s" % (crate, tree))
+
+
+def git_profiles(crate, version, spec):
+    """A ~git crate's own workspace profiles ([profile.dev] panic = "abort":
+    the libafl_qemu_asan crates are no_std staticlibs that do not compile
+    with unwinding): the nearest manifest at or above the crate that has
+    [profile.*] sections lends them to the scratch package."""
+    if "git" not in flags(spec):
+        return ""
+    d = git_crate_dir(crate, version)
+    stop = os.path.join(ROOT, "src")
+    while d.startswith(stop) and d != stop:
+        try:
+            with open(os.path.join(d, "Cargo.toml"), encoding="utf-8") as fh:
+                txt = fh.read()
+        except OSError:
+            txt = ""
+        secs = re.findall(r"^\[profile\.[^\]]+\][^\[]*", txt, re.M)
+        if secs:
+            return "\n" + "".join(secs)
+        d = os.path.dirname(d)
+    return ""
 
 
 MESON_VERSION = "1.9.2"
@@ -143,12 +199,17 @@ def build(spec, timeout=3600):
     if os.path.exists(os.path.join(out, "all.html")):
         return out
     os.makedirs(os.path.join(d, "src"), exist_ok=True)
-    dep = '{ version = "=%s"%s%s }' % (
-        version, ", default-features = false" if nd else "",
+    src = 'version = "=%s"' % version
+    if "git" in flags(spec):
+        # ~git: a workspace crate crates.io does not have (publish = false,
+        # or never released): a path dependency on the tag's source tree
+        src = 'path = "%s"' % git_crate_dir(crate, version)
+    dep = '{ %s%s%s }' % (
+        src, ", default-features = false" if nd else "",
         (", features = [%s]" % ", ".join('"%s"' % f for f in feats)) if feats else "")
     with open(os.path.join(d, "Cargo.toml"), "w") as fh:
         fh.write('[package]\nname = "rustdoc-local"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
-                 '[dependencies]\n%s = %s\n' % (crate, dep))
+                 '[dependencies]\n%s = %s\n%s' % (crate, dep, git_profiles(crate, version, spec)))
     with open(os.path.join(d, "src", "lib.rs"), "w") as fh:
         fh.write("#![no_std]\n" if nd else "")
     tmp = os.path.join(ROOT, "tmp")

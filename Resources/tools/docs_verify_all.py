@@ -1422,7 +1422,8 @@ def oracle_stats(e, vdir):
                 rows = list(csv.DictReader(fh, delimiter="\t"))
             g = [r for r in rows if (r.get("rank") or "0") not in ("", "0")]
             sym1 = [r for r in rows if r.get("sym_rank") == "1"]
-            both = [r for r in rows if r in g and r.get("sym_rank") == "1"]
+            gid = {id(r) for r in g}
+            both = [r for r in rows if id(r) in gid and r.get("sym_rank") == "1"]
             doc = [r for r in rows if r.get("class") == "documented"]
             where = [r.get("where") or "" for r in rows]
             from_docs = sum(1 for w in where if DOC_EXT.search(w.split(":")[0] if w else ""))
@@ -1434,9 +1435,11 @@ def oracle_stats(e, vdir):
     return out
 
 
-def write_signoff(entries, out_dir, vdir):
+def write_signoff(entries, out_dir, vdir, res=None):
     rows, js = [], {}
     for e in entries:
+        nodata = [c for c in ("File", "Grep", "Symbol", "Oracle", "Parity", "Tests", "Audit", "Src", "UI")
+                  if res is not None and cell_status(res.cells.get((e.key, c)), c) == "-"]
         o = oracle_stats(e, vdir)
         inv = {}
         try:
@@ -1493,7 +1496,8 @@ def write_signoff(entries, out_dir, vdir):
              "upstream_pages": up, "upstream_missing": miss, "local_pages": fi.get("pages"), "file_failures": nfail("File"),
              "headings": gi.get("headings"), "headings_checked": gi.get("headings_checked"),
              "grep_failures": nfail("Grep"), "symbol_failures": nfail("Symbol"), "escapes": esc,
-             "src": tool("src", "Src"), "ui": tool("ui", "UI"), "flags": flags, "tier": inv.get("tier")}
+             "src": tool("src", "Src"), "ui": tool("ui", "UI"), "flags": flags, "tier": inv.get("tier"),
+             "unfinished": nodata + (["invariants %s tier" % (inv.get("tier") or "not run")] if inv.get("tier") != "full" else [])}
         js[e.key] = r
         rows.append(r)
     with open(os.path.join(out_dir, "signoff.json"), "w", encoding="utf-8") as fh:
@@ -1504,16 +1508,17 @@ def write_signoff(entries, out_dir, vdir):
          "documented-upstream names not found. Headings: checked / total (the fast tier samples past a cap; "
          "--full checks all). Src / UI: checked / failed." % datetime.datetime.now().isoformat(timespec="seconds"), "",
          "| entry | oracle names / missed (grep missed, symbol not first) | documented missed | upstream pages / missing | local pages / File failures "
-         "| headings checked / total / Grep failures | Symbol failures | escapes | src | UI | notes |",
-         "|---|---|---|---|---|---|---|---|---|---|---|"]
+         "| headings checked / total / Grep failures | Symbol failures | escapes | src | UI | unfinished | notes |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        L.append("| `%s` | %s / %s | %s | %s / %s | %s / %s | %s / %s / %s | %s | %s | %s | %s | %s |" % (
+        L.append("| `%s` | %s / %s | %s | %s / %s | %s / %s | %s / %s / %s | %s | %s | %s | %s | %s | %s |" % (
             r["key"], r["oracle_names"] or "-", ("%d (%d, %d)" % (r["oracle_missed"], r["grep_missed"], r["sym_not_first"]))
             if r["oracle_names"] else "-", r["documented_missed"],
             r["upstream_pages"] or "-", r["upstream_missing"] if r["upstream_pages"] else "-",
             r["local_pages"] if r["local_pages"] is not None else "-", r["file_failures"],
             r["headings_checked"] if r["headings_checked"] is not None else "-", r["headings"] if r["headings"] is not None else "-",
-            r["grep_failures"], r["symbol_failures"], r["escapes"], r["src"], r["ui"], md("; ".join(r["flags"]))[:300]))
+            r["grep_failures"], r["symbol_failures"], r["escapes"], r["src"], r["ui"],
+            md(", ".join(r["unfinished"])) or "complete", md("; ".join(r["flags"]))[:300]))
     with open(os.path.join(out_dir, "SIGNOFF.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
 
@@ -1882,7 +1887,7 @@ def main(argv=None):
         attribute(j, by_key, res)
     s = write_reports(entries, res, args, out_dir, started, jobs_info)
     try:
-        write_signoff(entries, out_dir, vdir)
+        write_signoff(entries, out_dir, vdir, res)
     except Exception:
         log("sign-off table failed: %s" % traceback.format_exc()[-800:])
     log("done in %.1f min: %s green / %s red; owners %s; CHECKLIST %s" % (

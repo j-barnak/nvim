@@ -13,6 +13,9 @@ recipes.tsv needs the row https://docs.rs/CRATE/VERSION/*?variant=TAG with
 rustdoclocal=<spec> (rustdoc_local.py), which also writes a note on each
 such page naming the build. Several variants of one crate may be listed.
 
+CRATE=lib:NAME: the crate's library has another name, the docs.rs path
+segment (libafl_asan_libc=lib:afl_asan_libc).
+
 CRATE=local: the crate's rustdoc is built on this machine (rustdoc_local.py)
 because docs.rs shows none of its items (libafl_nyx: built for macOS there);
 its rows keep docs.rs URLs, and the set's recipe needs a row for that crate's
@@ -39,12 +42,24 @@ KIND = dict(struct="Struct", enum="Enum", trait="Trait", fn="Function", macro="M
             attr="Attribute Macro", static="Static", traitalias="Trait Alias")
 
 
-def rows_for(crate, version, refresh=False, local=False):
-    base = "https://docs.rs/%s/%s/%s/" % (crate, version, crate)
+def rows_for(crate, version, refresh=False, local=False, setname=None, lib=None):
+    lib = lib or crate
+    base = "https://docs.rs/%s/%s/%s/" % (crate, version, lib)
     if local:
         # rustdoc built here (rustdoc_local.py; the recipe's rustdoclocal= opt
-        # reads the pages the same way): docs.rs compiled this crate's items out
-        f = d.fetch_ex("rdoc+%s@%s!all.html" % (crate, version), refresh=refresh)
+        # reads the pages the same way): docs.rs compiled this crate's items
+        # out, or has no such crate (a ~git workspace crate). The spec is the
+        # recipe row's; the URL names the crate's library (its docs dir)
+        spec = "%s@%s" % (crate, version)
+        for r in d.load_recipes().get(setname, []):
+            if r["prefix"] == "https://docs.rs/%s/%s/" % (crate, version):
+                spec = d.split_opts(r["copts"])[0].get("rustdoclocal", spec)
+        if d.HERE not in sys.path:
+            sys.path.insert(0, d.HERE)
+        import rustdoc_local
+        lib = rustdoc_local.lib_name(spec)
+        base = "https://docs.rs/%s/%s/%s/" % (crate, version, lib)
+        f = d.fetch_ex("rdoc+%s!all.html" % spec, refresh=refresh)
         if f.data is None:
             raise RuntimeError("local rustdoc of %s %s: %s" % (crate, version, f.error))
         html = d.decode(f.data)
@@ -58,12 +73,12 @@ def rows_for(crate, version, refresh=False, local=False):
         for i in range(1, len(parts)):
             mods.add("/".join(parts[:i]))
         k, _, n = parts[-1][:-5].partition(".")
-        path = "::".join([crate] + parts[:-1] + [n])
+        path = "::".join([lib] + parts[:-1] + [n])
         items.append(("%s %s%s" % (KIND[k], path, "!" if k == "macro" else ""), base + h))
-    rows = [(crate, "Crate %s" % crate, base + "index.html"),
-            (crate, "List of all items in %s" % crate, base + "all.html")]
+    rows = [(crate, "Crate %s" % lib, base + "index.html"),
+            (crate, "List of all items in %s" % lib, base + "all.html")]
     for m in sorted(mods):
-        rows.append((crate, "Module %s" % "::".join([crate] + m.split("/")), base + m + "/index.html"))
+        rows.append((crate, "Module %s" % "::".join([lib] + m.split("/")), base + m + "/index.html"))
     items.sort(key=lambda t: (t[0].split(" ")[-1].lower(), t[0]))
     return rows + [(crate,) + t for t in items]
 
@@ -114,7 +129,8 @@ def main(argv):
         name_, _, how = c.partition("=")
         if how.startswith("variant:"):
             continue
-        rows += rows_for(name_, version, local=(how == "local"))
+        rows += rows_for(name_, version, local=(how == "local"), setname=name,
+                         lib=how[4:] if how.startswith("lib:") else None)
     have = {r[2] for r in rows}
     for c in crates:
         name_, _, how = c.partition("=")

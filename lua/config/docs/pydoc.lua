@@ -175,6 +175,11 @@ function P.setup(M, E)
 			if ok and type(idx) == "table" and idx.python and idx._stamp == stamp_of(idx.python.path)
 				and idx._v == M._PYDOC_INDEX_V then
 				M._pydoc_idx[py] = prepare(idx)
+				-- (the picker's row comes from the summary: one missing is
+				-- written now, not the whole index decoded next time)
+				if M._pydoc_summary and not M._pydoc_summary(py) then
+					pcall(M._pydoc_summary_put, py, idx)
+				end
 				return M._pydoc_idx[py]
 			end
 		end
@@ -1175,11 +1180,16 @@ function P.setup(M, E)
 	-- index, name scan and tag files go.
 	M._pydoc_prune_interpreters = function()
 		local t, changed = summary(), false
-		local active = vim.env.VIRTUAL_ENV or vim.env.CONDA_PREFIX
+		-- (this session's own interpreters: its venv, configured, added)
+		local session = {}
+		for _, p in ipairs(M._pydoc_pythons()) do
+			if p.label ~= "used" then
+				session[p.exe] = true
+			end
+		end
 		for py, _ in pairs(t) do
-			-- gone, or a temporary one (a test's venv) this session is not in
-			if vim.fn.executable(py) ~= 1
-				or (M._pydoc_is_temp(py) and not (active and vim.startswith(py, active .. "/"))) then
+			-- gone, or a temporary one (a test's venv) this session is not using
+			if vim.fn.executable(py) ~= 1 or (M._pydoc_is_temp(py) and not session[py]) then
 				local h = vim.fn.sha256(py):sub(1, 16)
 				for _, f in ipairs({ CACHE .. "/index-" .. h .. ".json", CACHE .. "/names-" .. h .. ".tsv",
 					CACHE .. "/names-" .. h .. ".tsv.stamp" }) do

@@ -276,7 +276,9 @@ def cmd_index():
         "stdlib": sysconfig.get_paths().get("stdlib"), "purelib": sysconfig.get_paths().get("purelib"),
         "platlib": sysconfig.get_paths().get("platlib"),
         "usersite": site.getusersitepackages() if site.ENABLE_USER_SITE else None,
-        "path": [p for p in sys.path if p and os.path.isdir(p)],
+        # (not this tool's own directory, sys.path[0] here: editing the tool
+        # or its __pycache__ must not look like a changed installation)
+        "path": [p for p in sys.path if p and os.path.isdir(p) and os.path.realpath(p) != os.path.realpath(HERE)],
         "stdid": py_id(sysconfig.get_paths().get("stdlib") or ""),
     }
     dists = []

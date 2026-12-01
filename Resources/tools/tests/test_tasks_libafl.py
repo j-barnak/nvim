@@ -606,7 +606,7 @@ class TasksLibAFLNegative(unittest.TestCase):
 R2_LIBAFL_INPROC = [
     ('L01', 'f', 'libafl', 'baby', ['baby_fuzzer/baby_fuzzer.md'], 1, None),
     ('L02', 's', 'libafl', 'StdFuzzer', ['libafl::fuzzer::StdFuzzer'], 1, None),
-    ('L03', 's', 'libafl', 'InProcessExecutor', ['libafl::executors::inprocess::InProcessExecutor'], 1, None),
+    ('L03', 's', 'libafl', 'InProcessExecutor', ['libafl::executors::inprocess::InProcessExecutor', 'libafl::executors::InProcessExecutor'], 1, None),
     ('L04', 's', 'libafl', 'HitcountsMapObserver', ['HitcountsMapObserver'], 1, None),
     ('L05', 's', 'libafl', 'MaxMapFeedback', ['libafl::feedbacks::map::MaxMapFeedback'], 1, None),
     ('L06', 's', 'libafl', 'CrashFeedback', ['libafl::feedbacks::CrashFeedback'], 1, None),
@@ -614,25 +614,25 @@ R2_LIBAFL_INPROC = [
     ('L08', 's', 'libafl', 'StdState', ['libafl::state::StdState'], 1, None),
     ('L09', 's', 'libafl', 'InMemoryCorpus', ['InMemoryCorpus'], 1, None),
     ('L10', 's', 'libafl', 'OnDiskCorpus', ['OnDiskCorpus'], 1, None),
-    ('L11', 's', 'libafl', 'QueueScheduler', ['libafl::schedulers::queue::QueueScheduler'], 1, None),
+    ('L11', 's', 'libafl', 'QueueScheduler', ['libafl::schedulers::queue::QueueScheduler', 'libafl::schedulers::QueueScheduler'], 1, None),
     ('L12', 's', 'libafl', 'havoc_mutations', ['havoc_mutations'], 1, None),
-    ('L13', 's', 'libafl', 'StdMutationalStage', ['libafl::stages::mutational::StdMutationalStage'], 1, None),
+    ('L13', 's', 'libafl', 'StdMutationalStage', ['libafl::stages::mutational::StdMutationalStage', 'libafl::stages::StdMutationalStage'], 1, None),
     ('L14', 's', 'libafl', 'SimpleEventManager', ['libafl::events::simple::SimpleEventManager'], 1, None),
     ('L15', 's', 'libafl', 'SimpleMonitor', ['libafl::monitors::SimpleMonitor'], 1, None),
-    ('L16', 's', 'libafl', 'tuple_list', ['tuple_list!'], 1, None),
+    ('L16', 's', 'libafl', 'tuple_list', ['tuple_list!', 'tuple_list'], 1, None),
     ('L17', 's', 'libafl', 'libfuzzer_test_one_input', ['libafl_targets::libfuzzer::libfuzzer_test_one_input'], 1, None),
     ('L18', 's', 'libafl', 'std_edges_map_observer', ['libafl_targets::coverage::std_edges_map_observer'], 1, None),
     ('L19', 'g', 'libafl', 'sancov_pcguard_hitcounts', ['libafl_targets/README.md', 'getting_started/crates.md'], 2, None),
     ('L20', 'g', 'libafl', 'fuzz_loop', ['baby_fuzzer.md', 'fuzz_loop'], 2, None),
     ('L21', 's', 'libafl', 'TimeObserver', ['libafl::observers::TimeObserver'], 1, None),
-    ('L22', 's', 'libafl', 'BytesInput', ['libafl::inputs::bytes::BytesInput'], 1, None),
+    ('L22', 's', 'libafl', 'BytesInput', ['libafl::inputs::bytes::BytesInput', 'libafl::inputs::BytesInput'], 1, None),
     ('L23', 's', 'libafl', 'ExitKind', ['libafl::executors::ExitKind'], 1, None),
     ('L24', 'g', 'libafl', 'libafl_cc', ['crates.md', 'libafl_cc'], 2, None),
     ('L25', 's', 'libafl', 'HasTargetBytes', ['libafl::inputs::HasTargetBytes'], 1, None),
 ]
 
 R2_LIBAFL_FORK = [
-    ('M01', 's', 'libafl', 'ForkserverExecutor', ['libafl::executors::forkserver::ForkserverExecutor'], 1, None),
+    ('M01', 's', 'libafl', 'ForkserverExecutor', ['libafl::executors::forkserver::ForkserverExecutor', 'libafl::executors::ForkserverExecutor'], 1, None),
     ('M02', 's', 'libafl', 'ForkserverExecutorBuilder', ['ForkserverExecutorBuilder'], 1, None),
     ('M03', 'g', 'libafl', 'ForkserverExecutor', ['core_concepts/executor.md', 'ForkserverExecutor'], 3, None),
     ('M04', 's', 'libafl', 'StdShMemProvider', ['StdShMemProvider'], 1, None),
@@ -651,13 +651,13 @@ R2_LIBAFL_FORK = [
 ]
 
 R2_LIBAFL_ADV = [
-    ('Q01', 's', 'libafl', 'QemuExecutor', ['libafl_qemu::executor::QemuExecutor'], 1, None),
+    ('Q01', 's', 'libafl', 'QemuExecutor', ['libafl_qemu::executor::QemuExecutor', 'libafl_qemu::QemuExecutor'], 1, None),
     ('Q02', 's', 'libafl', 'Emulator', ['libafl_qemu::emu::Emulator'], 1, None),
     ('Q03', 's', 'libafl', 'StdEdgeCoverageModule', ['StdEdgeCoverageModule'], 1, None),
     ('Q04', 'f', 'libafl', 'libafl_qemu', ['crates/libafl_qemu/README.md'], 2, None),
     # (the Source API's struct NyxHelper with its fields - libafl_nyx/src/helper.rs - documents it at least
     # as well as the book's sentence "you need to create NyxHelper first")
-    ('Q05', 'g', 'libafl', 'NyxHelper', ['advanced_features/nyx.md', 'libafl_nyx/src/helper.rs'], 1, None),
+    ('Q05', 'g', 'libafl', 'NyxHelper', ['advanced_features/nyx.md', 'libafl_nyx/src/helper.rs', 'libafl_nyx::helper::NyxHelper'], 1, None),
     ('Q06', 's', 'libafl', 'NyxExecutor', ['NyxExecutor'], 1, None),
     ('Q07', 'g', 'libafl', 'is_interesting', ['Trait libafl::feedbacks::Feedback', 'core_concepts/feedback.md'], 1, None),
     ('Q08', 's', 'libafl', 'Feedback', ['libafl::feedbacks::Feedback'], 1, None),

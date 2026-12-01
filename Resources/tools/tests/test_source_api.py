@@ -19,6 +19,7 @@ Build the sets with
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -423,9 +424,7 @@ class SourceApiMenus(unittest.TestCase):
 # project -> {name: page it must be indexed on (None: any)}; the source-only
 # names the oracles listed with no row anywhere before these sets existed
 EXTRA_EXPECT = {
-    "angr": {"angr.go.sim_type.GoSimType": "angr/go/sim_type.md",
-             "angr.analyses.loop_analysis.LoopAnalysisState": "angr/analyses/loop_analysis.md",
-             "angr.analyses.decompiler.known_patterns.gating.all_of": "angr/analyses/decompiler/known_patterns/gating.md",
+    "angr": {"angr.analyses.loop_analysis.LoopAnalysisState": "angr/analyses/loop_analysis.md",
              "angr.project.Project.hook": None, "angr.sim_options": "angr/sim_options.md"},
     "libnyx": {"nyx_config_load": "c-api.md", "nyx_exec": "c-api.md", "NyxProcess": "libnyx/src/lib.rs.md",
                "option_set_reload_mode": "libnyx/src/lib.rs.md", "NyxReturnValue": "libnyx/src/lib.rs.md",
@@ -466,6 +465,17 @@ class SourceApiExtraSets(SourceApiSets):
 
     def test_angr(self):
         self.check_project("angr")
+
+    def test_angr_newest_only_names(self):
+        """Names only recent angr has (angr.go and known_patterns.gating arrived after 9.2.205): checked
+        on the newest version on disk, not on every older one."""
+        dirs = sorted(api_dirs("angr"))
+        if not dirs:
+            self.skipTest("no angr api set")
+        newest = max(dirs, key=lambda d: [int(x) for x in re.findall(r"\d+", os.path.basename(os.path.dirname(d)))] or [0])
+        names = {r[0] for r in read_symbols(newest)}
+        for n in ("angr.go.sim_type.GoSimType", "angr.analyses.decompiler.known_patterns.gating.all_of"):
+            self.assertIn(n, names, newest)
 
     def test_libnyx(self):
         self.check_project("libnyx")

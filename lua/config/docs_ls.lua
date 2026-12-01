@@ -668,7 +668,37 @@ end
 
 -- The ranked entries for the symbol `tok` in a buffer of language `lang`:
 -- { e = key entry, row = full :DocsSymbol row }..., best first.
-function M.resolve(tok, lang, buf, want)
+-- The type of a method call's receiver, when this buffer says it (Rust:
+-- `let mut v: Vec<i32>`, `let v = Vec::new()`, `let v = vec![...]`): the
+-- type's last path component, else nil. `s` is the token's 0-based column.
+function M.receiver_type(buf, line, s, lang)
+	if lang ~= "rust" or s < 2 or line:sub(s, s) ~= "." then
+		return nil
+	end
+	local var = line:sub(1, s - 1):match("([%a_][%w_]*)%s*$")
+	if not var or var == "self" then
+		return nil
+	end
+	local n = vim.api.nvim_buf_line_count(buf)
+	local lines = vim.api.nvim_buf_get_lines(buf, 0, math.min(n, 2000), false)
+	local pv = vim.pesc(var)
+	for _, l in ipairs(lines) do
+		local t = l:match("let%s+mut%s+" .. pv .. "%s*:%s*&?%s*m?u?t?%s*([%a_][%w_:]*)")
+			or l:match("let%s+" .. pv .. "%s*:%s*&?%s*m?u?t?%s*([%a_][%w_:]*)")
+			or l:match("let%s+mut%s+" .. pv .. "%s*=%s*([%u][%w_:]*)::")
+			or l:match("let%s+" .. pv .. "%s*=%s*([%u][%w_:]*)::")
+		if not t and (l:match("let%s+mut%s+" .. pv .. "%s*=%s*vec!") or l:match("let%s+" .. pv .. "%s*=%s*vec!")) then
+			t = "Vec"
+		end
+		if t then
+			t = t:gsub("::$", "")
+			return t:match("([%w_]+)$")
+		end
+	end
+	return nil
+end
+
+function M.resolve(tok, lang, buf, want, recv)
 	if not tok or not index_ready() then
 		return {}
 	end
@@ -700,6 +730,24 @@ function M.resolve(tok, lang, buf, want)
 				end
 				return false
 			end)
+			if recv and depth == 1 and not tok:find("::", 1, true) then
+				-- a method on a receiver of known type (v.push with `v: Vec<i32>`):
+				-- the rows on that type's own page first (Vec::push, not the
+				-- Deref copy on ByteString's page); the order is kept otherwise
+				local mine, rest = {}, {}
+				for i, e in ipairs(pool) do
+					local row = i <= 400 and read_row(e)
+					local title = row and row:match("^[^\t]*\t[^\t]*%]%s+([^\t]-)%s*\t")
+					if title and (title:match("[%s:]" .. vim.pesc(recv) .. "$") or title == recv) then
+						mine[#mine + 1] = e
+					else
+						rest[#rest + 1] = e
+					end
+				end
+				if #mine > 0 then
+					pool = vim.list_extend(mine, rest)
+				end
+			end
 			local out, seen = {}, {}
 			for _, e in ipairs(pool) do
 				local id = e.src .. e.off
@@ -812,6 +860,24 @@ function M.hover_markdown(found)
 	local md = {}
 	-- a name cut inside its template arguments (`N>::push_back`): the page's own
 	local shown = top.name:find("[<>]") and title and title:find(top.name, 1, true) and title or top.name
+	-- Several rows can name the same spot (Rust: `std::vec::Vec::push`,
+	-- `Vec::push`, `push` all on push's heading): show the most qualified one.
+	if shown == top.name then
+		for i = 2, #found do
+			local r = row_fields(found[i].row)
+			if r.path == top.path and r.lnum == top.lnum and #r.name > #shown
+				and r.name:sub(-#top.name) == top.name then
+				shown = r.name
+			end
+		end
+		-- rustdoc pages are titled "Struct std::vec::Vec": `Vec::push` on that
+		-- page is `std::vec::Vec::push`.
+		local tpath = (title or top.title or ""):match("^%a[%w ]*%s([%w_]+::[%w_:]+)$")
+		local first = shown:match("^([%w_]+)::")
+		if tpath and first and tpath:match("::" .. first .. "$") then
+			shown = tpath:gsub("[%w_]+$", "") .. shown
+		end
+	end
 	md[#md + 1] = string.format("**%s**  `%s`  ·  %s", shown:gsub("%*", "\\*"), top.kind, top.label)
 	local where = title or top.title
 	if top.page and top.page ~= "" then
@@ -895,7 +961,7 @@ local function at_position(params)
 	if not tok then
 		return nil
 	end
-	local found = M.resolve(tok, lang, buf, 5)
+	local found = M.resolve(tok, lang, buf, 5, M.receiver_type(buf, line, s, lang))
 	if #found == 0 then
 		return nil
 	end
@@ -1097,8 +1163,9 @@ local function here(lang)
 		return nil
 	end
 	local line = vim.api.nvim_get_current_line()
-	local tok = M.token(line, vim.api.nvim_win_get_cursor(0)[2], lang)
-	local found = tok and M.resolve(tok, lang, vim.api.nvim_get_current_buf(), 5) or {}
+	local tok, s = M.token(line, vim.api.nvim_win_get_cursor(0)[2], lang)
+	local buf = vim.api.nvim_get_current_buf()
+	local found = tok and M.resolve(tok, lang, buf, 5, M.receiver_type(buf, line, s, lang)) or {}
 	if #found == 0 then
 		notify("DocsLsp: no :Docs entry for " .. (tok or "this"), vim.log.levels.INFO)
 		return nil
@@ -1247,7 +1314,20 @@ function M.status()
 		"index: " .. (state.building and "building" or index_ready() and ((index_fresh() and "ready" or "stale") .. (meta and (", built " .. os.date("%F %T", meta.built)) or "")) or "missing"),
 		"keys: <leader>dk docs hover, <leader>dd open the :Docs page",
 	}
-	local why = M.refuse(vim.api.nvim_get_current_buf())
+	-- The buffer the user is working in: when :DocsLsp runs from a floating
+	-- window (e.g. the previous status float, which takes focus), describe the
+	-- file window behind it, not the float ("not attached (filetype)" was a
+	-- false alarm about the float itself).
+	local cur = vim.api.nvim_get_current_win()
+	if vim.api.nvim_win_get_config(cur).relative ~= "" then
+		for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+			if vim.api.nvim_win_get_config(w).relative == "" then
+				cur = w
+				break
+			end
+		end
+	end
+	local why = M.refuse(vim.api.nvim_win_get_buf(cur))
 	if M.enabled and why then
 		msg[#msg + 1] = "this buffer: not attached (" .. why .. ")"
 	end

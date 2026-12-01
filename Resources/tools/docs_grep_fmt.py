@@ -1033,6 +1033,12 @@ def parse(lib, q, raw, prev):
             # API first (Vec's push before ByteString's)
             sub += 0.1
             aux = len(sym) - min(lib.page_symbol_count(os.path.join(dirp, "symbols.tsv"), where), 5000) / 10000.0
+            if "::" not in sym and "." not in sym:
+                # rustdoc's bare copy of a member's name ("objective", "Mutator"
+                # the associated type): after the items whose last component
+                # it is (the trait libafl::mutators::Mutator) and the docs'
+                # headings of that name
+                tier, sub = 1, max(sub, 1.6)
         return Hit(kind="w", path=cf, lnum=sl, col=1, provider=fset, title=title, text="", exact=1,
                    label="[%s] %s" % (fset, title), tier=tier, sub=sub, group=None, prov=fset, aux=aux,
                    # (release notes - "glibc NEWS", a changelog - name things,
@@ -1365,6 +1371,12 @@ def _natural_label(label):
 
 def rank(lib, hits, q=None):
     """Collapse per page and order best first."""
+    # (a rustdoc member's heading - "#### pub fn push(&mut self, value: T)" -
+    # where its index row also matched is that row: one place, ordered with
+    # the other types' rows by the type's API, not a heading of its own)
+    rust_places = {(h.path, h.lnum) for h in hits if h.sym and (h.kindname or "").startswith("rust:")}
+    if rust_places:
+        hits = [h for h in hits if h.sym or (h.path, h.lnum) not in rust_places]
     checked = 0
     for h in hits:
         if h.group is not None and h.tier in (1, 2, 3) and checked < 3000:
@@ -2544,6 +2556,7 @@ def none_line(ctx, query, elsewhere=""):
     # header always carries, also when the line is cut to the window)
     where = (":Docs %s > Source API / Explore source" % ctx["label"].split()[0]) if ctx.get("scoped") and ctx.get("label") \
         else "Source API / Explore source"
+    name_like = " " not in query.strip()  # (a name, an option, a define: not a phrase)
     steps = []
     if ctx.get("scoped"):
         steps.append("ctrl-a: search all sets")
@@ -2554,8 +2567,11 @@ def none_line(ctx, query, elsewhere=""):
     if not ctx.get("translations"):
         steps.append("ctrl-t: translations")
     steps.append("ctrl-r: regex mode" if not ctx.get("regex") else "ctrl-r: literal mode")
-    return "No match for \u201c%s\u201d in %s. Names only the code has: %s. Or try fewer or different words, %s." % (
-        query, ctx.get("label") or "the library", where, ", ".join(steps))
+    if name_like:
+        return "No match for \u201c%s\u201d in %s. Names only the code has: %s. Or try fewer or different words, %s." % (
+            query, ctx.get("label") or "the library", where, ", ".join(steps))
+    return "No match for \u201c%s\u201d in %s. Try fewer or different words, or %s." % (
+        query, ctx.get("label") or "the library", ", ".join(steps))
 
 
 if __name__ == "__main__":
