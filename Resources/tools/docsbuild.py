@@ -62,6 +62,11 @@ this driver consumes (split_opts) and never passes on:
                     on this machine (rustdoc_local.py), keyed by their docs.rs
                     URLs: docs.rs builds libafl_nyx for macOS, which compiles
                     every item out
+  localhtml=<dir>   the pages are local files: a row's URL path names a file
+                    under <dir> (~ expanded; <dir> is the site root). rust-std
+                    reads the 1.100.1 toolchain's rust-docs component, the
+                    same rustdoc output doc.rust-lang.org serves, offline
+                    (38,989 std::arch pages are not fetched one by one)
   symbols=<source>  the set's symbols.tsv: inventory | rustdoc | titles |
                     pages:<rules> (page_symbols.py) | module:<name> (the
                     set's own indexer, Resources/tools/<name>.py, whose
@@ -449,6 +454,14 @@ def _git_file(spec):
 def _fetch_git(url, refresh, memo_done):
     """fetch_ex for a git+<repo>@<ref>:<path> address (and a texi+ one: a
     node file of a Texinfo manual at a tag, rendered by texi_html.py)."""
+    if url.startswith("file+"):
+        # localhtml=: read in place, never copied into the HTML cache
+        data = read_bytes(url[5:])
+        # (no memo entry: a memo hit reads the HTML cache, which has no copy)
+        _count("cached" if data is not None else "error")
+        if data is None:
+            return Fetched(None, False, "error", "no such file: " + url[5:], False)
+        return Fetched(data, False, "cached")
     key = sha(url)
     body = os.path.join(HTMLCACHE, key[:2], key)
     have = os.path.exists(body)
@@ -512,7 +525,7 @@ def fetch_ex(url, refresh=False, delay=0.25, tries=4, fresh=None):
                                 f.status, f.error, f.network, f.ebody)
         _count(str(f.status))
         return f
-    if url.startswith(("git+", "texi+", "rdoc+")):
+    if url.startswith(("git+", "texi+", "rdoc+", "file+")):
         return _fetch_git(url, refresh, done)
 
     have = os.path.exists(body)
@@ -924,6 +937,8 @@ def split_opts(copts):
             mine["gitfile"] = o[8:]        # <repo>@<ref>:<path>: read it with git
         elif o.startswith("texi2html="):
             mine["texi2html"] = o[10:]     # <repo>@<ref>:<manual>: makeinfo --html of a tag
+        elif o.startswith("localhtml="):
+            mine["localhtml"] = o[10:]     # <dir>: the site's pages are files under it
         elif o.startswith("rustdoclocal="):
             mine["rustdoclocal"] = o[13:]  # <crate>@<version>: rustdoc built here (rustdoc_local.py)
         elif o.startswith("fetchsuffix="):
@@ -1064,6 +1079,11 @@ def fetch_source(recipe, url):
         return "git+" + mine["gitfile"]
     if mine.get("texi2html"):
         return "texi+%s!%s" % (mine["texi2html"], url.partition("#")[0].rstrip("/").rsplit("/", 1)[-1])
+    if mine.get("localhtml"):
+        rel = urllib.parse.unquote(urllib.parse.urlsplit(url).path).lstrip("/")
+        if not rel or rel.endswith("/"):
+            rel += "index.html"
+        return "file+" + os.path.join(os.path.expanduser(mine["localhtml"]), rel)
     if mine.get("rustdoclocal"):
         # https://docs.rs/<crate>/<version>/<crate_>/<rel>[?variant=T]
         #   -> rdoc+<spec>!<rel>[?variant=T]   (spec: rustdoc_local.py; a
@@ -2318,6 +2338,42 @@ def rustdoc_reexport_aliases(index, have, text, rows):
     return out
 
 
+def rustdoc_module_reexports(rows, text):
+    """A module's Re-exports entry (`pub use crate::sync::mpsc::RecvError;`
+    on std::sync::mpmc, `pub use bench::Bencher;` on the test crate root)
+    names an item documented on another page: its row goes to that page (the
+    link on the entry's line) with the item's kind, and every member row of
+    the item is also found under the re-exported path
+    (std::sync::mpmc::RecvError::fmt, test::Bencher::iter). An entry whose
+    target is not in the set keeps its row at the module's line."""
+    items, members = {}, {}
+    for r in rows:
+        if r[3] == 1 and r[1] != "rust:reexport":
+            items.setdefault(r[2], r)
+        else:
+            members.setdefault(r[2], []).append(r)
+    lines_of, out = {}, []
+    for r in rows:
+        if r[1] != "rust:reexport":
+            out.append(r)
+            continue
+        if r[2] not in lines_of:
+            lines_of[r[2]] = (text(r[2]) or "").split("\n")
+        ls = lines_of[r[2]]
+        line = ls[r[3] - 1] if 0 < r[3] <= len(ls) else ""
+        links = re.findall(r"\]\((https?://[^)\s#]+)\)", line)
+        target = items.get(links[-1]) if links else None
+        if target is None:
+            out.append(r)
+            continue
+        out.append((r[0], target[1], target[2], 1))
+        pre = target[0] + "::"
+        for m in members.get(target[2], ()):
+            if m[0].startswith(pre):
+                out.append((r[0] + "::" + m[0][len(pre):], m[1], m[2], m[3]))
+    return out
+
+
 def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay, upstream=None,
                     text=None):
     """Rows (name, kind, url, line) of a frozen set's symbol index. `exists`
@@ -2381,6 +2437,10 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 continue
             ikind = (m.group(1).lower() if m else "item")
             out.append((item, "rust:" + ikind.replace(" ", "-"), url, 1))
+            if ikind == "keyword" and item == "SelfTy":
+                # rustdoc names the page of the `Self` keyword SelfTy (a
+                # file name may not differ from keyword.self.html by case)
+                out.append(("Self", "rust:keyword", url, 1))
             if ikind == "macro":
                 # ruling 21: a macro is found as it is written in code: the
                 # path with "!", `name!` and the bare name, all at the page's
@@ -2394,6 +2454,14 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                         out.append((alias, "rust:macro", url, 1))
             short_type = item.rsplit("::", 1)[-1]
             for i, n in anc(url).items():
+                if i.startswith("reexport.") and ikind in ("module", "crate"):
+                    # a module's Re-exports list (`pub use crate::sync::mpsc::
+                    # RecvError;` on std::sync::mpmc): the path code writes,
+                    # std::sync::mpmc::RecvError, has no page of its own
+                    rx = urllib.parse.unquote(i[9:])
+                    if re.match(r"^\w+$", rx):
+                        out.append((item + "::" + rx, "rust:reexport", url, n))
+                    continue
                 mm = _RUST_MEMBER.match(i)
                 if mm:
                     member = urllib.parse.unquote(mm.group(2))
@@ -2406,7 +2474,13 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                         # at the member's heading line
                         out.append((short_type + "::" + member, "rust:" + mm.group(1), url, n))
                         out.append((member, "rust:" + mm.group(1), url, n))
+        # std::arch re-exports core::arch's per-architecture modules, whose
+        # item pages exist only under core/arch/ (rust-std): every core::arch
+        # row is also found as std::arch::..., the path std code writes
+        out.extend([("std::arch::" + r[0][12:],) + tuple(r[1:]) for r in out
+                    if r[0].startswith("core::arch::") and "/core/arch/" in r[2]])
         if text is not None:
+            out = rustdoc_module_reexports(out, text)
             out.extend(rustdoc_reexport_aliases(index, have, text, out))
     elif kind.startswith("pages:"):
         # read from the rendered pages (page_symbols.py): sets whose site
@@ -5553,7 +5627,22 @@ def _man_source_head(path):
 
 def man_alias_target(path, root):
     """The page a source file only points at: a symlink, or a `.so
-    man2/mmap.2` stub. -> real path of the target source, or None."""
+    man2/mmap.2` stub, followed to the end of a chain (qemu-system-arm64.1
+    -> qemu-system-aarch64.1, itself `.so man1/qemu-system.1`). -> real
+    path of the page, or None (not an alias, or a chain into nothing)."""
+    t, seen = path, set()
+    for _ in range(8):
+        nxt = _man_alias_step(t, root)
+        if nxt is None or nxt in seen:
+            break
+        seen.add(nxt)
+        t = nxt
+    if t == path:
+        return None
+    return t if _man_alias_step(t, root) is None else None
+
+
+def _man_alias_step(path, root):
     if os.path.islink(path):
         t = os.path.realpath(path)
         return t if os.path.isfile(t) else None
@@ -5775,6 +5864,7 @@ def update_man(ctx):
     for rel, (label, sec, base, text, h) in info.items():
         by_hash[(label, h)].append(rel)
     alias_rows = []
+    dup_of = {}                         # a copy's text file -> the page kept
     for (label, h), rels in by_hash.items():
         if len(rels) < 2:
             continue
@@ -5783,6 +5873,7 @@ def update_man(ctx):
         keep = next((r for r in sorted(rels) if info[r][2].rsplit(".", 1)[0] == lead), sorted(rels)[0])
         for r in rels:
             if r != keep:
+                dup_of[r] = keep
                 alias_rows.append((info[r][0], info[r][1], info[r][2], keep))
                 src = next((t[2] for t in pages if t[4] == r), None)
                 if src:
@@ -5790,6 +5881,7 @@ def update_man(ctx):
                 del info[r]
     for label, sec, base, target, src, _rel, _st in dup_known:
         if target in info:
+            dup_of[_rel] = target
             alias_rows.append((label, sec, base, target))
             nbi.setdefault("_dup", {})[src] = target
     for label, sec, base, (tl, tsec, tp, troot) in aliases:
@@ -5828,6 +5920,12 @@ def update_man(ctx):
         for term, kind, line in man_terms(text, section):
             syms.append((term, kind, rel, line))
     for label, sec, base, target in sorted(alias_rows):
+        # an alias of a copy (g++-15 -> x86_64-linux-gnu-g++-15, whose text
+        # is aarch64-linux-gnu-g++-15's): the page the copy is an alias of
+        for _ in range(4):
+            if target in info or target not in dup_of:
+                break
+            target = dup_of[target]
         if target not in info:
             continue
         name, section = base.rsplit(".", 1)

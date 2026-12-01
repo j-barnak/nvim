@@ -840,7 +840,10 @@ function S.setup(M, E)
 					if prov and ver then
 						grep_code_docs = HEADER_DOC_SETS[prov] and "headers" or (M._code_doc_sets or {})[prov] or false
 						local vdir = data_root .. "/" .. prov .. "/" .. ver
-						if vim.fn.isdirectory(vdir .. "/site") == 1 and scope:sub(1, #vdir + 5) ~= vdir .. "/site" then
+						-- (the version itself - qemu/v10.2.4 - is its site and api,
+						-- as the provider's newest version is)
+						if vim.fn.isdirectory(vdir .. "/site") == 1 and scope:sub(1, #vdir + 5) ~= vdir .. "/site"
+							and scope:gsub("/+$", "") ~= vdir then
 							-- Reading the raw tree (QEMU's docs/, the kernel's
 							-- Documentation/) of a version that also has a built site:
 							-- search that tree, not the site, or the page being read
@@ -2135,10 +2138,17 @@ function S.setup(M, E)
 				-- same tree, section and NAME line) are listed once, under the name
 				-- the NAME line gives first, with the other names after it.
 				local rows, canon, aliases = {}, {}, {}
-				for _, ln in ipairs(vim.fn.readfile(idx)) do
+				local function in_under(p)
+					return not under or p:sub(1, #under) == under
+				end
+				for _, ln in ipairs(M._man_index_lines(idx)) do
 					-- tree, section, name, NAME line, path [, "page" | "alias"]
 					local tree, sec, name, nameline, rel, what = ln:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]+)\t?(.*)$")
-					if rel and what == "alias" and (not under or (data_root .. "/man/" .. rel):sub(1, #under) == under) then
+					-- (an alias by its own section, not by where its page lives:
+					-- FD_SET(3) is select.2's; sigset_t(3type) system_data_types.7's)
+					if rel and what == "alias" and (in_under(data_root .. "/man/" .. rel)
+							or in_under(data_root .. "/man/" .. tree .. "/man" .. sec:sub(1, 1) .. "/")
+								and not (under and under:match("%.txt$"))) then
 						-- an alias (clone3 is documented on clone(2)): its own row,
 						-- opening the real page
 						local rname, rsec = rel:match("([^/]+)%.(%d%w*)%.txt$")
@@ -2153,18 +2163,26 @@ function S.setup(M, E)
 						name, sec = fname or name, fsec or sec
 						local r = { tree = tree, sec = sec, name = name, nameline = nameline, path = path }
 						rows[#rows + 1] = r
-						if nameline ~= "" then
+						-- (folded into a sibling only when its NAME line lists it:
+						-- epoll_pwait.2 repeats epoll_wait.2; clang-23.1, whose NAME
+						-- line says "clang", is a page of its own)
+						local listed = false
+						for n in ((nameline:match("^(.-)%s+[%-\u{2014}]%s") or nameline)):gmatch("[^,%s]+") do
+							listed = listed or n == name
+						end
+						if nameline ~= "" and listed then
 							local key = tree .. "\t" .. sec .. "\t" .. nameline
 							local first = nameline:match("^([^,%s]+)")
 							if not canon[key] or name == first then
 								canon[key] = r
 							end
 						end
+						r.listed = listed
 					end
 				end
 				for _, r in ipairs(rows) do
 					local key = r.tree .. "\t" .. r.sec .. "\t" .. r.nameline
-					if r.nameline == "" or canon[key] == r then
+					if r.nameline == "" or not r.listed or canon[key] == r then
 						local title = r.name .. "(" .. r.sec .. ")"
 						local names, desc = r.nameline:match("^(.-)%s+%-%s+(.*)$")
 						if not names then
@@ -2430,7 +2448,7 @@ function S.setup(M, E)
 			end
 			st(data_root .. "/.webcache/rendered.tsv")
 			st(data_root .. "/.webcache/local/rendered.tsv")
-			return vim.fn.sha256("rows-v28;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v29;" .. table.concat(parts, ";"))
 		end
 		local function file_cache_paths()
 			return FILE_CACHE_DIR .. "/all-docs.tsv", FILE_CACHE_DIR .. "/all-source.tsv", FILE_CACHE_DIR .. "/stamp"
@@ -2564,7 +2582,7 @@ function S.setup(M, E)
 		-- -> (cache file) when cached, else (nil, rows, label)
 		M._scope_file_cache = function(scope, source, build_only)
 			local scopes = type(scope) == "table" and scope or { scope }
-			local parts = { "scope-v21", tostring(source) }
+			local parts = { "scope-v22", tostring(source) }
 			for _, sc in ipairs(scopes) do
 				parts[#parts + 1] = sc
 				if sc:match("^fly:") then
@@ -2634,7 +2652,7 @@ function S.setup(M, E)
 				local st = vim.uv.fs_stat(f)
 				parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.size) or "-")
 			end
-			return vim.fn.sha256("rows-v28;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v29;" .. table.concat(parts, ";"))
 		end
 		M._symbol_cache_build = function()
 			vim.fn.mkdir(FILE_CACHE_DIR, "p")
@@ -2654,8 +2672,25 @@ function S.setup(M, E)
 			local want_site, want_frozen = nil, nil -- nil = every one
 			local label = "all"
 			local scopes = (set and set ~= "") and M._set_scopes(set) or nil
+			local page_label
 			if not scopes and not (set and set ~= "") and vim.b.docs_dir then
 				scopes = { vim.b.docs_dir }
+				-- a page of a versioned provider (bcc/v0.37.0, libafl/0.16.1/src):
+				-- that provider's set at the page's version, with its companions
+				-- (libafl-api), named "<prov> <ver>" - not by the directory
+				local p, v = scope_prov_ver(vim.b.docs_dir)
+				local all = p and M._set_scopes(p)
+				if all then
+					scopes = {}
+					for _, sc in ipairs(all) do
+						local sp = scope_prov_ver(sc)
+						scopes[#scopes + 1] = (sp == p) and (data_root .. "/" .. p .. "/" .. v) or sc
+					end
+					page_label = p .. " " .. v
+				elseif p then
+					scopes = { data_root .. "/" .. p .. "/" .. v }
+					page_label = p .. " " .. v
+				end
 			end
 			local want_books
 			if scopes then
@@ -2673,7 +2708,7 @@ function S.setup(M, E)
 						want_frozen[fset] = true
 					end
 				end
-				label = set and set ~= "" and set or (vim.fs.basename(scopes[1]))
+				label = set and set ~= "" and set or page_label or (vim.fs.basename(scopes[1]))
 			end
 			-- a set whose names are a live search of its own index files
 			-- (pydoc: half a million names of every installed package)
@@ -3330,9 +3365,35 @@ function S.setup(M, E)
 	-- directories it covers, or nil. A menu key whose docs are frozen sets
 	-- (angr, pwntools, binja, rizin, ...) resolves to those sets, never to the
 	-- provider's own (source-only) directory.
+	-- data/man/index.tsv read once per change (add_man runs once per scope
+	-- path: manposix is 1,100 pages)
+	M._man_index_lines = function(idx)
+		local st = vim.uv.fs_stat(idx)
+		local key = st and (st.mtime.sec .. ":" .. st.size) or ""
+		if not (M._man_idx_cache and M._man_idx_cache.key == key) then
+			M._man_idx_cache = { key = key, lines = st and vim.fn.readfile(idx) or {} }
+		end
+		return M._man_idx_cache.lines
+	end
+	-- the POSIX pages (sections 0p/1p/3p/7p, "posix" in the system tree):
+	-- files, wherever their section directory is
+	M._posix_man_pages = function()
+		local out = {}
+		for _, ln in ipairs(M._man_index_lines(data_root .. "/man/index.tsv")) do
+			local sec, rel, what = ln:match("^[^\t]*\t([^\t]*)\t[^\t]*\t[^\t]*\t([^\t]+)\t?(.*)$")
+			if rel and what ~= "alias" and (sec:match("p$") or sec:find("posix", 1, true)) then
+				out[#out + 1] = data_root .. "/man/" .. rel
+			end
+		end
+		return out
+	end
 	M._set_scopes = function(name)
 		if not name or name == "" then
 			return nil
+		end
+		if name == "manposix" then
+			local pages = M._posix_man_pages()
+			return #pages > 0 and pages or nil
 		end
 		local out = {}
 		local function add(d)

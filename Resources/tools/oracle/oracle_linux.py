@@ -173,6 +173,23 @@ def _dt(tree):
 def extract(tree):
     rows = []
     kd = C.kerneldoc(tree, ["include"], globs=("*.h",))
+    code = {}
+
+    def declared(rel, nm):
+        """Is `nm` in the header's code (not only in its comments)? The
+        kernel-doc head parser also takes "Inputs:" / "add_dev: ..." lines
+        of a comment's prose for a name."""
+        if rel not in code:
+            try:
+                with open(os.path.join(tree, rel), encoding="utf-8", errors="replace") as fh:
+                    t = fh.read()
+            except OSError:
+                t = ""
+            code[rel] = re.sub(r"/\*.*?\*/|//[^\n]*", " ", t, flags=re.S)
+        return re.search(r"(?<!\w)%s(?!\w)" % re.escape(nm), code[rel]) is not None
+    for nm, ents in list(kd.items()):
+        if not any(declared(e[0], nm) for e in ents):
+            del kd[nm]
     for nm, ents in kd.items():
         rel, line, kind, _m = ents[0]
         rows.append(dict(name=nm, kind="kdoc:" + kind, where="%s:%d" % (rel, line), cls="documented", need="def",
@@ -349,9 +366,9 @@ def _ctags(tree, paths):
                 if not sep:
                     continue
                 f = head.split("\t", 2) + tail.split("\t")
-                if len(f) < 4 or not re.match(r"^[A-Za-z_]\w*$", f[0]) or f[0].startswith("__UAPI_DEF") \
-                        or re.match(r"^_+[A-Z0-9_]*_H_*$", f[0]):
-                    continue   # (include guards)
+                if len(f) < 4 or not re.match(r"^[A-Za-z_]\w*$", f[0]) or f[0].startswith(("__UAPI_DEF", "__anon")) \
+                        or re.match(r"^_*[A-Z0-9_]*_H_*$", f[0]):
+                    continue   # (include guards, ctags' names for anonymous types)
                 k = CTAGS_KINDS.get(f[3])
                 ln_ = next((x[5:] for x in f[4:] if x.startswith("line:")), "")
                 if k:
@@ -414,7 +431,10 @@ def classify(rows, docs):
                 and d not in ("Documentation", "tools", "samples", "scripts", "LICENSES", "usr", ".git")]
         _KDOC_ALL[tree] = C.kerneldoc(tree, dirs)
     kdoc = _KDOC_ALL[tree]
-    words = docs.tokens(["Documentation"], exclude=("translations/**",))
+    # (only what kernel.org renders: not conf.py, *.pl scripts, the
+    # *.exceptions files of the uapi parsers, xdr specs ...)
+    words = docs.tokens(["Documentation"], exclude=("translations/**", "*.py", "*.pl", "*.sh", "*.exceptions", "*.x",
+                                                    "*.awk", "*.c", "Makefile", "*.svg", "*.dot"))
     struct_words = {}
     for r in rows:
         k, n = r["kind"], r["name"]
@@ -445,13 +465,36 @@ def classify(rows, docs):
         kd = kdoc.get(n)
         if kd and k != "kconfig":
             r["cls"], r["api"], r["evidence"] = "documented", True, "%s:%d kernel-doc" % (kd[0][0], kd[0][1])
-        elif n in words:
+        elif n in words and (k == "kconfig" or (_identifier_like(n) and
+                                                 (k != "module_param" or n in _param_refs(tree)))):
             r["cls"], r["need"], r["evidence"] = "documented", "mention", "Documentation/ mentions it"
         else:
             r["cls"] = "source-only"
     # Kconfig: only the symbols Documentation/ mentions (the spec's list)
     rows = [r for r in rows if r["kind"] != "kconfig" or r["cls"] == "documented"]
     return rows
+
+
+def _identifier_like(n):
+    """A name Documentation/ can mention as itself, not as a prose word:
+    "down", "drain", "WC", "s1" are words; kmalloc_array, FS_IOC_GETFLAGS,
+    sched_switch are names."""
+    return len(n) >= 4 and (bool(re.search(r"[_0-9]", n)) or (n.isupper() and len(n) >= 5) or
+                            bool(re.search(r"[a-z][A-Z]", n)))
+
+
+_PREFS = {}
+
+
+def _param_refs(tree):
+    """Parameter spellings Documentation/ uses: "name=" and "<mod>.name"."""
+    if tree not in _PREFS:
+        s = set()
+        for ln in C.rg(["-o", "-I", "--no-filename", "--no-line-number", "-g", "!translations/**",
+                        "-e", r"\b\w+=|\b[\w-]+\.\w+\b", "Documentation"], cwd=tree):
+            s.add(ln.rstrip("=").rsplit(".", 1)[-1])
+        _PREFS[tree] = s
+    return _PREFS[tree]
 
 
 def expected_page(row):

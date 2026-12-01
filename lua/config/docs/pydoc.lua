@@ -607,6 +607,24 @@ function P.setup(M, E)
 		pcall(vim.fn.writefile, { vim.json.encode(t) }, PROBES)
 	end
 
+	-- A quiet probe of a package's Sphinx site, once per session: its result
+	-- is cached (online.json), so the menu lists "Online documentation" only
+	-- for a package that has some.
+	M._pydoc_probing = M._pydoc_probing or {}
+	M._pydoc_probe_bg = function(d)
+		local k = d.name .. "@" .. d.version
+		if M._pydoc_probing[k] or not have("curl") then
+			return
+		end
+		M._pydoc_probing[k] = true
+		M._pydoc_probe(M._pydoc_doc_candidates(d), function(c)
+			M._pydoc_probed(d, c and c.base or false)
+			if c then
+				M._pydoc_register_site(M._pydoc_site_name(d), d.name, c.version, c.base)
+			end
+		end, 1, M._pydoc_names(d))
+	end
+
 	M._pydoc_online = function(idx, d)
 		if d.stdlib then
 			local line = d.version:match("^(%d+%.%d+)")
@@ -685,11 +703,16 @@ function P.setup(M, E)
 		end
 		local last = 0
 		local job
+		local rk = d.name .. "@" .. d.version .. "@" .. py
+		M._pydoc_render_all_jobs = M._pydoc_render_all_jobs or {}
 		notify("rendering every module of " .. d.name .. " " .. d.version .. " in the background …")
 		job = track(vim.system(argv, {
 			text = true,
 			stderr = function(_, data)
 				local n, total = (data or ""):match("(%d+) / (%d+)")
+				if n then
+					M._pydoc_render_all_jobs[rk] = { job = job, n = tonumber(n), total = tonumber(total) }
+				end
 				if n and vim.uv.now() - last > 4000 then
 					last = vim.uv.now()
 					vim.schedule(function() notify(("%s: %s / %s modules"):format(d.name, n, total)) end)
@@ -699,13 +722,26 @@ function P.setup(M, E)
 			vim.schedule(function()
 				M._pydoc_jobs[job] = nil
 				M._rendered_memo = nil
-				notify(d.name .. ": every module rendered" .. (res.code == 0 and "" or " (with errors)"))
+				local stopped = M._pydoc_render_all_jobs[rk] and M._pydoc_render_all_jobs[rk].stopped
+				M._pydoc_render_all_jobs[rk] = nil
+				notify(d.name .. (stopped and ": rendering stopped" or (": every module rendered"
+					.. (res.code == 0 and "" or " (with errors)"))))
 				if cb then
 					cb(res.code == 0)
 				end
 			end)
 		end))
+		M._pydoc_render_all_jobs[rk] = { job = job, n = 0, total = #(d.modules or {}) }
 		return job
+	end
+	-- Stop a running "render every module" of `d` (its process group).
+	M._pydoc_render_all_stop = function(py, d)
+		local r = (M._pydoc_render_all_jobs or {})[d.name .. "@" .. d.version .. "@" .. py]
+		if r and r.job and r.job.pid then
+			r.stopped = true
+			pcall(vim.uv.kill, -r.job.pid, "sigterm")
+			pcall(vim.uv.kill, r.job.pid, "sigterm")
+		end
 	end
 	vim.api.nvim_create_autocmd("VimLeavePre", {
 		group = vim.api.nvim_create_augroup("DocsPydocJobs", { clear = true }),
@@ -751,10 +787,36 @@ function P.setup(M, E)
 				lines[#lines + 1] = "  " .. t .. (vim.fn.isdirectory(loc .. "/" .. t) == 1 and "/" or "")
 			end
 			action(("Browse source  (%s: %s; ty + ctags)"):format(vim.fn.fnamemodify(loc, ":~"), shown),
-				function() M._pydoc_source(idx, d) end, lines)
+				function()
+					-- ctrl-g / :q in its files: this package's menu again, built
+					-- afresh through docs_fzf_exec (replaying fzf-lua's resume
+					-- data of a 15,000-row menu did not bring it back), over the
+					-- buffer the window showed
+					local win = vim.api.nvim_get_current_win()
+					local prev = vim.api.nvim_win_get_buf(win)
+					M._pydoc_source(idx, d, nil, function()
+						if vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(prev) then
+							pcall(vim.api.nvim_win_set_buf, win, prev)
+						end
+						M._pydoc_package(py, d)
+					end)
+				end, lines)
 		end
 		-- (until a look found nothing for this version)
-		local have_docs = d.stdlib or M._sites[M._pydoc_site_name(d)] ~= nil or M._pydoc_probed(d) ~= false
+		-- (listed only once there are docs: a built site, or a probe that found
+		-- one; an unknown package is probed now, in the background, and the
+		-- row appears from the next time its menu opens)
+		local have_docs
+		if d.stdlib then
+			local line = d.version:match("^(%d+%.%d+)")
+			have_docs = M._sites.python ~= nil and vim.tbl_contains(M._sites.python.versions or {}, line)
+		else
+			local probed = M._pydoc_probed(d)
+			have_docs = M._sites[M._pydoc_site_name(d)] ~= nil or type(probed) == "string"
+			if probed == nil then
+				M._pydoc_probe_bg(d)
+			end
+		end
 		if have_docs then
 			action(d.stdlib and ("Online documentation  (docs.python.org " .. d.version:match("^%d+%.%d+") .. ", built site)")
 				or ("Online documentation  (Sphinx site, " .. d.name .. " " .. d.version .. ")"),
@@ -764,12 +826,35 @@ function P.setup(M, E)
 						or "The project's Sphinx site (objects.inv), found from its metadata, built at the installed",
 					d.stdlib and "" or "version when it has one (else its stable / latest build); asks before building." })
 		end
-		if #(d.modules or {}) > 0 then -- (a stubs-only distribution has nothing to render)
-			action("Render every module  (so :DocsGrep pydoc finds the text of all of " .. d.name .. ")",
+		local running = (M._pydoc_render_all_jobs or {})[d.name .. "@" .. d.version .. "@" .. py]
+		if running then
+			action(("Stop rendering every module  (%d / %d done)"):format(running.n or 0, running.total or 0),
 				function()
-					M._pydoc_render_all(py, d)
-					-- (it runs in the background: back to this package's menu)
+					M._pydoc_render_all_stop(py, d)
 					vim.schedule(function() M._pydoc_package(py, d) end)
+				end,
+				{ "Stop rendering the modules of " .. d.name .. " " .. d.version, "",
+					"The pages made so far stay; the rest are made when opened." })
+		elseif #(d.modules or {}) > 0 then -- (a stubs-only distribution has nothing to render)
+			action(("Render every module  (%d; so :DocsGrep pydoc finds the text of all of %s)"):format(#(d.modules or {}), d.name),
+				function()
+					-- (asked first: thousands of modules take a long while)
+					local n = #(d.modules or {})
+					docs_fzf_exec({ ("Render all %d modules of %s %s in the background?  Yes"):format(n, d.name, d.version),
+						"No (back to " .. d.name .. ")" }, {
+						prompt = "Render every module> ",
+						fzf_opts = { ["--no-multi"] = true },
+						actions = {
+							["default"] = function(sel)
+								if sel and sel[1] and sel[1]:match("Yes$") then
+									M._pydoc_render_all(py, d)
+								end
+								-- (it runs in the background: back to this package's menu)
+								vim.schedule(function() M._pydoc_package(py, d) end)
+							end,
+							["ctrl-g"] = function() vim.schedule(function() M._pydoc_package(py, d) end) end,
+						},
+					})
 				end,
 				{ "Render every module of " .. d.name .. " " .. d.version .. " (" .. #(d.modules or {}) .. " modules)", "",
 					"In the background; afterwards :DocsGrep pydoc searches their full text.",

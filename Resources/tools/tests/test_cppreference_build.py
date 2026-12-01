@@ -345,7 +345,7 @@ def check_page(rel):
         res["absent"] = True
         return res
     md = read(path)
-    html = read(os.path.join(SRC, "en", rel + ".html"))
+    html = cb.read_source(SRC, rel)   # the live copy when fetched, else the archive
     lines = md.split("\n")
     res["universal"] = [(n, what, line[:160]) for n, what, line in util.universal_problems(md)][:5]
     ok, blocks = fences(md)
@@ -417,7 +417,7 @@ def ordered_lost(html, md):
 
 
 def ordered_check(rel):
-    lost = ordered_lost(read(os.path.join(SRC, "en", rel + ".html")), read(page_path(rel)))
+    lost = ordered_lost(cb.read_source(SRC, rel), read(page_path(rel)))
     return rel, [w for _i, w in lost][:20], len(lost)
 
 

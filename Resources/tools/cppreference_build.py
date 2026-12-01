@@ -322,8 +322,229 @@ def convert_page(html, rel, known=None):
 
 
 def read_source(src, rel):
+    """A page's HTML: the live site's copy when `fetch` has cached it (put
+    into the archive's form by from_live), else the archive's."""
+    lp = live_body(rel)
+    if lp:
+        with open(lp, "rb") as fh:
+            return from_live(docsbuild.decode(fh.read()))
     with open(os.path.join(src, "en", rel + ".html"), encoding="utf-8") as fh:
         return fh.read()
+
+
+def source_path(src, rel):
+    return live_body(rel) or os.path.join(src, "en", rel + ".html")
+
+
+# ── the live site ───────────────────────────────────────────────────────────
+#
+# The archive is a snapshot (2025-02); the site has moved on (C++26
+# reflection, <hive>, <contracts>, the C header pages). `fetch` brings every
+# page of the archive, every page the live indexes (symbol indexes, header
+# lists) link, and every page those link, into the docsbuild HTML cache at
+# 1 request/s, and records what it learned in LIVE_RECORD:
+#     pages: {rel: {"status": 200|404|..., "to": rel of a redirect target}}
+# The build then reads a page from the live copy when there is one. Page
+# names stay the archive's (operator""s is operator_q__q_s, a "*" is _star_),
+# so URLs in the library do not change; a page the site now redirects to
+# another (add_sat -> saturating_add) is replaced by its target.
+LIVE_SITE = "https://en.cppreference.com/"
+LIVE_DELAY = 1.0
+LIVE_RECORD = os.path.expanduser("~/.cache/nvim/docs-html/cppreference/live.json")
+LIVE_INDEXES = ["cpp/symbol_index"] + ["cpp/symbol_index/" + s for s in (
+    "chrono", "chrono_literals", "complex_literals", "contracts", "execution", "expos",
+    "filesystem", "linalg", "literals", "macro", "meta", "numbers", "placeholders", "pmr",
+    "ranges", "regex_constants", "rel_ops", "string_literals", "string_view_literals",
+    "this_thread", "views", "zombie_names")] + ["c/index", "cpp/header", "c/header", "cpp", "c",
+                                               "Main_Page"]
+_ESC = (('"', "_q_"), ("*", "_star_"))
+_LIVE = None
+
+
+def live_record():
+    global _LIVE
+    if _LIVE is None:
+        try:
+            with open(LIVE_RECORD, encoding="utf-8") as fh:
+                _LIVE = json.load(fh)
+        except (OSError, ValueError):
+            _LIVE = {}
+        _LIVE.setdefault("pages", {})
+    return _LIVE
+
+
+def live_url(rel):
+    from urllib.parse import quote
+    p = rel
+    for ch, esc in _ESC:
+        p = p.replace(esc, ch)
+    if p == "Main_Page":
+        return LIVE_SITE
+    return LIVE_SITE + quote(p, safe="/()~,!+-._:'")
+
+
+def rel_of_path(path):
+    """A site path ("/cpp/chrono/operator%22%22d", "/w/cpp.html", "/") as an
+    archive page name, or None when it is not a reference page."""
+    from urllib.parse import unquote
+    p = unquote(path).lstrip("/")
+    if p.startswith("w/"):
+        p = p[2:]
+    if p.endswith(".html"):
+        p = p[:-5]
+    if p in ("", "Main_Page"):
+        return "Main_Page"
+    if not (p in ("c", "cpp", "index") or p.startswith(("c/", "cpp/"))):
+        return None
+    for ch, esc in _ESC:
+        p = p.replace(ch, esc)
+    return p
+
+
+def live_body(rel):
+    """The cached live HTML of a page, when fetch got it (status 200 and not
+    a redirect to another page)."""
+    rec = live_record()["pages"].get(rel)
+    if not rec or rec.get("status") != 200 or rec.get("to"):
+        return None
+    key = sha(live_url(rel))
+    p = os.path.join(docsbuild.HTMLCACHE, key[:2], key)
+    return p if os.path.exists(p) else None
+
+
+def live_redirects():
+    return {r: v["to"] for r, v in live_record()["pages"].items() if v.get("to")}
+
+
+_SITE_HREF = re.compile(r'href="(?:https?://(?:en\.)?cppreference\.com)?(/[^"#?]*)?(#[^"]*)?"')
+_HL_DIV = re.compile(r'<div class="mw-highlight mw-highlight-lang-([\w+-]+)[^"]*"')
+
+
+def from_live(html, redirects=None):
+    """A live page (MediaWiki 1.43) in the archive's (html-book, MediaWiki
+    1.21) form, which is what the prefilter reads: links to reference pages
+    are /w/<page>.html (a redirected page's links go to its target);
+    pygments listings are GeSHi boxes (div.mw-geshi > .source-LANG > pre)."""
+    redirects = live_redirects() if redirects is None else redirects
+
+    def link(m):
+        path, frag = m.group(1), m.group(2) or ""
+        if path is None:
+            return m.group(0)
+        rel = rel_of_path(path)
+        if rel is None:
+            return m.group(0)
+        seen = set()
+        while rel in redirects and rel not in seen:
+            seen.add(rel)
+            rel = redirects[rel]
+        return 'href="/w/%s.html%s"' % (rel.replace('"', "&quot;"), frag)
+    html = _SITE_HREF.sub(link, html)
+    return _HL_DIV.sub(lambda m: '<div class="mw-geshi %s source-%s"' % (m.group(1), m.group(1)),
+                       html)
+
+
+def _live_links(html):
+    """Reference pages a live page's article links (blue links only)."""
+    from html import unescape
+    i = html.find('id="mw-content-text"')
+    j = html.find('id="catlinks"', i)
+    body = html[i:j if j > 0 else len(html)] if i >= 0 else ""
+    out = []
+    for m in re.finditer(r'<a href="([^"]*)"([^>]*)>', body):
+        if 'class="new"' in m.group(2) or "redlink=1" in m.group(1):
+            continue
+        href = unescape(m.group(1))
+        mm = re.match(r"(?:https?://(?:en\.)?cppreference\.com)?(/[^#?]*)", href)
+        if not mm or "://" in href and "cppreference.com" not in href:
+            continue
+        rel = rel_of_path(mm.group(1))
+        if rel:
+            out.append(rel)
+    return out
+
+
+def fetch_live(src, refresh=False, only_new=False, limit=0):
+    """Fetch the live site's copy of every page (see LIVE_RECORD), politely,
+    resumable: the record is saved every 25 pages."""
+    from collections import deque
+    from urllib.parse import urlsplit
+    rec = live_record()
+    pages = rec["pages"]
+    archive = set(pf.load_known(os.path.join(src, "en")))
+    queue, queued = deque(), set()
+
+    def want(rel, front=False):
+        if rel and rel not in queued:
+            queued.add(rel)
+            (queue.appendleft if front else queue.append)(rel)
+    for r in LIVE_INDEXES:
+        want(r)
+    if not only_new:
+        for r in sorted(archive):
+            want(r)
+    done = n = 0
+    t0 = time.time()
+    while queue:
+        rel = queue.popleft()
+        old = pages.get(rel)
+        if old and not refresh and (old.get("status") in (404, 410) or old.get("to")
+                                    or live_body(rel)):
+            if old.get("to"):
+                want(old["to"], True)
+            elif old.get("status") == 200:
+                for q in _live_links(docsbuild.decode(open(live_body(rel), "rb").read())):
+                    if q not in archive and q not in pages:
+                        want(q, True)
+            continue
+        url = live_url(rel)
+        f = docsbuild.fetch_ex(url, refresh=refresh, delay=LIVE_DELAY)
+        n += 1
+        entry = {"status": f.status}
+        if f.ok:
+            entry["status"] = 200
+            meta = os.path.join(docsbuild.HTMLCACHE, sha(url)[:2], sha(url) + ".json")
+            final = ""
+            try:
+                with open(meta, encoding="utf-8") as fh:
+                    final = json.load(fh).get("final_url") or ""
+            except (OSError, ValueError):
+                pass
+            html = docsbuild.decode(f.data)
+            # a MediaWiki redirect answers 200 with the target's page
+            m = re.search(r'"wgPageName":"([^"]+)"', html)
+            target = rel_of_path("/" + json.loads('"%s"' % m.group(1))) if m else None
+            if target is None and final:
+                target = rel_of_path(urlsplit(final).path)
+            if target and target != rel:
+                entry["to"] = target
+                want(target, True)
+            else:
+                # new pages pull in the pages they link (C++26 sections)
+                for q in _live_links(html):
+                    if q not in archive and q not in pages:
+                        want(q, rel not in archive)
+        elif f.network:
+            docsbuild.log("network: %s (%s); stopping, run again to resume" % (url, f.error))
+            break
+        pages[rel] = entry
+        done += 1
+        if done % 25 == 0:
+            rec["fetched"] = time.time()
+            docsbuild.write_atomic(LIVE_RECORD, json.dumps(rec))
+            docsbuild.log("  [%d/%d] %d requests, %.0fs" % (done, done + len(queue), n,
+                                                           time.time() - t0))
+        if limit and n >= limit:
+            break
+    rec["fetched"] = time.time()
+    docsbuild.write_atomic(LIVE_RECORD, json.dumps(rec))
+    st = {}
+    for v in pages.values():
+        k = "redirect" if v.get("to") else str(v.get("status"))
+        st[k] = st.get(k, 0) + 1
+    docsbuild.log("live: %d pages recorded (%s); %d requests this run"
+                  % (len(pages), ", ".join("%s %d" % kv for kv in sorted(st.items())), n))
+    return 0
 
 
 _KNOWN = None
@@ -331,14 +552,14 @@ _KNOWN = None
 
 def _worker_init(src):
     global _KNOWN
-    _KNOWN = pf.load_known(os.path.join(src, "en"))
+    _KNOWN = set(all_pages(src))
 
 
 def build_one(args):
     src, rel, force, stamp, cache = args
     dest = cache_path(rel, cache)
     try:
-        spath = os.path.join(src, "en", rel + ".html")
+        spath = source_path(src, rel)
         if not force and os.path.exists(dest) and \
                 os.path.getmtime(dest) >= max(os.path.getmtime(spath), stamp):
             return rel, "kept", None
@@ -397,7 +618,18 @@ def ensure_source(src):
 
 
 def all_pages(src):
-    return sorted(pf.load_known(os.path.join(src, "en")))
+    """The archive's pages and the live site's new ones, less the pages the
+    site now redirects elsewhere (their target is in the set instead) and
+    the live pages whose fetch failed."""
+    pages = set(pf.load_known(os.path.join(src, "en")))
+    live = live_record()["pages"]
+    for rel, v in live.items():
+        if not v.get("to") and rel not in pages and live_body(rel):
+            pages.add(rel)
+    for rel, to in live_redirects().items():
+        if to in pages:
+            pages.discard(rel)
+    return sorted(pages)
 
 
 # ── the index ───────────────────────────────────────────────────────────────
@@ -413,6 +645,7 @@ CPP_AREAS = [
     ("named_req", "Named requirements"),
     ("concepts", "Concepts"),
     ("error", "Error handling / diagnostics"),
+    ("contract", "Contracts (contract assertions)"),
     ("memory", "Memory management"),
     ("types", "Type support / metaprogramming"),
     ("utility", "Utilities"),
@@ -648,11 +881,16 @@ def build_index(src, pages, cache_path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", nargs="?", default="build", choices=["build", "page", "index"])
+    ap.add_argument("cmd", nargs="?", default="build", choices=["build", "page", "index", "fetch"])
     ap.add_argument("path", nargs="?")
     ap.add_argument("--src", default=SRC)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--refresh", action="store_true", help="fetch: ask the site again for "
+                    "pages already fetched (conditional requests)")
+    ap.add_argument("--only-new", action="store_true", help="fetch: only the pages the live "
+                    "indexes reach that the archive does not have")
+    ap.add_argument("--limit", type=int, default=0, help="fetch: stop after this many requests")
     ap.add_argument("--only", default="", help="build only pages under this path prefix")
     ap.add_argument("--dest", default=DOCS, help="docs root to write into (default: "
                     "Resources/docs); pages go to <dest>/.webcache, the index to "
@@ -660,6 +898,8 @@ def main():
     args = ap.parse_args()
 
     ensure_source(args.src)
+    if args.cmd == "fetch":
+        return fetch_live(args.src, args.refresh, args.only_new, args.limit)
     pages = all_pages(args.src)
     if args.cmd == "page":
         rel = (args.path or "").replace(".html", "")

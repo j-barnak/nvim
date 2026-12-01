@@ -14,8 +14,13 @@ documented  = a dependency name the angr docs' prose / roles write
               (cle.Loader, claripy.BVS, pyvex.IRSB, archinfo.ArchAMD64 ...),
               confirmed against the dependency source: need=mention through
               :DocsGrep angr
-source-only = every other public name of the dependency (its reference is
-              not in :Docs angr; see NOT_UPSTREAM.md)
+              or a name the dependency's own API reference documents
+              (docs.angr.io/projects/<dep>, now :Docs angr-<dep>-docs, in
+              angr's scope): its objects.inv lists it, under its own name or
+              re-exported (cle.backends.elf.elf.ELF.close is cle.ELF.close
+              there): need=mention, the inventory's spelling
+source-only = every other public name of the dependency (no reference
+              documents it upstream; see NOT_UPSTREAM.md)
 """
 import os
 import re
@@ -66,7 +71,44 @@ def _doc_names(tree):
     return names
 
 
+INV = "https://docs.angr.io/projects/%s/en/latest/objects.inv"
+
+
+def _inventories():
+    """{package: {documented python name}} from each dependency reference's
+    objects.inv (through docsbuild's HTML cache; docs.angr.io is slow)."""
+    tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, tools)
+    import docsbuild
+    out = {}
+    for d in DEPS + ("claripy",):
+        f = docsbuild.fetch_ex(INV % d, delay=30)
+        if f.data is None:
+            continue
+        out[d] = {n for n, k, _u, _disp in docsbuild.read_inventory(f.data) if k.startswith("py:")}
+    return out
+
+
+def _inv_name(name, inv, kind=""):
+    """The name a dependency reference documents `name` under: itself, or a
+    re-export with the same trailing components (Class.member, Class)."""
+    pk = name.split(".")[0]
+    have = inv.get(pk) or set()
+    if name in have:
+        return name
+    parts = name.split(".")
+    for k in (3, 2, 1):
+        if len(parts) <= k or (k == 1 and kind in ("method", "module")):
+            continue        # a bare method name (close) matches any class's
+        tail = "." + ".".join(parts[-k:])
+        cands = sorted((n for n in have if n.endswith(tail) or n == pk + tail), key=len)
+        if cands:
+            return cands[0]
+    return None
+
+
 def classify(rows, docs):
+    inv = _inventories()
     named = _doc_names(docs.tree)
     have = {r["name"] for r in rows}
     # claripy's public functions are re-exported at the package top
@@ -93,8 +135,15 @@ def classify(rows, docs):
             if spelled != r["name"]:
                 r["where"] += " [%s]" % r["name"]
                 r["name"] = spelled
+        elif _inv_name(r["name"], inv, r["kind"]):
+            spelled = _inv_name(r["name"], inv, r["kind"])
+            r.update(cls="documented", need="mention",
+                     evidence="%s lists %s" % (INV % r["name"].split(".")[0], spelled))
+            if spelled != r["name"]:
+                r["where"] += " [%s]" % r["name"]
+                r["name"] = spelled
         else:
-            r.update(cls="source-only", note="dependency API: reference at docs.angr.io/projects/%s, not in :Docs angr"
+            r.update(cls="source-only", note="dependency API: docs.angr.io/projects/%s documents no such name"
                      % r["name"].split(".")[0])
     extra = sorted(n for n in named if n not in matched and not any(h.startswith(n + ".") for h in have))
     for n in extra:

@@ -108,8 +108,8 @@ def live_index():
     """{"cpp": {last name: (page?, href)}, "c": {...}, "headers": {name: page?}}"""
     cpp = {}
     for sub in [""] + ["/" + x for x in SUBS]:
-        if sub == "/zombie_names":
-            continue
+        if sub in ("/zombie_names", "/expos"):
+            continue   # removed names; exposition-only names (cw, has_parent, is_base ...) are no API
         for n, v in _tt_names(_fetch("cpp/symbol_index" + sub)).items():
             k = n.split("::")[-1]
             if k not in cpp or (v[0] and not cpp[k][0]):

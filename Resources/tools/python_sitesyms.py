@@ -5,6 +5,9 @@
 extra_symbols(built, version, known) -> [(name, kind, page.md, line)]
 (known: {name: (kind, page.md, line)} of the rows already there)
 
+A class directive with two signatures (set / frozenset in 3.11-3.12):
+combined_class_aliases mirrors the members filed under the last name.
+
 A module documented under two names on one page (3.15's profiling.tracing,
 also `.. module:: cProfile`): the second name mirrors the first's rows
 (module_aliases), so cProfile.runctx still finds profiling.tracing.runctx.
@@ -125,9 +128,57 @@ def moved_aliases(version, known, seen):
     return out
 
 
+def combined_class_aliases(built, known):
+    """One class directive with several signatures (3.11/3.12 stdtypes:
+    `.. class:: set([iterable])` / `frozenset([iterable])`): Sphinx files the
+    members under the last name only, so objects.inv has frozenset.update,
+    frozenset.add ... and no set.* at all. The signatures render as headings
+    on consecutive lines (blank lines between); every member row of the last
+    name below them is mirrored under each earlier name (set.update at the
+    `update(*others)` heading). A name the inventory already has keeps its
+    row (3.13+ documents set and frozenset separately)."""
+    classes = {}
+    for name, (kind, page, line) in known.items():
+        if kind in ("py:class", "py:exception"):
+            classes.setdefault(page, []).append((line, name))
+    out = []
+    for page, rows in classes.items():
+        # built is keyed by the page's .html name, rows name the .md
+        got = built.get(page) or built.get(re.sub(r"\.md$", ".html", page))
+        if not got:
+            continue
+        lines = got[1].split("\n")
+        rows.sort()
+        group = [rows[0]] if rows else []
+        groups = []
+        for prev, cur in zip(rows, rows[1:]):
+            between = lines[prev[0]:cur[0] - 1]   # lines strictly between the two
+            if cur[0] > prev[0] and all(not x.strip() for x in between):
+                group.append(cur)
+            else:
+                groups.append(group)
+                group = [cur]
+        groups.append(group)
+        for g in groups:
+            if len(g) < 2:
+                continue
+            last_line, last = g[-1]
+            pre = last + "."
+            for name, (kind, mpage, mline) in known.items():
+                if not name.startswith(pre) or mpage != page or mline <= last_line:
+                    continue
+                member = name[len(pre):]
+                for _l, other in g[:-1]:
+                    alias = other + "." + member
+                    if alias not in known:
+                        out.append((alias, kind, page, mline))
+    return out
+
+
 def extra_symbols(built, version, known=None):
     known = known or {}
     out = module_aliases(built, known)
+    out += combined_class_aliases(built, known)
     out += moved_aliases(version, known, {r[0] for r in out})
     lib = _lib(version)
     if not lib:

@@ -1056,6 +1056,79 @@ class InvariantHooks(unittest.TestCase):
         out = subprocess.run(argv[:1] + ["-n", "--no-filename"] + argv[1:], capture_output=True, text=True).stdout
         self.assertTrue(out.startswith("%d" % n), out[:200])
 
+    def test_docs_symbol_from_a_versioned_page(self):
+        """:DocsSymbol with no set, run from a page of a versioned provider
+        (libafl/0.16.1/src, qemu/<ver>/site...): that provider's index at the
+        page's version with its companions (libafl-api), labelled
+        "<prov> <ver>" - never the directory name ('src', 'v0.37.0')."""
+        out = nvim_lua(
+            "vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+            "local dr = vim.fn.stdpath('data') .. '/docs'\nlocal res, notes = {}, {}\n"
+            "d.notify = function(m) notes[#notes + 1] = m end\n"
+            "for _, rel in ipairs({ 'libafl/0.16.1/src', 'qemu/v11.1.4/site', 'linux/v7.2/site', 'aflpp/v5.03c', 'python/3.15/site' }) do\n"
+            "  if vim.fn.isdirectory(dr .. '/' .. rel) == 1 then\n"
+            "    vim.cmd('enew'); vim.b.docs_dir = dr .. '/' .. rel\n"
+            "    local got\n    d._list_capture = function(file) got = file end\n"
+            "    pcall(d.symbols, nil)\n    d._list_capture = nil\n"
+            "    res[rel] = got and #vim.fn.readfile(got) or 0\n  end\nend\n"
+            "io.stdout:write(vim.json.encode({ res = res, notes = notes }))", timeout=600)
+        r = json.loads(out[out.index("{"):])
+        for rel, n in r["res"].items():
+            self.assertGreater(n, 0, (rel, r["notes"]))
+        self.assertFalse([m for m in r["notes"] if "no symbol index" in m], r["notes"])
+
+    def test_oracle_round4_matching(self):
+        """Qualified names the docs write otherwise: a re-export path
+        (claripy.SI -> angr.rustylib.claripy.ast.bv.SI), the leaf on its
+        module's page when every other row only has longer names
+        (configparser.Interpolation, difflib.Match in the case typed); a man
+        page's struct (addrinfo: "struct addrinfo {" before NAME lines that
+        only hold getaddrinfo; io_uring_sqe: no io_uring_sqe_* page first);
+        the match kept in the row's text (vfio_intx_update at column 394)."""
+        if have_set(DATA, "angr", "v10.0.7", "api"):
+            rows, _ = pipeline_rows("claripy.SI", 'd._set_scope("angr")')
+            self.assertIn("claripy.ast.bv.SI", rows[0])
+        rows, _ = pipeline_rows("configparser.Interpolation", 'd._set_scope("python")')
+        if rows:
+            self.assertTrue(re.search(r"(?<![\w])Interpolation(?![\w])", rows[0]), rows[:2])
+        rows, _ = pipeline_rows("difflib.Match", 'd._set_scope("python")')
+        if rows:
+            self.assertIn("Match(", rows[0])
+        rows, _ = pipeline_rows("addrinfo", 'd._set_scope("man3")')
+        if rows:
+            self.assertIn("struct addrinfo {", rows[0])
+        rows, _ = pipeline_rows("io_uring_sqe", 'd._set_scope("man")')
+        if rows:
+            self.assertIn("struct io_uring_sqe {", rows[0])
+        rows, _ = pipeline_rows("vfio_intx_update", 'd._set_scope("qemu")')
+        if rows:
+            self.assertTrue(any("vfio_intx_update" in r for r in rows[:3]), rows[:3])
+
+    def test_kernel_parameter_entry_and_man_listing(self):
+        """A kernel command-line parameter's entry ("pci=option[,option...]
+        [PCI,EARLY]", in a code block) is its definition: `pci=` finds it
+        first. :DocsFile manN: a page whose NAME line does not list its own
+        name is a row of its own (clang-23); an alias is listed in its own
+        section (FD_SET(3) -> select(2)); the page before its alias rows;
+        manposix is the POSIX pages."""
+        rows, _ = pipeline_rows("pci=", 'd._set_scope("linux")')
+        if rows:
+            self.assertIn("pci=option", rows[0])
+        out = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "local o = {}\nfor _, c in ipairs({ {'man1','clang-23'}, {'man3','FD_SET'}, {'man3','sd_bus_error_map'}, {'manposix','nan'} }) do\n"
+                       "  o[c[1] .. ' ' .. c[2]] = d._ranked_rows('file', c[1], c[2])[1] or ''\nend\n"
+                       "io.stdout:write(vim.json.encode(o))", timeout=600)
+        o = json.loads(out[out.index("{"):])
+        idx = open(os.path.expanduser("~/.local/share/nvim/docs/man/index.tsv"), encoding="utf-8", errors="replace").read()
+        if "\tclang-23\t" in idx:
+            self.assertTrue(o["man1 clang-23"].startswith("clang-23(1)"), o)
+        if "\tFD_SET\t" in idx:
+            self.assertTrue(o["man3 FD_SET"].startswith("FD_SET(3) \u2192 select(2)"), o)
+        if "\tsd_bus_error_map\t" in idx:
+            self.assertTrue(o["man3 sd_bus_error_map"].startswith("sd_bus_error_add_map(3)"), o)
+        if "nan.3posix" in idx:
+            self.assertTrue(o["manposix nan"].startswith("nan(3posix)"), o)
+
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
                  "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]

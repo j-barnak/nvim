@@ -159,12 +159,15 @@ io.stdout:write("JSON:" .. vim.json.encode(out) .. "\n")
 
 
 def lua_env():
-    """The environment the owner's Neovim runs in: the scratch venv active
-    when there is one (ORACLE_PYDOC_VENV, else the round-3 re2 venv)."""
+    """The environment the owner's Neovim runs in: their inventory as it is
+    (no test venv: this runs against the owner's real index, and a test's
+    interpreter must never enter it); ORACLE_PYDOC_VENV names a venv of the
+    owner's to check as the active one."""
     env = dict(os.environ)
-    venv = os.environ.get("ORACLE_PYDOC_VENV") or \
-        "/tmp/claude-1000/-home-jared--config-nvim/d8d8ee9e-3384-44e1-9293-0c6e8c88c297/scratchpad/re2/venv"
-    if os.path.isfile(os.path.join(venv, "bin", "python")):
+    env.pop("VIRTUAL_ENV", None)
+    env.pop("CONDA_PREFIX", None)
+    venv = os.environ.get("ORACLE_PYDOC_VENV") or ""
+    if venv and os.path.isfile(os.path.join(venv, "bin", "python")):
         env["VIRTUAL_ENV"] = venv
         env["PATH"] = os.path.join(venv, "bin") + os.pathsep + env.get("PATH", "")
     return env

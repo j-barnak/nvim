@@ -6,8 +6,8 @@ in their base section). The rendered pages are data/man/system/manN.
 Each name: its NAME line is found by :DocsGrep manN <name> (need=def), and
 the page is the first :DocsFile manN row (file "<name>(<sec>)" / page path).
 The default run is man2; VARIANTS: man1 man3 man4 man5 man6 man7 man8
-manposix (the POSIX pages, 1posix/3posix/7posix/1p, searched in the "man"
-set: they live in the man1/man3/man7 page dirs; the manN runs leave them out).
+manposix (the POSIX pages, 1posix/3posix/7posix/1p, searched in the
+"manposix" set; the manN runs leave them out).
 
 Besides the whatis names, from the installed roff sources
 (/usr/share/man/manN/*):
@@ -272,7 +272,7 @@ def tree():
 def VARIANTS():
     return [R.variant("man" + s, "man" + s, man_version, "/usr/share/man", make_extract(s), classify, expected_page)
             for s in "1345678"] + \
-        [R.variant("manposix", "man", man_version, "/usr/share/man", make_extract("", posix=True), classify,
+        [R.variant("manposix", "manposix", man_version, "/usr/share/man", make_extract("", posix=True), classify,
                    lambda row: r"/man[137]/[^/]*(?:posix|\.\dp)\.")]
 
 

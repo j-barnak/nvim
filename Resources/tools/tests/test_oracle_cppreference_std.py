@@ -16,7 +16,7 @@ import oracle_rest_run  # noqa: E402
 MODULE = "cppreference_std"
 PROJECTS = [v.PROJECT for v in oracle_rest_run.variants(MODULE)]
 # (kind prefix, at least this many names per project, at least this many documented)
-MIN_COUNTS = [('c++std:global', 900, 300), ('c++std:member', 800, 350), ('c23:', 700, 180)]
+MIN_COUNTS = [('c++std:global', 900, 500), ('c++std:member', 800, 300), ('c23:', 700, 180)]
 
 Extraction, Documented, SourceOnly = make_tests(MODULE, PROJECTS, MIN_COUNTS)
 

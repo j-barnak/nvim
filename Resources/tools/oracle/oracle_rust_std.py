@@ -17,15 +17,23 @@ data-channel="1.100.1"), from the compiler, not from the pages:
                 counted as "nightly-only"); keywords and attribute docs
                 (#[doc(keyword = ..)], #[doc(attribute = ..)]) come from it
 
+Stable check: the JSON is a nightly's, so every item must also be on the
+stable 1.100.1 HTML that rustup's rust-docs ships (HTML): the item's page,
+or for a member an id="method.x" / "tymethod.x" / "structfield.x" /
+"variant.x" / "associatedconstant.x" / "associatedtype.x" anchor on its
+owner's page. Items the stable pages do not show (slice::median, Deref
+targets rustdoc does not list on that page, reference::* impls it does not
+render, to_tokens on primitives) become source-only. std::arch::<target>
+items have no std pages in the stable docs: they are checked and spelled
+as core::arch::<target>::*.
+
 Names are spelled as :DocsSymbol rust-std spells them: std::vec::Vec,
-std::vec::Vec::push, str::len, u8::MAX, as (keyword).
-documented  = every item: rustdoc gives each a page / page section
-  std items + primitives + keywords: need=def, api (the exact :DocsSymbol row
-      first); members: member (any rank) + api
-  core / alloc / proc_macro / test items std does not re-export (core::
-      intrinsics..., proc_macro::TokenStream, test::bench::Bencher): need=
-      mention; :Docs rust-std carries only those crates' index pages, so a
-      miss is "content"
+std::vec::Vec::push, str::len, u8::MAX, as (keyword), core::arch::x86_64::
+_mm_add_ps, proc_macro::TokenStream.
+documented  = every item the stable HTML shows: need=def, api (the exact
+      :DocsSymbol row first); members also member (any rank). core / alloc /
+      proc_macro / test items std does not re-export are expected the same
+      way (:Docs rust-std carries those crates' pages since 2026-12-01).
 Not taken: associated types of trait impls (`type Output = ..` per impl),
 auto-trait (synthetic) impls, std_detect's internals.
 """
@@ -48,6 +56,11 @@ JSON_DIR = os.path.join(R.FETCH, "rust-docs-json-1.100.0-nightly-2026-09-25", "r
 CRATES = ("std", "core", "alloc", "proc_macro", "test", "std_detect")
 BACKPORTS = [("never::as_ref", "library/core/src/convert/mod.rs (impl AsRef<T> for !)"),
              ("never::as_mut", "library/core/src/convert/mod.rs (impl AsMut<T> for !)")]
+HTML = os.path.expanduser("~/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/share/doc/rust/html")
+PAGE_PREFIX = {"struct": "struct", "enum": "enum", "union": "union", "trait": "trait", "macro": "macro",
+               "function": "fn", "type": "type", "constant": "constant", "static": "static",
+               "traitalias": "traitalias", "derive": "derive", "attribute": "attr", "extern_type": "foreigntype"}
+MEMBER_IDS = ("method", "tymethod", "structfield", "variant", "associatedconstant", "associatedtype")
 TOP_KIND = {"struct": "struct", "enum": "enum", "union": "union", "trait": "trait", "macro": "macro",
             "function": "function", "type_alias": "type", "trait_alias": "traitalias", "constant": "constant",
             "static": "static", "module": "module", "primitive": "primitive"}
@@ -371,17 +384,98 @@ def _is_arch(r):
         re.match(r"^(?:std|core)::arch::", r.get("parent") or "") is not None
 
 
+_IDS = {}
+
+
+def _page_ids(path):
+    if path not in _IDS:
+        try:
+            t = open(path, encoding="utf-8", errors="replace").read()
+            _IDS[path] = set(re.findall(r'id="([a-z]+\.[^"]+?)(?:-\d+)?"', t))
+        except OSError:
+            _IDS[path] = None
+    return _IDS[path]
+
+
+def _item_page(name, kind):
+    """The stable 1.100.1 HTML page of a top-level item, or None."""
+    parts = name.split("::")
+    if len(parts) == 1:
+        sub = {"primitive": "primitive", "keyword": "keyword", "attribute": "attribute"}.get(kind)
+        for crate in ("std", "core"):
+            f = os.path.join(HTML, crate, "%s.%s.html" % (sub, name)) if sub else None
+            if f and os.path.isfile(f):
+                return f
+        return None
+    if kind == "module":
+        f = os.path.join(HTML, *parts, "index.html")
+        return f if os.path.isfile(f) else None
+    d = os.path.join(HTML, *parts[:-1])
+    pre = PAGE_PREFIX.get(kind)
+    if pre:
+        f = os.path.join(d, "%s.%s.html" % (pre, parts[-1]))
+        if os.path.isfile(f):
+            return f
+    # a macro attribute / derive spelled differently: any page of that name
+    import glob
+    hits = glob.glob(os.path.join(glob.escape(d), "*.%s.html" % glob.escape(parts[-1])))
+    return hits[0] if hits else None
+
+
+def on_stable_html(row):
+    """Does the stable 1.100.1 HTML (rustup's rust-docs) show this item?"""
+    if not os.path.isdir(HTML):
+        return True   # no local copy: keep the JSON's word
+    k = row["kind"].split(":", 1)[1]
+    if row.get("parent"):
+        par = row["parent"]
+        page = _item_page(par, "primitive") if "::" not in par else None
+        if page is None and "::" in par:
+            for pk in ("struct", "enum", "union", "trait", "type", "extern_type", "traitalias"):
+                page = _item_page(par, pk)
+                if page:
+                    break
+        if page is None:
+            return False
+        ids = _page_ids(page) or set()
+        mem = row["name"].rsplit("::", 1)[1]
+        return any("%s.%s" % (p, mem) in ids for p in MEMBER_IDS)
+    return _item_page(row["name"], k) is not None
+
+
+def _stable(rows):
+    """Rows the stable HTML does not show -> source-only (nightly JSON only:
+    slice::median, Deref targets rustdoc does not list on that page, impls
+    the stable pages do not render)."""
+    for r in rows:
+        if r.get("cls") == "documented" and not on_stable_html(r):
+            # std::arch's per-target modules have no pages of their own in
+            # the stable docs: the pages are core::arch::<target>::*
+            alt = None
+            if r["name"].startswith("std::arch::") or (r.get("parent") or "").startswith("std::arch::"):
+                alt = dict(r, name="core" + r["name"][3:] if r["name"].startswith("std::") else r["name"],
+                           parent=("core" + r["parent"][3:]) if r.get("parent") else None)
+                if not alt["parent"]:
+                    alt.pop("parent")
+            if alt and on_stable_html(alt):
+                r.update(alt, note="std::arch re-export; the stable page is core::arch's")
+                continue
+            r.update(cls="source-only", need="", api=False,
+                     note="in the 1.100.0-nightly rustdoc JSON, not on the stable 1.100.1 HTML page")
+    return rows
+
+
 def extract(tree):
     """Everything but the SIMD intrinsics of std::arch / core::arch (the
     rust-std-arch variant's)."""
     if tree not in _ALL:
-        _ALL[tree] = extract_all(tree)
+        _ALL[tree] = _stable(extract_all(tree))
     return [r for r in _ALL[tree] if not _is_arch(r)]
 
 
 def extract_arch(tree):
     if tree not in _ALL:
-        _ALL[tree] = extract_all(tree)
+        _ALL[tree] = _stable(extract_all(tree))
     return [r for r in _ALL[tree] if _is_arch(r)]
 
 
@@ -425,8 +519,7 @@ def extract_all(tree):
         if crate == "std" or k == "primitive":
             r.update(need="def", api=True, evidence="rustdoc page (%s item)" % key[0])
         else:
-            r.update(need="mention", evidence="rustdoc page %s/ (not re-exported by std)" % crate,
-                     note="%s-only item: :Docs rust-std carries %s's index page only" % (crate, crate))
+            r.update(need="def", api=True, evidence="rustdoc page %s/ (not re-exported by std)" % crate)
         rows.append(r)
         if k in ("struct", "enum", "union", "trait", "primitive"):
             owner = it["name"] if k == "primitive" else path
@@ -452,8 +545,7 @@ def extract_all(tree):
         if origin == "std" or origin.startswith("std ") or not ("::" in owner):
             r.update(need="def", member=True, api=True, evidence="rustdoc section of %s" % owner)
         else:
-            r.update(need="mention", member=True, evidence="rustdoc section of %s (%s)" % (owner, origin),
-                     note="%s-only item" % origin.split()[0])
+            r.update(need="def", member=True, api=True, evidence="rustdoc section of %s (%s)" % (owner, origin))
         rows.append(r)
     # beta backports between the JSON's nightly (5ceaf6608) and 1.100.1
     # (git diff 5ceaf6608..1.100.1 -- library/: the only new public items)

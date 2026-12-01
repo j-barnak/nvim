@@ -68,7 +68,11 @@ PROJECTS = {
         label="Linux", repo="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
         blob="https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/%s?h=%s#n%d",
         sparse=["/include", "/kernel", "/mm", "/drivers/base", "/fs", "/lib", "/net/core", "/block"],
-        strip="", c_files=True, plain=True),
+        strip="", c_files=True, plain=True,
+        # arch/*/include/uapi headers get pages too, and linux_extras() adds
+        # the names no header declares: tracepoints, syscalls, module
+        # parameters, boot parameters, every EXPORT_SYMBOL
+        uapi_arch=True, extras="linux", full_trees="~/Scratch/docs/linux-trees"),
     # ext: the generic C-library mode (plain "/*" and "//" / "///" doc
     # comments directly above a declaration, doxygen tags, every top-level
     # public declaration listed, enumerators indexed). qemu/linux keep the
@@ -145,6 +149,11 @@ def clone(tag):
     have = os.path.join(d.SRCROOT, PROJ, tag)
     if os.path.isdir(os.path.join(have, marker)):
         return have
+    # a full worktree made for these sets (Linux: ~/Scratch/docs/linux-trees,
+    # every release beside the :Src tree, sharing its objects) is read in place
+    full = P.get("full_trees") and os.path.join(os.path.expanduser(P["full_trees"]), tag)
+    if full and os.path.isdir(os.path.join(full, marker)):
+        return full
     root = os.path.join(d.HTMLCACHE, "repos", PROJ + "-api")
     dest = os.path.join(root, tag)
     if os.path.isdir(os.path.join(dest, marker)):
@@ -998,8 +1007,9 @@ def enumerators(decl):
     """(name, index into decl) of each enumerator of an enum declaration."""
     out, depth = [], 0
     for k, ln in enumerate(decl):
-        if depth == 1 and not ln.lstrip().startswith(("#", "//", "/*", "*")):
-            if P.get("ext") or P.get("plain"):
+        first = depth == 0 and "{" in ln and (P.get("ext") or P.get("plain"))   # "enum x { A, B,"
+        if (depth == 1 or first) and (P.get("ext") or P.get("plain")) and not ln.lstrip().startswith("#"):
+            if True:
                 # every NAME[ = value] of a comma list on the line
                 # ("UC_X86_REG_FPSW, UC_X86_REG_FS, UC_X86_REG_GS,")
                 code = re.sub(r"/\*.*?\*/|//.*$", "", ln).split("{")[-1].split("}")[0]
@@ -1019,10 +1029,10 @@ def enumerators(decl):
                     m = re.match(r"^\s*([A-Za-z_]\w*)\s*(?:=.*)?$", part)
                     if m and part.strip():
                         out.append((m.group(1), k))
-            else:
-                m = _ENUMERATOR.match(ln)
-                if m:
-                    out.append((m.group(1), k))
+        elif depth == 1 and not ln.lstrip().startswith(("#", "//", "/*", "*")):
+            m = _ENUMERATOR.match(ln)
+            if m:
+                out.append((m.group(1), k))
         depth += ln.count("{") - ln.count("}")
     return out
 
@@ -1084,6 +1094,14 @@ def toplevel(lines, i, st):
         return None
     text = " ".join(l.strip() for l in decl)
     if ";" not in text:
+        # a function defined in a header whose "static inline" sits on an
+        # earlier line, behind #if/#else (div64.h's __arch_xprod_64)
+        if kind == "c:function" and "{" in text and (P.get("plain") or P.get("ext")):
+            k = i - 1
+            while k >= 0 and re.match(r"^\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b", lines[k]):
+                k -= 1
+            if k >= 0 and re.match(r"^(static|inline|__always_inline|static\s+inline)\b", lines[k]):
+                return decl, kind, name
         return None     # a function definition in a header (its body follows)
     return decl, kind, name
 
@@ -1298,8 +1316,8 @@ def undocumented_ext(lines, st, documented, rel, tag, doc_aggs=()):
         if st[i][1] or st[i][0] > 0:
             i += 1
             continue
-        if re.match(r"^(?:typedef\s+)?(?:(?:PACKED|__packed|GCC_PACKED)\s+)?(?:struct|union|enum)\b[^;(]*(?:\{\s*)?$", ln) and \
-                (ln.rstrip().endswith("{") or (i + 1 < n and lines[i + 1].startswith("{"))):
+        if re.match(r"^(?:typedef\s+)?(?:(?:PACKED|__packed|GCC_PACKED)\s+)?(?:struct|union|enum)\b[^;(]*(?:\{.*)?$", ln) and \
+                ("{" in ln and not re.search(r"\}\s*\w*\s*;", ln) or (i + 1 < n and lines[i + 1].startswith("{"))):
             decl, kind, name, _ = declaration(lines, i)
             if name and kind in ("c:struct", "c:union", "c:enum"):
                 kwname = re.match(r"(?:typedef\s+)?(?:(?:PACKED|__packed|GCC_PACKED)\s+)?(?:struct|union|enum)\s*(\w*)",
@@ -1330,7 +1348,9 @@ def undocumented_ext(lines, st, documented, rel, tag, doc_aggs=()):
             while decl[-1].rstrip().endswith("\\") and j + 1 < n and len(decl) < 40:
                 j += 1
                 decl.append(lines[j])
-            if mm.group(1) not in documented and not guard.match(mm.group(1)):
+            is_guard = re.match(r"^_*[A-Z0-9_]+_H_*$", mm.group(1)) and not ln[mm.end():].strip() \
+                if (P.get("plain") or P.get("ext")) else guard.match(mm.group(1))
+            if mm.group(1) not in documented and not is_guard:
                 add("#define %s%s" % (mm.group(1), mm.group(2) or ""), mm.group(1), "c:macro", i, decl)
             i = j + 1
             continue
@@ -1617,6 +1637,11 @@ def source_files(root):
             dn.sort()
             out += [os.path.relpath(os.path.join(dp, f), root) for f in fns
                     if f.endswith(".h") and (only is None or f in only)]
+    if P.get("uapi_arch") and os.path.isdir(os.path.join(root, "arch")):
+        for a in sorted(os.listdir(os.path.join(root, "arch"))):
+            for dp, dn, fns in os.walk(os.path.join(root, "arch", a, "include", "uapi")):
+                dn.sort()
+                out += [os.path.relpath(os.path.join(dp, f), root) for f in fns if f.endswith(".h")]
     if P["c_files"]:
         for top in sorted(os.listdir(root)):
             if top in _C_SKIP or top == "include" or not os.path.isdir(os.path.join(root, top)):
@@ -1634,6 +1659,129 @@ def source_files(root):
                     if "EXPORT_SYMBOL" in txt and "\n/**" in txt:
                         out.append(os.path.relpath(path, root))
     return sorted(out)
+
+
+_EXTRA_SKIP = {".git", "tools", "Documentation", "scripts", "usr", "LICENSES"}
+_TP = re.compile(r"^\s*(TRACE_EVENT|TRACE_EVENT_CONDITION|TRACE_EVENT_FN|TRACE_EVENT_FN_COND|TRACE_EVENT_NOP"
+                 r"|DECLARE_EVENT_CLASS|DECLARE_EVENT_CLASS_NOP|DEFINE_EVENT|DEFINE_EVENT_FN|DEFINE_EVENT_CONDITION"
+                 r"|DEFINE_EVENT_PRINT|DEFINE_EVENT_NOP|TRACE_EVENT_PERF_PERM)\(\s*(\w+)\s*(?:,\s*(\w+))?")
+_SYSC = re.compile(r"^\s*((?:COMPAT_)?SYSCALL(?:32)?_DEFINE\d|SYSCALL_DEFINE_MAXARGS|SYSCALL_DEFINE)\(\s*(\w+)")
+_MODP = re.compile(r"^\s*(module_param(?:_named|_array|_array_named|_string|_cb|_unsafe|_named_unsafe|_hw|_hw_named"
+                   r"|_hw_array|_cb_unsafe)?)\(\s*(\w+)")
+_BOOT = re.compile(r"^\s*(__setup|early_param|__setup_param|core_param)\(\s*\"([^\"]+?)=?\"")
+_EXP = re.compile(r"^\s*(EXPORT_SYMBOL(?:_GPL|_NS|_NS_GPL|_FOR_TESTS_ONLY|_IF_KUNIT)?|EXPORT_INDIRECT_CALLABLE"
+                  r"|EXPORT_SYMBOL_GPL_FOR_MODULES)\(\s*(\w+)")
+
+
+def linux_extras(root, tag):
+    """The Linux names no header page declares, scanned from the whole tree
+    (as much of it as the checkout holds) -> extra pages:
+      tracepoints.md   TRACE_EVENT / DEFINE_EVENT(class, name) / ... event names
+      syscalls.md      SYSCALL_DEFINEn(name): rows name and sys_name
+      module-params.md module_param*(name, ...): rows name and <file>.name
+      boot-params.md   __setup("name=") / early_param("name")
+      exports/<dir>.md EXPORT_SYMBOL*(name) of every .c file, by top-level dir
+    One heading per item (its source line as ONE code span), then a
+    [source] link; every row on a line that shows its name."""
+    found = {"tp": [], "sys": [], "mod": [], "boot": [], "exp": []}
+    for top in sorted(os.listdir(root)):
+        if top in _EXTRA_SKIP or not os.path.isdir(os.path.join(root, top)):
+            continue
+        for dp, dn, fns in os.walk(os.path.join(root, top)):
+            dn[:] = sorted(x for x in dn if x != ".git")
+            for f in sorted(fns):
+                if not f.endswith((".c", ".h")):
+                    continue
+                path = os.path.join(dp, f)
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        txt = fh.read()
+                except OSError:
+                    continue
+                if not any(k in txt for k in ("EVENT", "SYSCALL", "module_param", "__setup", "early_param",
+                                              "core_param", "EXPORT_")):
+                    continue
+                rel = os.path.relpath(path, root)
+                for no, ln in enumerate(txt.split("\n"), 1):
+                    if "(" not in ln:
+                        continue
+                    m = _TP.match(ln)
+                    if m:
+                        name = m.group(3) if m.group(1).startswith("DEFINE_EVENT") and m.group(3) else m.group(2)
+                        found["tp"].append((name, m.group(1), ln.strip(), rel, no))
+                        continue
+                    m = _SYSC.match(ln)
+                    if m and f.endswith(".c"):
+                        found["sys"].append((m.group(2), m.group(1), ln.strip(), rel, no))
+                        continue
+                    m = _MODP.match(ln)
+                    if m and f.endswith(".c"):
+                        found["mod"].append((m.group(2), m.group(1), ln.strip(), rel, no))
+                        continue
+                    m = _BOOT.match(ln)
+                    if m:
+                        found["boot"].append((m.group(2), m.group(1), ln.strip(), rel, no))
+                        continue
+                    m = _EXP.match(ln)
+                    if m and f.endswith(".c"):
+                        found["exp"].append((m.group(2), m.group(1), ln.strip(), rel, no))
+
+    def page(title, intro, items, extra_rows):
+        md, syms = ["# " + title, "", intro, ""], []
+        cur = None
+        for name, how, line, rel, no in items:
+            if rel != cur:
+                md += ["## %s" % rel, ""]
+                cur = rel
+            sig = re.sub(r"\s+", " ", line.rstrip("\\").strip()).replace("`", "'")
+            if len(sig) > 160:
+                sig = sig[:157].rstrip() + "..."
+            md.append("### `%s`" % sig)
+            syms.append((name, kind_of[title], len(md)))
+            extra = extra_rows(name, rel, how)
+            md += ["", "[source](%s)%s" % (BLOBURL(tag, rel, no),
+                                            (" · " + " · ".join("`%s`" % x for x in extra)) if extra else ""), ""]
+            for x in extra:
+                syms.append((x, kind_of[title], len(md) - 1))
+        text = tidy("\n".join(md).rstrip() + "\n")
+        lines = text.split("\n")
+        # 1-based md positions == page lines (no element holds a newline)
+        syms = [(n, k, l) for n, k, l in syms if 0 < l <= len(lines) and d._short(n) in d._plain(lines[l - 1])]
+        return text, syms
+
+    kind_of = {"Tracepoints": "linux:tracepoint", "System calls": "linux:syscall",
+               "Module parameters": "linux:module_param", "Boot parameters": "linux:bootparam"}
+    out = []
+    if found["tp"]:
+        t, sy = page("Tracepoints", "Linux %s · every TRACE_EVENT / DEFINE_EVENT / DECLARE_EVENT_CLASS: the event "
+                     "name is what `perf list`, tracefs (`events/<system>/<name>`) and `trace-cmd` take." % tag,
+                     found["tp"], lambda n, r, h: [])
+        out.append(("tracepoints.md", t, "Overview", "Tracepoints (TRACE_EVENT / DEFINE_EVENT)", sy))
+    if found["sys"]:
+        t, sy = page("System calls", "Linux %s · every SYSCALL_DEFINEn: the syscall `name` and its entry point "
+                     "`sys_name` (`compat_sys_name` for COMPAT_)." % tag, found["sys"],
+                     lambda n, r, h: [("compat_sys_" if h.startswith("COMPAT") else "sys_") + n])
+        out.append(("syscalls.md", t, "Overview", "System calls (SYSCALL_DEFINE)", sy))
+    if found["mod"]:
+        t, sy = page("Module parameters", "Linux %s · every module_param*(name, ...): set as `module.name=value` "
+                     "on the kernel command line or under /sys/module/<module>/parameters/name. The prefix shown "
+                     "is the source file's name (the module name may differ)." % tag, found["mod"],
+                     lambda n, r, h: ["%s.%s" % (os.path.basename(r)[:-2].replace("-", "_"), n)])
+        out.append(("module-params.md", t, "Overview", "Module parameters (module_param)", sy))
+    if found["boot"]:
+        t, sy = page("Boot parameters", "Linux %s · every __setup(\"name=\") / early_param(\"name\"): a kernel "
+                     "command-line parameter and the code that parses it." % tag, found["boot"], lambda n, r, h: [])
+        out.append(("boot-params.md", t, "Overview", "Boot parameters (__setup / early_param)", sy))
+    byd = {}
+    for it in found["exp"]:
+        byd.setdefault("/".join(it[3].split("/")[:2]) if it[3].count("/") >= 2 else it[3].split("/")[0], []).append(it)
+    for dkey, items in sorted(byd.items()):
+        kind_of["Exported symbols: " + dkey] = "linux:export"
+        t, sy = page("Exported symbols: " + dkey, "Linux %s · EXPORT_SYMBOL* in %s/: the names modules may use." % (
+            tag, dkey), items, lambda n, r, h: [])
+        rel = "exports/%s.md" % dkey.replace("/", "_")
+        out.append((rel, t, "Exported symbols", "EXPORT_SYMBOL in %s/" % dkey, sy))
+    return out
 
 
 def build(tag, dest_root, force=False):
@@ -1686,7 +1834,7 @@ def build(tag, dest_root, force=False):
     # P["extra_pages"](root, tag) -> [(rel, md, section, title, syms)]: pages
     # another builder adds to this set (source_api_extra.py: Unicorn's
     # Python binding); syms are (name, kind, line) on that page
-    extra = P.get("extra_pages")
+    extra = P.get("extra_pages") or (linux_extras if P.get("extras") == "linux" else None)
     if extra:
         for rel_, md_, sec_, title_, syms_ in extra(root, tag):
             out_ = os.path.join(api, rel_)

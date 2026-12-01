@@ -442,7 +442,9 @@ local function body(H)
 		local function mover() return (hr() - T1) / 1e9 > BUDGET end
 		local nlevel = 0
 		local seen_sig = {}
-		local SKIP = { "^Update all", "^Update " }
+		-- (and the "Yes" of a confirmation that starts a long background job,
+		-- pydoc's "Render all N modules …?  Yes"; its "No" is still walked)
+		local SKIP = { "^Update all", "^Update ", "^Render all %d+ modules .*Yes$", "^Stop rendering" }
 		local visit
 		visit = function(c, route, depth)
 			local rows = H.capture_rows(c)

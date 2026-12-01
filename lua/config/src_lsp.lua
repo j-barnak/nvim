@@ -519,10 +519,40 @@ local function tag_jump(w)
 		return false
 	end
 	local ok, tags = pcall(vim.fn.taglist, "^" .. vim.fn.escape(w, "\\^$.*[]~") .. "$")
-	if ok and #tags > 0 then
-		return pcall(vim.cmd, "tjump " .. vim.fn.fnameescape(w))
+	if not (ok and #tags > 0) then
+		return false
 	end
-	return false
+	-- The definition before what merely refers to it: in Rust ctags lists each
+	-- `impl X` as a tag of X (kind "c", implementation), and libafl's
+	-- CMainArgs went to an impl block instead of the struct. One best tag is
+	-- jumped to directly (its place in :tag's order), several equally good
+	-- ones are offered by :tjump.
+	local function rank(t)
+		local k = t.kind or ""
+		if k == "c" and (t.filename or ""):match("%.rs$") then return 3 end -- a Rust impl block
+		if k == "p" or k == "x" or k == "m" then return 2 end -- C prototypes and externs, members and fields
+		return 1
+	end
+	local best, n = nil, 0
+	for i, t in ipairs(tags) do
+		local r = rank(t)
+		if not best or r < rank(tags[best]) then
+			best, n = i, 1
+		elseif r == rank(tags[best]) then
+			n = n + 1
+		end
+	end
+	if n == 1 and #tags > 1 then
+		local esc = vim.fn.fnameescape(w)
+		if not pcall(vim.cmd, "silent tag " .. esc) then
+			return false
+		end
+		if best > 1 then
+			pcall(vim.cmd, "silent " .. (best - 1) .. "tnext")
+		end
+		return true
+	end
+	return pcall(vim.cmd, "tjump " .. vim.fn.fnameescape(w))
 end
 
 -- gd's last two resorts, in order.
@@ -631,7 +661,7 @@ end
 -- clangd answers a function's DECLARATION (a prototype in a header, often a
 -- generated one like QEMU's build/qapi/qapi-commands-*.h) until its index
 -- has the file that defines it. When gd lands on `...name(...);` take the
--- tag index's function definition instead, if it has exactly one.
+-- tag index's function definition instead (the real one among several).
 function M._follow_prototype(w)
 	local line = vim.api.nvim_get_current_line()
 	if not (line:find(w, 1, true) and line:match("%)%s*;%s*$") or line:match("[,(]%s*$")) then
@@ -647,8 +677,33 @@ function M._follow_prototype(w)
 			defs[#defs + 1] = t
 		end
 	end
-	if #defs ~= 1 then
+	if #defs == 0 then
 		return false
+	end
+	-- Several definitions (QEMU's memory_region_section_new_copy: system/
+	-- memory.c and a unit test's stub): the real one is the one outside
+	-- tests, stubs and mocks; when that still leaves several, the reader
+	-- gets the first and the rest in the location list.
+	local function rank(t)
+		local p = t.filename:lower()
+		local r = 0
+		if p:match("^tests?/") or p:match("/tests?/") or p:match("^test") then r = r + 2 end
+		if p:match("stub") or p:match("mock") or p:match("fake") or p:match("dummy") then r = r + 1 end
+		return r
+	end
+	table.sort(defs, function(a, b)
+		local ra, rb = rank(a), rank(b)
+		if ra ~= rb then return ra < rb end
+		return a.filename < b.filename
+	end)
+	if #defs > 1 and rank(defs[1]) == rank(defs[2]) then
+		local tree = M.tree_of(vim.api.nvim_buf_get_name(0))
+		local items = {}
+		for _, d in ipairs(defs) do
+			items[#items + 1] = { filename = (d.filename:match("^/") or not tree) and d.filename or (tree .. "/" .. d.filename),
+				lnum = tonumber(d.line) or 1, text = d.name }
+		end
+		pcall(vim.fn.setloclist, 0, {}, " ", { title = "definitions of " .. w, items = items })
 	end
 	local t = defs[1]
 	local f = t.filename
@@ -797,7 +852,11 @@ function M.references(opts)
 	client:request("textDocument/references", params, function(err, result)
 		vim.schedule(function()
 			local items = (not err and result) and vim.lsp.util.locations_to_items(result, client.offset_encoding) or {}
-			local partial = M.is_indexing(client) or err ~= nil
+			-- (no answer counts as partial too: a server that does not index
+			-- the file's project (pwntools' `unbits`, a qemuafl helper behind
+			-- an #ifdef, a qapi script) said "0 references" where ripgrep finds
+			-- the uses)
+			local partial = M.is_indexing(client) or err ~= nil or #items == 0
 			if not partial or not tree then
 				vim.b[buf].src_gr_via = "lsp"
 				return show(items, "references to " .. w)
@@ -816,8 +875,13 @@ function M.references(opts)
 				end
 			end
 			vim.b[buf].src_gr_via = "lsp+ripgrep"
-			notify(("src: %s still indexing: %d references from the server + %d more from ripgrep ([rg])")
-				:format(client.name:sub(5), n_lsp, added), vim.log.levels.INFO)
+			if M.is_indexing(client) then
+				notify(("src: %s still indexing: %d references from the server + %d more from ripgrep ([rg])")
+					:format(client.name:sub(5), n_lsp, added), vim.log.levels.INFO)
+			elseif added > 0 then
+				notify(("src: %s found %s; %d from ripgrep ([rg])"):format(client.name:sub(5),
+					n_lsp == 0 and "no references" or (n_lsp .. " references"), added), vim.log.levels.INFO)
+			end
 			show(items, "references to " .. w .. " (server + ripgrep)")
 		end)
 	end, buf)
@@ -1270,6 +1334,9 @@ end
 
 local kjobs = {} -- tree -> vim.SystemObj
 M._kjobs = kjobs
+-- tree -> { step = the last "::step" line, started, finished, code } (for
+-- :KernelCompileDb status)
+M._kstate = {}
 
 --- Run kernel_cdb.py on `tree` in the background. opts.arches ("x86_64,arm64"),
 --- opts.out (default: <tree>/compile_commands.json), cb(code).
@@ -1287,12 +1354,15 @@ function M.kernel_cdb(tree, opts, cb)
 	end
 	local label = vim.fn.fnamemodify(tree, ":~")
 	local last = 0
+	local st = { started = os.time(), arches = opts.arches }
+	M._kstate[tree] = st
 	local ok, job = pcall(vim.system, argv, {
 		text = true,
 		stdout = function(_, data)
 			for line in (data or ""):gmatch("[^\n]+") do
 				local msg = line:match("^::step (.*)") or line:match("^::missing (.*)")
 				if msg then
+					st.step = msg
 					vim.schedule(function()
 						local now = uv.now()
 						if opts.verbose ~= false and (now - last > 3000 or msg:match("^done") or msg:match("entries recorded")) then
@@ -1306,6 +1376,7 @@ function M.kernel_cdb(tree, opts, cb)
 	}, function(res)
 		vim.schedule(function()
 			kjobs[tree] = nil
+			st.finished, st.code, st.signal = os.time(), res.code, res.signal
 			if res.code == 3 then
 				notify("KernelCompileDb: missing tools:\n" .. (res.stderr or ""), vim.log.levels.WARN)
 			elseif res.code ~= 0 and res.signal == 0 then
@@ -1322,15 +1393,73 @@ function M.kernel_cdb(tree, opts, cb)
 	end
 end
 
---- :KernelCompileDb [arches|cancel]: the current buffer's kernel tree (or
+--- :KernelCompileDb [arches|cancel|status]: the current buffer's kernel tree (or
 --- the cwd's). The database goes to <tree>/compile_commands.json only if
 --- there is none or it was made by this tool / src_prepare; a real build's
 --- database is replaced only when you say so, after a backup.
+M.KERNEL_ARCHES = { "x86_64", "arm64", "riscv", "arm", "powerpc", "s390", "loongarch", "mips" } -- (kernel_cdb.py's)
+-- One row on the database of `tree`: running (its last step), the last run's
+-- result in this session, or what is on disk.
+function M.kernel_cdb_status(tree)
+	local label = vim.fn.fnamemodify(tree, ":~")
+	local st = M._kstate[tree]
+	if kjobs[tree] then
+		return ("KernelCompileDb %s: running for %ds%s"):format(label, os.time() - (st and st.started or os.time()),
+			st and st.step and ("; " .. st.step) or "")
+	end
+	local parts = {}
+	if st and st.finished then
+		parts[#parts + 1] = ("last run %s (%s)"):format(st.code == 0 and "finished" or (st.signal ~= 0 and "cancelled")
+			or ("failed, exit " .. tostring(st.code)), os.date("%H:%M", st.finished))
+	end
+	local okm, meta = pcall(function()
+		local fh = assert(io.open(tree .. "/.cdb/generated-by", "r"))
+		local d = vim.json.decode(fh:read("*a"))
+		fh:close()
+		return d
+	end)
+	local db = uv.fs_stat(tree .. "/compile_commands.json")
+	if M.kernel_cdb_done(tree) and db then
+		parts[#parts + 1] = ("database by kernel_cdb.py%s, %.0f MB"):format(okm and meta.at and (" at " .. meta.at:gsub("T", " ")) or "",
+			db.size / 1048576)
+	elseif db then
+		parts[#parts + 1] = "compile_commands.json from another build"
+	else
+		parts[#parts + 1] = "no database yet (:KernelCompileDb builds it)"
+	end
+	local done = {}
+	for _, a in ipairs(M.KERNEL_ARCHES) do
+		if uv.fs_stat(tree .. "/.cdb/" .. a) then
+			done[#done + 1] = a
+		end
+	end
+	if #done > 0 then
+		parts[#parts + 1] = "arches: " .. table.concat(done, ",")
+	end
+	return ("KernelCompileDb %s: %s"):format(label, table.concat(parts, "; "))
+end
+
 function M.kernel_cdb_cmd(fargs)
 	local arg = table.concat(fargs or {}, ",")
 	local tree = M.kernel_root(vim.api.nvim_buf_get_name(0)) or M.kernel_root(vim.fn.getcwd() .. "/x")
 	if not tree then
 		return notify("KernelCompileDb: not in a kernel tree", vim.log.levels.WARN)
+	end
+	if arg == "status" then
+		return notify(M.kernel_cdb_status(tree))
+	end
+	-- (anything else must be arch names: "status" was once run as an arch)
+	if arg ~= "" and arg ~= "cancel" then
+		local bad = {}
+		for a in arg:gmatch("[^,%s]+") do
+			if not vim.tbl_contains(M.KERNEL_ARCHES, a) then
+				bad[#bad + 1] = a
+			end
+		end
+		if #bad > 0 then
+			return notify(("KernelCompileDb: unknown %s (status, cancel, or arches: %s)"):format(table.concat(bad, ", "),
+				table.concat(M.KERNEL_ARCHES, " ")), vim.log.levels.WARN)
+		end
 	end
 	if arg == "cancel" then
 		if kjobs[tree] then

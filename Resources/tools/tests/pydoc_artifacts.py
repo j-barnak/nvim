@@ -191,7 +191,7 @@ def artifacts(md, data, mod=""):
         t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", "", t)  # (math)
         # ruling 13 (md_unescape): no escape outside code but "\|" in a table
         # and a "*" / "_" that would open emphasis
-        te = t if not l.lstrip().startswith("|") else t.replace("\\|", "")
+        te = t if not re.match(r"^\s*(>\s*)*\|", l) else t.replace("\\|", "")
         te = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", "", te)
         for me in re.finditer(r"\\(.)", te.replace("\\\\", "")):
             ch = me.group(1)
@@ -202,7 +202,9 @@ def artifacts(md, data, mod=""):
                 continue  # (a line that would be a heading / list / quote: needed)
             if ch in ".)" and re.fullmatch(r"\s*(>\s*)*\d+", te[:me.start()]):
                 continue  # ("1\." would start a numbered list)
-            if not ch.isalnum() and not ch.isspace():
+            # (an escape is "\\" before ASCII punctuation: "‘\\’" is the
+            # character "\\" quoted, as written)
+            if ch.isascii() and not ch.isalnum() and not ch.isspace():
                 hit("stray_escape", mod, l[:150])
                 break
         if re.search(r"\\\\\\", t):  # (three backslashes: an escape escaped again)

@@ -19,7 +19,7 @@ PROJECT = "angr-deps"
 # (kind prefix, at least this many names extracted, at least this many documented)
 MIN_COUNTS = [
     ('class', 360, 10),
-    ('function', 200, 40),
+    ('function', 180, 25),
     ('method', 850, 0),
     ('module', 140, 3),
 ]

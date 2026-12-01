@@ -287,6 +287,17 @@ class EscapeTidy(unittest.TestCase):
         self.assertIn("``__name__``", pb.prepare_doc("used for setting __name__; otherwise not."))
         self.assertIn(":math:`O(|E|)`", pb.prepare_doc("Runtime is $O(|E|)$."))
         self.assertNotIn(":math:", pb.prepare_doc("It costs $5 (approx) or $10."))
+        self.assertEqual(t(r"from https://d.org/x.html#object.\_\_hash\_\_ ok"), "from https://d.org/x.html#object.__hash__ ok")
+        self.assertEqual(t(r'underscore ("\_") and a less-than ("\<"), a \<b\>'), 'underscore (`"_"`) and a less-than ("<"), a `<b>`')
+        p = pb.prepare_doc
+        self.assertIn(":math:`P`", p("given a period $P$, in $(-P/2, P/2]$"))
+        self.assertIn(":math:`(-P/2, P/2]`", p("given a period $P$, in $(-P/2, P/2]$"))
+        self.assertIn(".. deprecated:: 0.3.2", p(".. version-deprecated:: 0.3.2\n   Use :meth:`x`."))
+        self.assertIn("`Google Cloud <https://c.g.com/x>`__", p("From [Google Cloud](https://c.g.com/x), :class:`dict`."))
+        self.assertIn("* Key: Value as derived,\n  translated.", p("For :func:`x`.\n\n* Key: Value as derived,\ntranslated.\n\n* Value."))
+        r = p("Do it.\n\nOther Parameters\n----------------\n**kwargs : :class:`Rectangle` properties\n\nProperties:\n    alpha: float\n    animated: bool\n    zorder: float\n")
+        self.assertNotIn(":param Properties", r)
+        self.assertIn("``animated``", r)
 
 
 class PageInventory(unittest.TestCase):

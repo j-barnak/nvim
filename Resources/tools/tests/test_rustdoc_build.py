@@ -4,7 +4,7 @@
 
 Re-checks, on every page of Resources/docs/rust-std as built by
 
-    rust-std  set  content  section#main-content  rustdoc,anc,abs  -  https://doc.rust-lang.org/std/
+    rust-std  set  content  section#main-content  rustdoc,anc,abs,localhtml=<1.100.1 rust-docs>  -  https://doc.rust-lang.org/std/
 
 what was verified over the whole set when the prefilter was written. Each
 page's markdown (Resources/docs/.webcache/<sha256(url)>.txt and its .anc) is
@@ -105,9 +105,21 @@ def loose(s):
     return re.sub(r",([)\]>])", r"\1", s)
 
 
+_RECIPES = []
+
+
 def raw_html(url):
-    k = sha(url.split("#")[0])
-    p = os.path.join(docsbuild.HTMLCACHE, k[:2], k)
+    # a localhtml= recipe (the toolchain's rust-docs) reads the page in
+    # place; otherwise the fetched copy in the HTML cache
+    if not _RECIPES:
+        _RECIPES.append(docsbuild.load_recipes().get(SET, []))
+    recipe, _why = docsbuild.plan_row(_RECIPES[0], url) if _RECIPES[0] else (None, None)
+    src = docsbuild.fetch_source(recipe, url) if recipe else ""
+    if src.startswith("file+"):
+        p = src[5:]
+    else:
+        k = sha(url.split("#")[0])
+        p = os.path.join(docsbuild.HTMLCACHE, k[:2], k)
     if not os.path.exists(p):
         return None
     with open(p, "rb") as fh:

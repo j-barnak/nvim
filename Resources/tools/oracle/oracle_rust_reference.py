@@ -2,9 +2,9 @@
 the Reference's test-suite and rustc link to) in rust-lang/reference at the
 commit :Docs reads (data/rust/reference, browsed live from its src/):
 source-derived (the markers are the Reference source's own rule ids).
-That clone is a88e9b8 (2026-10-06), 20 commits ahead of e24eecf9, the
-commit rust 1.100.1 pins as src/doc/reference (checked 2026-12-01 with
-GitHub's compare API); the oracle checks what :Docs shows.
+That clone is pinned (detached) at e24eecf9, the commit rust 1.100.1 pins
+as src/doc/reference (until 2026-12-01 it was a88e9b8, 20 commits ahead);
+the oracle checks what :Docs shows.
 All documented: the page that carries the marker must be the row
 (need=mention: the id appears there; any :DocsGrep rust row naming it on
 that page counts) within the first rows.

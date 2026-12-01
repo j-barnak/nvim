@@ -4428,6 +4428,7 @@ local SRC_WARN = {
 	["pwntools-docs"] = true, ["lief-docs"] = true, ["qbdi-docs"] = true,
 	["qbindiff-docs"] = true, ["drgn-docs"] = true,
 	["triton-docs"] = true, ["angr-docs"] = true,
+	["angr-cle-docs"] = true, ["angr-archinfo-docs"] = true, ["angr-pyvex-docs"] = true, ["angr-claripy-docs"] = true,
 	["dynamorio-docs"] = true,
 	sdl2 = true, sdl3 = true, frida = true, aya = true,
 	bap = true, libdrgn = true, sfml = true,
@@ -4495,6 +4496,35 @@ local VERSIONED = {
 local BOOK_SRC = {
 	-- (none at the moment; e.g. ["xv6-x86"] = "https://github.com/mit-pdos/xv6-public")
 }
+-- The source trees (directories under stdpath("data")/src) that an entry's
+-- "Explore source" / gs / :Src opens: the tree is named after the entry's key
+-- (one directory per version under it), with these exceptions: the kernel's
+-- trees are linux/<tag>; kAFL's menu opens one tree per repo (kafl,
+-- kafl-fuzzer, ...: every versioned "kafl-*"); pydoc's packages and
+-- LKL's tree live elsewhere (site-packages, the docs clone). {} when the entry
+-- has no source to explore. (For the sweep, so it does not keep its own copy.)
+M._src_names = function(key)
+	local OTHER = { kernel = { "linux" }, pydoc = {}, lkl = {} }
+	if OTHER[key] then
+		return vim.deepcopy(OTHER[key])
+	end
+	local SELF = { styx = true, ns3 = true, ansible = true, glibc = true, ghidra = true, gdb = true, cmake = true,
+		python = true, conan = true, ["android-kernel"] = true }
+	local out = {}
+	if SELF[key] or VERSIONED_PICK[key] or VERSIONED[key] or simple[key] or SRC_URLS[key] or GS_OVERRIDE[key] then
+		out[1] = key
+	end
+	if key == "kafl" then
+		for n in pairs(VERSIONED_PICK) do
+			if n:sub(1, 5) == "kafl-" then
+				out[#out + 1] = n
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
 gs_source = function(dir)
 	if not dir then
 		return
@@ -8052,6 +8082,10 @@ LOCATION["qbindiff-docs"] = { index = "qbindiff-docs/index.tsv", unit = "page" }
 LOCATION["drgn-docs"] = { index = "drgn-docs/index.tsv", unit = "page" }
 LOCATION["triton-docs"] = { index = "triton-docs/index.tsv", unit = "page" }
 LOCATION["angr-docs"] = { index = "angr-docs/index.tsv", unit = "page" }
+LOCATION["angr-cle-docs"] = { index = "angr-cle-docs/index.tsv", unit = "page" }
+LOCATION["angr-archinfo-docs"] = { index = "angr-archinfo-docs/index.tsv", unit = "page" }
+LOCATION["angr-pyvex-docs"] = { index = "angr-pyvex-docs/index.tsv", unit = "page" }
+LOCATION["angr-claripy-docs"] = { index = "angr-claripy-docs/index.tsv", unit = "page" }
 LOCATION["dynamorio-docs"] = { index = "dynamorio-docs/index.tsv", unit = "page" }
 LOCATION["rust-std"] = { index = "rust-std/index.tsv", unit = "item" }
 LOCATION["sel4-docs"] = { index = "sel4-docs/index.tsv", unit = "page" }
@@ -9444,10 +9478,40 @@ local providers = {
 				actions = { ["default"] = function(s) open_row(root, s) end },
 			})
 		end
+		-- The dependencies' references (docs.angr.io/projects/<dep>): one
+		-- frozen set each, one row each in the angr menu, a picker of its pages.
+		local deps = {
+			{ set = "angr-cle-docs", label = "CLE API reference (cle: binary loader)" },
+			{ set = "angr-archinfo-docs", label = "archinfo API reference (architectures)" },
+			{ set = "angr-pyvex-docs", label = "PyVEX API reference (VEX IR lifter)" },
+			{ set = "angr-claripy-docs", label = "claripy API reference (solver engine)" },
+		}
+		local function dep_root(set)
+			local r = resolve_docs(set) or (frozen_root .. "/" .. set)
+			return vim.fn.filereadable(r .. "/index.tsv") == 1 and r or nil
+		end
+		local function dep_picker(d)
+			local root = dep_root(d.set)
+			if not root then
+				return M.notify(d.label .. ": not built", vim.log.levels.WARN)
+			end
+			last_picker = narrative
+			docs_fzf_exec(vim.fn.readfile(root .. "/index.tsv"), {
+				prompt = d.set:gsub("^angr%-", ""):gsub("%-docs$", "") .. " docs> ",
+				fzf_opts = { ["--with-nth"] = "1", ["--delimiter"] = "\\t", ["--no-multi"] = true },
+				preview_dir = root,
+				actions = { ["default"] = function(s) open_row(root, s) end },
+			})
+		end
 		narrative = function()
 			local root = resolve_docs("angr-docs") or (frozen_root .. "/angr-docs")
 			local entries = vim.fn.readfile(root .. "/index.tsv")
 			entries[#entries + 1] = "\u{00bb} API Reference (browse angr.* modules)\tAPI-REF"
+			for i, d in ipairs(deps) do
+				if dep_root(d.set) then
+					entries[#entries + 1] = "\u{00bb} " .. d.label .. "\tDEP-" .. i
+				end
+			end
 			last_picker = narrative
 			docs_fzf_exec(entries, {
 				prompt = "angr docs> ",
@@ -9458,10 +9522,16 @@ local providers = {
 					if row:match("^\u{00bb} API Reference") then
 						return M._submenu_preview(row:gsub("\t.*$", ""), vim.fn.readfile(root .. "/api.tsv"))
 					end
+					local i = tonumber(row:match("\tDEP%-(%d+)$") or "")
+					if i and deps[i] and dep_root(deps[i].set) then
+						return M._submenu_preview(row:gsub("\t.*$", ""), vim.fn.readfile(dep_root(deps[i].set) .. "/index.tsv"))
+					end
 				end,
 				actions = { ["default"] = function(sel)
 					if not (sel and sel[1]) then return end
 					if sel[1]:match("^\u{00bb} API Reference") then return api_picker(root) end
+					local i = tonumber(sel[1]:match("\tDEP%-(%d+)$") or "")
+					if i and deps[i] then return dep_picker(deps[i]) end
 					open_row(root, sel)
 				end },
 			})

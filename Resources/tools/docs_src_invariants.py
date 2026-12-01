@@ -741,6 +741,11 @@ def judge(srcname, tree, rec, cases, col, do_back):
                 col.count("oracle_where_match" if same_loc(lf, wl, [(wf, int(wl))], tree, slack=3) else "oracle_where_other")
         elif via in ("lsp", "lsp+tags") and moved and shows and not c["tag_all"]:
             col.ok()
+        elif via in ("lsp", "lsp+tags") and not moved and same_loc(c["file"], c["line"], lsp_defs, tree):
+            # the server says the word under the cursor is declared right there
+            # (a local / parameter of the same name as the sampled symbol): a
+            # different symbol, not a gd failure
+            col.count("use_site_declares_another_symbol")
         elif not via:
             col.fail("src.gd.%s" % cid, "gd did nothing (no via recorded). " + ev + "; notes %s" % r.get("gd_notes"), "viewer")
         elif at_any_tag:

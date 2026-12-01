@@ -304,11 +304,12 @@ def _plain_text(s):
     # (HTML tags only: <T>, <=> and Vec<u8> are text)
     s = re.sub(r"</?(?:a|span|code|em|strong|b|i|br|sup|sub|div|p|img|kbd|var|small|u|s|del|ins|mark|abbr|wbr)\b[^>\n]*>", "", s)
     s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    # emphasis markers first (concealed in the viewer), then the escapes: an
+    # escaped \*\*kwargs is the text **kwargs, not bold
+    s = re.sub(r"(?<!\\)\*\*(?=\S)(.+?)(?<=[^\s\\])\*\*", r"\1", s)
+    s = re.sub(r"(?<![\w*\\])\*(?=\S)([^*\n]*?[^\s\\])\*(?![\w*])", r"\1", s)
+    s = re.sub(r"(?<=[A-Za-z0-9])\*(?=\S)([^*\n]*?[^\s\\])\*(?![\w*])", r"\1", s)
     s = re.sub(r"\\([^\w\s]|_)", r"\1", s)
-    s = s.replace("**", "")
-    # emphasis is concealed in the viewer: what the reader sees (and types)
-    s = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
-    s = re.sub(r"(?<=[A-Za-z0-9])\*(?=\S)([^*\n]*?\S)\*(?![\w*])", r"\1", s)
     return s
 
 
@@ -1299,12 +1300,20 @@ class Judge(object):
 
         pick = self.sample(tgt, self.T["headings"])
         hl = {(p, ln): plain(tx) for p in pages for ln, _lv, tx, fz in heads.get(p, []) if not fz}
+        pageset = set(pages)
         for rp in self.reg("grep-heading"):
+            if rp["path"] not in pageset:
+                # the page is no longer part of the truth (a stale render, a
+                # package the inventory dropped): nothing to replay
+                C.info["replay_stale"] = C.info.get("replay_stale", 0) + 1
+                continue
             # a case recorded under the old 80-character cut: replay it with
             # the whole heading (the ruling), cut only beyond HEAD_QMAX
             q = rp["q"]
             full = hl.get((rp["path"], rp["lnum"]))
-            if full and len(full) > len(q) and full.startswith(q.rstrip()):
+            if full:
+                # always the heading as it reads NOW (the judge's rule may
+                # have changed since the case was recorded)
                 q = cut_query(full, HEAD_QMAX)
                 if q != full:
                     cut_heads.add(q)

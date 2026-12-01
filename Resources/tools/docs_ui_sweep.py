@@ -240,6 +240,7 @@ class Sweep(object):
         p.cmd("silent! only | enew")
         time.sleep(0.3)
         self.p.lua("_SWEEP.take()")
+        self.p.lua("vim.json.encode((function() _SWEEP.opened = {} return 1 end)())")
 
     def nav(self, route, start=None):
         """Fresh: :Docs <key> (or `start`), then Enter each row of `route`.
@@ -336,6 +337,12 @@ class Sweep(object):
                 if st.get("ft") != "fzf" and st.get("name"):
                     r = ("page", st)
             if not r:
+                opened = self.p.lua("vim.json.encode((function() local o = _SWEEP.opened or {}; _SWEEP.opened = {}; "
+                                    "return o end)())") or []
+                if opened:
+                    # an external page (a web site): vim.ui.open, stubbed here, by design
+                    self.record(aid + " [vim.ui.open]", True, "opened externally: %s" % opened[-1][:200])
+                    continue
                 self.record(aid, False, "Enter opened nothing within 90 s: %s; notes %s" % (self.p.evidence(4), self.p.notes(2)))
                 continue
             kind, x = r

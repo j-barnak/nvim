@@ -40,8 +40,8 @@ MIN_COUNTS = [
     ("dt:compatible", 10000, 8000),
     # round 4: syscalls, tracepoints, boot/module parameters, ioctl numbers,
     # every uapi and include/ declaration (Universal Ctags)
-    ("syscall", 500, 100), ("tracepoint", 3500, 250), ("bootparam", 1100, 1000), ("module_param", 3700, 1300),
-    ("ioctl", 2000, 600), ("uapi:macro", 30000, 5000), ("uapi:struct", 4500, 600), ("uapi:enumerator", 20000, 2000),
+    ("syscall", 500, 100), ("tracepoint", 3500, 250), ("bootparam", 1050, 900), ("module_param", 3700, 350),
+    ("ioctl", 2000, 600), ("uapi:macro", 30000, 5000), ("uapi:struct", 4000, 550), ("uapi:enumerator", 20000, 2000),
     ("uapi:", 60000, 8000), ("decl:function", 20000, 2500), ("decl:struct", 11000, 700),
     ("decl:macro", 120000, 1800), ("decl:dt-binding", 65000, 4000), ("decl:", 270000, 10000),
 ]

@@ -24,7 +24,7 @@ for _, name in ipairs({ "DocsGrep", "DocsFile", "DocsSymbol", "DocsUpdate", "Doc
 		vim.cmd({ cmd = name, args = o.fargs, bang = o.bang })
 	end, { nargs = "*", bang = true, desc = "Browse documentation (" .. name .. ")" })
 end
--- :KernelCompileDb [arches|cancel]: an every-file compile_commands.json for
+-- :KernelCompileDb [arches|cancel|status]: an every-file compile_commands.json for
 -- the current buffer's kernel tree (Resources/tools/kernel_cdb.py, run in the
 -- background); lua/config/src_lsp.lua has the rules for an existing database.
 vim.api.nvim_create_user_command("KernelCompileDb", function(o)
@@ -33,7 +33,7 @@ end, {
 	nargs = "*",
 	desc = "Kernel tree: compile_commands.json covering every file (all arches)",
 	complete = function()
-		return { "cancel", "x86_64", "arm64", "riscv", "arm", "powerpc", "s390", "loongarch", "mips" }
+		return { "status", "cancel", "x86_64", "arm64", "riscv", "arm", "powerpc", "s390", "loongarch", "mips" }
 	end,
 })
 -- :DocsLsp on|off|status: the in-process docs language server for your own

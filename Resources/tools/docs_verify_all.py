@@ -215,9 +215,10 @@ INFRA_TESTS = ["test_mdnorm.py", "test_generators.py", "test_generators_properti
                "test_prefilters_site.py", "test_update.py", "test_sets_a.py", "test_sets_b.py", "test_sets_c.py",
                "test_sets_c_lwn.py", "test_sets_d_a.py", "test_sets_d_b.py", "test_sets_d_books.py",
                "test_sets_d_books_pdf.py", "test_sets_d_books_repo.py", "test_sets_d_c.py", "test_sets_d_d.py",
-               "test_sets_d_e.py", "test_tasks_books.py", "test_docs_back_and_builds.py"]
+               "test_sets_d_e.py", "test_tasks_books.py", "test_docs_back_and_builds.py",
+               "test_docs_invariants.py", "test_docs_src_invariants.py", "test_docs_ui_smoke.py", "test_docs_verify_all.py"]
 # slow files: only with --slow (or --all); left out by --fast too
-SLOW_TESTS = {"test_update.py", "test_src_lsp.py", "test_navigation.py", "test_cppreference_build.py",
+SLOW_TESTS = {"test_docs_src_invariants.py", "test_docs_ui_smoke.py", "test_docs_invariants.py", "test_update.py", "test_src_lsp.py", "test_navigation.py", "test_cppreference_build.py",
               "test_sphinx_python_build.py", "test_rst_fallback.py", "test_docs_back_and_builds.py"}
 # classes that drive real tmux pickers: the UI column, run only with --tmux / --ui
 UI_CLASSES = {
@@ -233,7 +234,7 @@ TEST_TIMEOUT = {"test_search_picker.py": 2400, "test_tasks_systools.py": 1800, "
                 "test_tasks_qemu.py": 1800, "test_tasks_lang.py": 1800, "test_tasks_re.py": 1800,
                 "test_tasks_osdev.py": 1800, "test_tasks_bpf.py": 1800, "test_tasks_toolchains.py": 1800}
 # never run here
-NOT_RUN = {"test_docs_verify_all.py", "test_root_entries.py", "test_parity.py"}
+NOT_RUN = {"test_root_entries.py", "test_parity.py"}
 
 # entry key -> oracle test files (test_oracle_<name>.py)
 ORACLE_MAP = {
@@ -1203,10 +1204,22 @@ TOOLS = {
 }
 
 
+SWEEP = os.path.expanduser("~/Scratch/docs/sweep")  # docs_ui_smoke / docs_src_invariants sweep outputs
+
+
+def tool_json(name, vdir, key):
+    """The newest result of a tool for an entry: <vdir>/<tool>/ or the sweep's."""
+    cands = [os.path.join(vdir, name, walk_slug(key) + ".json"), os.path.join(SWEEP, name, walk_slug(key) + ".json")]
+    cands = [c for c in cands if os.path.exists(c)]
+    return max(cands, key=os.path.getmtime) if cands else cands and cands[0] or os.path.join(vdir, name, walk_slug(key) + ".json")
+
+
 def check_tool(name, e, vdir, res, scale, run_it, extra=()):
     script, opts, tmo = TOOLS[name]
     d = os.path.join(vdir, name)
     f = os.path.join(d, walk_slug(e.key) + ".json")
+    if not run_it:
+        f = tool_json(name, vdir, e.key)
     if run_it and RESUME and os.path.exists(f):
         try:
             prev = json.load(open(f, encoding="utf-8"))
@@ -1446,7 +1459,7 @@ def write_signoff(entries, out_dir, vdir):
                 pass
         def tool(name, col):
             try:
-                d = json.load(open(os.path.join(vdir, name, walk_slug(e.key) + ".json"), encoding="utf-8"))
+                d = json.load(open(tool_json(name, vdir, e.key), encoding="utf-8"))
                 c = d["checks"].get(col) or {}
                 if c.get("na"):
                     return "n/a"

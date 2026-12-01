@@ -1300,6 +1300,34 @@ def _section_fields(kind, lines, numpy):
     return out
 
 
+_NP_SECTIONS = ("Parameters", "Other Parameters", "Returns", "Yields", "Raises", "Attributes", "Keyword Arguments",
+                "Keyword Args", "Receives", "Warns")
+
+
+def _np_subheads(doc):
+    """In a NumPy parameter section, a "Word:" line at the margin with an
+    indented block under it (matplotlib's "Properties:" after **kwargs) is
+    more of the parameter above, not a parameter named "Word:": indented
+    into that parameter's description."""
+    lines = doc.split("\n")
+    out, sec, i = [], False, 0
+    while i < len(lines):
+        l = lines[i]
+        if i + 1 < len(lines) and re.match(r"^\s*-{3,}\s*$", lines[i + 1]) and l.strip():
+            sec = l.strip() in _NP_SECTIONS
+        nxt = next((x for x in lines[i + 1:] if x.strip()), "")
+        if sec and re.match(r"^[A-Z][\w ]{0,30}:\s*$", l) and _indent(nxt) > 0 and out:
+            out.append("    " + l)
+            i += 1
+            while i < len(lines) and (not lines[i].strip() or _indent(lines[i]) > 0):
+                out.append(("    " + lines[i]) if lines[i].strip() else lines[i])
+                i += 1
+            continue
+        out.append(l)
+        i += 1
+    return "\n".join(out)
+
+
 def napoleon(doc):
     """Google / NumPy docstring sections -> reST field lists, admonitions
     and rubrics (what sphinx.ext.napoleon makes of them); a reST docstring
@@ -1633,24 +1661,29 @@ def prepare_doc(doc):
     if is_plain(doc):
         return plain_to_rst(doc)
     doc = _balance_literals(doc)
+    # Sphinx 9's directive names ("version-deprecated::"): the classic ones
+    doc = re.sub(r"(?m)^(\s*\.\. )version-(added|changed|removed)::", r"\1version\2::", doc)
+    doc = re.sub(r"(?m)^(\s*\.\. )version-deprecated::", r"\1deprecated::", doc)
+    # a Markdown link in reST ("[Google Cloud](https://...)"): a reST link
+    doc = re.sub(r"(?<![\\`])\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"`\1 <\2>`__", doc)
     # a default-role name right before a colon ("from `.pyplot` or `.Figure`:")
     # was read as a role and shown escaped: a literal
     doc = re.sub(r"(?<![:`\w])`([^`\s][^`\n]*?)`(?=:(?!\w+:`))", r"``\1``", doc)
     doc = _md_fences(doc)
     doc = _orphan_literal_marks(doc)
     doc = _doctest_breaks(doc)
-    doc = napoleon(doc)
+    doc = napoleon(_np_subheads(doc))
     # ":param \*\*kwargs:": the converter shows an unescaped name right
     # (as code), an escaped one as "\\\kwargs"
     doc = re.sub(r"(?m)^(\s*:\w+(?: [^:`]*?)? )([\\*]+)(\w+:)", lambda m: m.group(1) + m.group(2).replace("\\", "") + m.group(3), doc)
-    doc = "\n".join(_hanging_items(_kv_tables(doc.split("\n"))))
+    doc = "\n".join(_lazy_items(_hanging_items(_kv_tables(doc.split("\n")))))
     # a role closed with one backtick too many (":class:`X``", an upstream
     # typo): the author's role, without the stray mark
     doc = re.sub(r"(:\w[\w.+-]*:`[^`\n]+`)`(?!`)", r"\1", doc)
     # |name| with no substitution defined: a parameter name, as code
     if not re.search(r"^\s*\.\. \|", doc, re.M):
         # (outside code and roles: ":math:`|Z| > p`" stays math)
-        parts = re.split(r"(`[^`\n]*`)", doc)
+        parts = re.split(r"(`[^`]*`)", doc)
         doc = "".join(p if i % 2 else _SUBST.sub(r"``\1``", p) for i, p in enumerate(parts))
     # a section title inside a docstring cannot be a section in a directive
     # body: Sphinx makes it a rubric
@@ -1738,7 +1771,8 @@ def _tex_math(doc):
     # inline, within a paragraph (a formula may wrap); never in a doctest
     paras = re.split(r"(\n\s*\n)", "\n".join(out))
     return "".join(p if i % 2 or re.search(r"^\s*>>>", p, re.M) else _IMATH.sub(
-        lambda mm: ":math:`%s`" % " ".join(mm.group(1).split()) if (re.search(r"[\\^_{}=]", mm.group(1)) or re.match(r"^(?=.*[A-Za-z])(?=.*[(|+*/<>])\S+$", mm.group(1)))
+        lambda mm: ":math:`%s`" % " ".join(mm.group(1).split()) if (re.search(r"[\\^_{}=]", mm.group(1)) or re.match(r"^(?![\d\s])(?=.*[A-Za-z])(?=.*[(|+*/<>^])[^$]{1,40}$", mm.group(1))
+            or re.match(r"^[A-Za-z]$", mm.group(1)) or re.match(r"^[A-Za-z]\w{0,2} ?[<>=+*/-] ?[-\w./]{1,8}$", mm.group(1)))
         else mm.group(0), p)
         for i, p in enumerate(paras))
 
@@ -1917,6 +1951,28 @@ def _kv_tables(lines):
             continue
         out.append(l)
         i += 1
+    return out
+
+
+def _lazy_items(lines):
+    """A "* item" whose wrapped lines start at the bullet's own column
+    (distro's "* Key: Value as derived ...\ntranslated to lower case") ends
+    the list in reST and shows "\\* Key"; its lines are indented under the
+    item's text."""
+    out = []
+    col = None
+    for l in lines:
+        m = re.match(r"^(\s*)\* (?=\S)", l)
+        if m:
+            col = (len(m.group(1)), len(m.group(0)))
+            out.append(l)
+            continue
+        if col and l.strip() and _indent(l) == col[0] and not re.match(r"^\s*([-*+] |\.\. |:\w|>>>|\d+[.)] )", l):
+            out.append(" " * col[1] + l.strip())
+            continue
+        if col and (not l.strip() or _indent(l) < col[0]):
+            col = None  # (a blank line or a line left of the bullet ends the item)
+        out.append(l)
     return out
 
 
@@ -2343,6 +2399,11 @@ def _tidy_escapes(l):
         t = re.sub(r"\\<([^<>\n`]{1,60}?)\\>", lambda m: "`<%s>`" % re.sub(r"\\(.)", r"\1", m.group(1)), t)
         t = re.sub(r"^(\s*)\\\[([^\[\]\n]{1,40})\\\]:", r"\1`[\2]`:", t)
         t = re.sub(r"\\\[([^\[\]\n]*?)\\\](?![(\[:])", r"[\1]", t)
+        # a "<" that cannot open a tag; one quoted character ("\\_") as code
+        t = re.sub(r"\\<(?![A-Za-z/!?])", "<", t)
+        t = re.sub(r"([\"'])\\([^\w\s]|_)\1", lambda m: "`%s%s%s`" % (m.group(1), m.group(2), m.group(1)), t)
+        # an address as written ("...#object.\_\_hash\_\_")
+        t = re.sub(r"(?<![(<])https?://[^\s<>()]+", lambda m: re.sub(r"\\([_*~$\\])", r"\1", m.group(0)), t)
         return t
     # escaped backticks: a pair is the author's code span; an odd one out
     # (the stray mark of an unbalanced pair) is dropped
