@@ -39,6 +39,10 @@ return {
 			end
 		end)
 
+		-- NASM source and ```nasm fences (the :Docs NASM manual) use the asm
+		-- parser: there is no separate nasm grammar.
+		vim.treesitter.language.register("asm", "nasm")
+
 		-- Start treesitter highlighting for any buffer whose parser is available.
 		-- If a supported parser isn't installed yet (first run / new language),
 		-- install it on demand and start once it finishes.
