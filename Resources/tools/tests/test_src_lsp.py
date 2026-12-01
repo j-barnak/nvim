@@ -975,6 +975,52 @@ class Tmux(unittest.TestCase):
         self.assertNotIn("E21", s)
         self.assertIn("MENU>", s)
 
+    def test_back_after_helper_pickers(self):
+        """The sweep's sequence (QEMU v11.1.4, 2026-12-01): a menu -> Explore
+        source -> a file -> :SrcSubmodules -> Escape -> ctrl-g in the source
+        reopened the submodules picker, not the menu. The pickers opened from
+        the source never become its back target: ctrl-g in the source, and in
+        such a picker itself, goes to the menu Explore source was opened from."""
+        tree = os.path.join(SRC, "qemu", "v11.1.4")
+        if not os.path.isfile(os.path.join(tree, ".gitmodules")):
+            self.skipTest("qemu v11.1.4 tree")
+        lua = os.path.join(tempfile.mkdtemp(), "menu.lua")
+        with open(lua, "w") as fh:
+            fh.write(self.MENU_LUA.replace(
+                'require("config.src").open("pwntools/4.15.0", "https://github.com/Gallopsled/pwntools", nil, nil, "4.15.0")',
+                'require("config.src").open("qemu/v11.1.4", "https://gitlab.com/qemu-project/qemu.git", nil, nil, "v11.1.4")'))
+        subprocess.run(["tmux", "new-session", "-d", "-s", self.sess, "-x", "200", "-y", "50",
+                        "nvim -c 'luafile %s'; echo NVIM-EXITED; sleep 30" % lua], cwd=CFG)
+        self.assertIn("MENU>", self.wait_for(lambda s: "MENU>" in s, 30))
+        self.keys("Enter")
+        self.wait_for(lambda s: "src>" in s, 90)
+        self.keys("hw/core/sysbus.c")
+        time.sleep(2)
+        self.keys("Enter")
+        self.wait_for(lambda s: "sysbus" in s.split("\n")[-2] if s.count("\n") > 2 else False, 30)
+        time.sleep(1)
+        # :SrcSubmodules, closed with Escape, then ctrl-g in the source
+        self.keys(":SrcSubmodules", "Enter")
+        self.assertIn("submodules", self.wait_for(lambda s: "submodules (enter fetches)>" in s, 60))
+        self.keys("Escape")
+        time.sleep(1.5)
+        self.keys("C-g")
+        s = self.wait_for(lambda s: "MENU>" in s or "submodules (enter" in s, 30)
+        self.assertIn("MENU>", s)
+        self.assertNotIn("submodules (enter", s)
+        # Explore source again; ctrl-g inside :SrcSubmodules goes to the menu too
+        self.keys("Enter")
+        self.wait_for(lambda s: "src>" in s, 60)
+        self.keys("hw/core/sysbus.c")
+        time.sleep(2)
+        self.keys("Enter")
+        time.sleep(3)
+        self.keys(":SrcSubmodules", "Enter")
+        self.wait_for(lambda s: "submodules (enter fetches)>" in s, 60)
+        self.keys("C-g")
+        s = self.wait_for(lambda s: "MENU>" in s, 30)
+        self.assertIn("MENU>", s)
+
     def test_quit_from_menu_explore_source(self):
         """:q in the (only) source window opened from a menu reopens the
         menu instead of quitting Neovim."""

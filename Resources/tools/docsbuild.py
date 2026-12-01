@@ -835,7 +835,7 @@ def clamp_anchors(anchors, md):
     if not anchors:
         return anchors
     last = max(1, md.rstrip("\n").count("\n") + 1)
-    return [(i, min(n, last)) for i, n in anchors]
+    return [(i, min(int(n), last)) for i, n in anchors]
 
 
 def anc_text(anchors):

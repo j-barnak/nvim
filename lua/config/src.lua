@@ -132,7 +132,27 @@ local function arm_restore(win, dir, restore_fn)
 	})
 end
 
+-- The back target of each tree (dir -> restore_fn): the doc or menu that
+-- opened it, captured once when Explore source ran. The pickers opened FROM
+-- the source (:SrcSubmodules, gr's list, the symbol pickers, gd's ripgrep)
+-- are never one: their ctrl-g goes to this same place (M.back_actions), so
+-- ctrl-g means "back to where the source was opened from" everywhere in it.
+M._back = M._back or {}
+-- fzf-lua actions for a picker opened from `dir`'s source: ctrl-g = back.
+function M.back_actions(dir, actions)
+	actions = actions or {}
+	local tree = dir and require("config.src_lsp").tree_of(dir .. "/x") or dir
+	local back = tree and M._back[tree] or (dir and M._back[dir])
+	if back then
+		actions["ctrl-g"] = { fn = function() vim.schedule(back) end, exec_silent = true }
+	end
+	return actions
+end
+
 local function open_picker(win, dir, tagfile, restore_fn)
+	if restore_fn then
+		M._back[dir] = restore_fn
+	end
 	if vim.api.nvim_win_is_valid(win) then
 		vim.api.nvim_set_current_win(win) -- selections open in the docs split
 		-- Window-local cd: Neovim chdir's the process to it while this window is
@@ -307,6 +327,13 @@ function M._back_to_menu(win)
 		for k, v in pairs(cfg.__resume_data) do
 			snap[k] = v
 		end
+		-- (its options copied too: the pickers that run meanwhile, fzf-lua
+		-- setting up the files picker, wrote into the shared tables, and the
+		-- menu came back titled "Files")
+		local okc, o = pcall(vim.deepcopy, snap.opts)
+		if okc then
+			snap.opts = o
+		end
 	end
 	return function()
 		-- (the window is gone after :q; the restore then lands in the current one)
@@ -465,13 +492,13 @@ vim.api.nvim_create_user_command("SrcSubmodules", function(o)
 	end
 	fzf().fzf_exec(rows, {
 		prompt = "submodules (enter fetches)> ",
-		actions = { default = function(sel)
+		actions = M.back_actions(dir, { default = function(sel)
 			local paths = {}
 			for _, r in ipairs(sel or {}) do
 				paths[#paths + 1] = r:gsub("^%S+%s+", "")
 			end
 			M.fetch_submodules(dir, paths)
-		end },
+		end }),
 	})
 end, { nargs = "?", complete = function() return { "all" } end,
 	desc = "Source tree: list / fetch git submodules (shallow, on demand)" })
@@ -504,6 +531,7 @@ function M.open_dir(dir, opts)
 	dir = vim.fs.normalize(dir):gsub("/$", "")
 	local win = vim.api.nvim_get_current_win()
 	local restore_fn = opts.restore or M._back_to_menu(win)
+	M._back[dir] = restore_fn
 	local tagfile = opts.tagfile or (vim.fn.stdpath("cache") .. "/src-tags/" .. vim.fn.sha256(dir):sub(1, 16) .. ".tags")
 	local paths = opts.paths and #opts.paths > 0 and opts.paths or { "." }
 	-- this package's paths: their tag file and ctrl-g back

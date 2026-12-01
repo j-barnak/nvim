@@ -512,7 +512,8 @@ def fetch_live(src, refresh=False, only_new=False, limit=0):
                 pass
             html = docsbuild.decode(f.data)
             # a MediaWiki redirect answers 200 with the target's page
-            m = re.search(r'"wgPageName":"([^"]+)"', html)
+            # (a JSON string: a page name may hold an escaped quote, operator"")
+            m = re.search(r'"wgPageName":"((?:[^"\\]|\\.)*)"', html)
             target = rel_of_path("/" + json.loads('"%s"' % m.group(1))) if m else None
             if target is None and final:
                 target = rel_of_path(urlsplit(final).path)

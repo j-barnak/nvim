@@ -511,7 +511,8 @@ local function rg_definition(tree, w)
 		"\\b(struct|union|enum|class|typedef|def|fn|trait|type|mod|interface)\\s+" .. w .. "\\b",
 		"^\\}\\s*" .. w .. "\\s*;",
 	}, "|")
-	fzf().grep({ cwd = tree, no_esc = true, search = pat, prompt = "def " .. w .. "> " })
+	fzf().grep({ cwd = tree, no_esc = true, search = pat, prompt = "def " .. w .. "> ",
+		actions = require("config.src").back_actions(tree) })
 end
 
 local function tag_jump(w)
@@ -834,7 +835,7 @@ function M.references(opts)
 			if #items == 0 then
 				return notify("src: no references to " .. w, vim.log.levels.INFO)
 			end
-			fzf().quickfix({ prompt = "refs " .. w .. "> " })
+			fzf().quickfix({ prompt = "refs " .. w .. "> ", actions = require("config.src").back_actions(tree) })
 		end
 	end
 	local client = M.ready_client(buf, "textDocument/references")
@@ -932,12 +933,12 @@ local function symbols(workspace)
 		local buf = vim.api.nvim_get_current_buf()
 		if workspace then
 			if M.ready_client(buf, "workspace/symbol") then
-				return fzf().lsp_live_workspace_symbols()
+				return fzf().lsp_live_workspace_symbols({ actions = require("config.src").back_actions(M.tree_of(vim.api.nvim_buf_get_name(0))) })
 			end
 			return fzf().tags()
 		end
 		if M.ready_client(buf, "textDocument/documentSymbol") then
-			return fzf().lsp_document_symbols()
+			return fzf().lsp_document_symbols({ actions = require("config.src").back_actions(M.tree_of(vim.api.nvim_buf_get_name(0))) })
 		end
 		return fzf().btags()
 	end
