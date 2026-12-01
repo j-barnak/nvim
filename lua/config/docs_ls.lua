@@ -876,6 +876,10 @@ function M.hover_markdown(found)
 		local first = shown:match("^([%w_]+)::")
 		if tpath and first and tpath:match("::" .. first .. "$") then
 			shown = tpath:gsub("[%w_]+$", "") .. shown
+		elseif tpath and not shown:find("::", 1, true) and top.kind:match("^rust:")
+			and top.kind:match("method$") or (tpath and top.kind:match("^rust:.*field$")) then
+			-- the bare member row (`push` on Vec's page): std::vec::Vec::push
+			shown = tpath .. "::" .. shown
 		end
 	end
 	md[#md + 1] = string.format("**%s**  `%s`  ·  %s", shown:gsub("%*", "\\*"), top.kind, top.label)

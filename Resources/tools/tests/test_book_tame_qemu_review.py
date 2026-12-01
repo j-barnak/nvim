@@ -389,7 +389,7 @@ class TameQemuBook(unittest.TestCase):
         t = book_text()
         bad = []
         for F in TRUTH["figures"]:
-            # ruling 20: the label as the PDF sets it, bold
+            # ruling 23: the label as the PDF sets it, bold
             if "**Fig. %d.** %s" % (F["n"], F["caption_md"]) not in t:
                 bad.append("Fig. %d caption" % F["n"])
             for alt in re.findall(r"!\[([^\]]*)\]\([^)]*p0*%d-[^)]*\)" % F["page"], t):

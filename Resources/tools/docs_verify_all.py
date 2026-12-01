@@ -60,7 +60,7 @@ each ✗ links to <out>/verify/fail/<entry>.md#<column> with the failing test
 ids, oracle names, lint lines, audit misses, walker classes) and
 <out>/checklist.json (machine-readable; every failure has an owner guess:
 search, viewer, build, converter, content, test). <out> defaults to
-<scratchpad>/reports. Exit status 0 when no selected entry has a ✗.
+~/Scratch/docs/verify. Exit status 0 when no selected entry has a ✗.
 """
 import os as _o, sys as _s; _s.path.insert(0, _o.path.dirname(_o.path.abspath(__file__))); import _oomguard  # noqa: E401,E402  (kill-first under OOM, TMPDIR on disk)
 import argparse
@@ -86,8 +86,9 @@ TESTS = os.path.join(HERE, "tests")
 ORACLE_DIR = os.path.join(HERE, "oracle")
 FROZEN = os.environ.get("NVIM_DOCS_FROZEN") or os.path.join(CONFIG, "Resources", "docs")
 DATA = os.environ.get("NVIM_DOCS_DATA") or os.path.expanduser("~/.local/share/nvim/docs")
-SCRATCH = os.environ.get("DOCS_VERIFY_SCRATCH") or \
-    "/tmp/claude-1000/-home-jared--config-nvim/d8d8ee9e-3384-44e1-9293-0c6e8c88c297/scratchpad"
+# the shared work area of the :Docs tools: on disk (~/Scratch/docs) since the
+# session scratchpad under /tmp (RAM-backed, wiped at reboot) was retired
+SCRATCH = os.environ.get("DOCS_VERIFY_SCRATCH") or os.path.expanduser("~/Scratch/docs")
 WALK = os.environ.get("DOCS_WALK_OUT") or os.path.join(SCRATCH, "walk")
 PARITY = os.path.join(os.environ.get("DOCS_PARITY_DIR") or SCRATCH, "parity")
 ORACLE_SHARED = os.environ.get("ORACLE_SCRATCH") or SCRATCH
@@ -379,6 +380,11 @@ def run(cmd, tag, timeout, log_file=None, env=None, cwd=CONFIG, input_text=None)
     e = dict(os.environ)
     e.update(env or {})
     e[TOKEN_VAR] = tok
+    # every tool the checks start reads the same work area as this runner
+    e.setdefault("ORACLE_SCRATCH", ORACLE_SHARED)
+    e.setdefault("DOCS_PARITY_DIR", os.path.dirname(PARITY))
+    e.setdefault("DOCS_WALK_OUT", WALK)
+    e.setdefault("DOCS_ROOT_OUT", ROOT_OUT)
     for v in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE"):
         e.pop(v, None)
     e["BROWSER"] = "true"
@@ -1594,6 +1600,7 @@ def main(argv=None):
     ap.add_argument("--probe", action="store_true", help="re-probe the root entries (else reuse the last probe)")
     ap.add_argument("--oracle-full", action="store_true", help="full oracle runs for stale TSVs (hours)")
     ap.add_argument("--oracle-sample", type=int, default=150)
+    ap.add_argument("--oracle-rerun", action="store_true", help="with --oracle-full: re-run every oracle in full")
     ap.add_argument("--oracle-run", action="store_true", help="re-run stale oracle TSVs (sampled) instead of judging them as is")
     ap.add_argument("--tmux", action="store_true", help="the real-terminal classes (DOCS_TMUX_TESTS=1)")
     ap.add_argument("--only", default="", help="comma list of checks: tests,oracle,parity,lint,audit,walker,root,"
@@ -1719,6 +1726,9 @@ def main(argv=None):
             note = ""
             if args.oracle_full:
                 timeout = 8 * 3600
+                if args.oracle_rerun:
+                    env["ORACLE_TEST_RUN"] = "1"  # every project re-run in full, whatever its TSV
+                    stale = projs
                 note = "full run of %s" % ", ".join(stale) if stale else ""
             elif stale:
                 # a private ORACLE_SCRATCH: fresh TSVs copied (mtime kept); a

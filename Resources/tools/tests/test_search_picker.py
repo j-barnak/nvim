@@ -1129,6 +1129,54 @@ class InvariantHooks(unittest.TestCase):
         if "nan.3posix" in idx:
             self.assertTrue(o["manposix nan"].startswith("nan(3posix)"), o)
 
+    def test_latency_scoped_global_and_open(self):
+        """Measured 2026-12-01 on the idle machine (load < 2), 10 runs each:
+        :DocsGrep scoped median <= 150 ms (qemu, linux, python, pydoc, libafl,
+        rust-std, cppreference, man, gdb-python), whole library <= 500 ms;
+        :DocsFile / :DocsSymbol open from their disk cache <= 200 ms (every
+        scope is cached now, not only lists over 2,000-3,000 rows). Skipped
+        while the machine is busy (the 1-min load >= 2)."""
+        if os.getloadavg()[0] >= 2:
+            self.skipTest("load %.1f: latency is measured on an idle machine" % os.getloadavg()[0])
+        sets = (("qemu", "qom_init"), ("linux", "kmalloc"), ("python/3.14", "asyncio.TaskGroup"), ("libafl", "StdFuzzer"),
+                ("rust-std", "Vec::push"), ("cppreference", "std::vector"), ("man", "epoll_wait"), ("gdb-python", "gdb.Value"))
+        code = "local o = {}\n"
+        for st, qy in sets:
+            code += "o[#o + 1] = d._grep_pipeline(%s, d._set_scope(%s), nil)\n" % (json.dumps(qy), json.dumps(st))
+        code += "o[#o + 1] = d._grep_pipeline('kmalloc', nil, nil)\nio.stdout:write(vim.json.encode(o))"
+        out = nvim_lua(code, timeout=300)
+        cmds = json.loads(out[out.index("["):])
+        for (st, qy), c in zip(list(sets) + [("ALL", "kmalloc")], cmds):
+            ts = []
+            for _ in range(6):
+                t = time.monotonic()
+                subprocess.run(["sh", "-c", c], capture_output=True)
+                ts.append(time.monotonic() - t)
+            med = sorted(ts[1:])[2] * 1000
+            self.assertLessEqual(med, 500 if st == "ALL" else 150, "%s %s: median %.0f ms" % (st, qy, med))
+        opened = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\nlocal o = {}\n"
+                          "for _, st in ipairs({'qemu', 'gdb-python', 'rust-std', 'linux'}) do\n"
+                          "  for _, k in ipairs({'file', 'sym'}) do\n"
+                          "    d._list_capture = function() end\n"
+                          "    local t = vim.uv.hrtime()\n"
+                          "    if k == 'sym' then pcall(d.symbols, st) else pcall(d._docs_file, d._set_scope_arg(st), false) end\n"
+                          "    o[st .. ' ' .. k] = (vim.uv.hrtime() - t) / 1e6\n    d._list_capture = nil\n  end\nend\n"
+                          "io.stdout:write(vim.json.encode(o))", timeout=600)
+        o = json.loads(opened[opened.index("{"):])
+        # (the first open after an index changed builds the cache: run twice)
+        slow = {k: v for k, v in o.items() if v > 200}
+        if slow:
+            opened = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\nlocal o = {}\n"
+                              "for _, st in ipairs({'qemu', 'gdb-python', 'rust-std', 'linux'}) do\n"
+                              "  for _, k in ipairs({'file', 'sym'}) do\n"
+                              "    d._list_capture = function() end\n"
+                              "    local t = vim.uv.hrtime()\n"
+                              "    if k == 'sym' then pcall(d.symbols, st) else pcall(d._docs_file, d._set_scope_arg(st), false) end\n"
+                              "    o[st .. ' ' .. k] = (vim.uv.hrtime() - t) / 1e6\n    d._list_capture = nil\n  end\nend\n"
+                              "io.stdout:write(vim.json.encode(o))", timeout=600)
+            o = json.loads(opened[opened.index("{"):])
+            self.assertFalse({k: v for k, v in o.items() if v > 200}, o)
+
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
                  "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]

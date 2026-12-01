@@ -2494,7 +2494,7 @@ def render_blocks(ctx, blocks, title=None, shift=0):
                 i += 1
                 continue
             if k == "cap":
-                # the label set off as the PDF sets it (ruling 20): bold when
+                # the label set off as the PDF sets it (ruling 23): bold when
                 # the PDF's label is bold, "**Fig. 5.** Overview", else in
                 # italics; the caption's own emphasis kept:
                 # "*Fig. 9.* From *SERCOM0* IRQ to handler execution"

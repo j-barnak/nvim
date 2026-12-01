@@ -570,7 +570,7 @@ def line_defines(text, name, tre=None):
         head = STRIP.sub("", m.group(1))
         if tre.search(head):
             return True
-        # ruling 21: rustdoc titles a macro page "Macro libafl::feedback_and"
+        # ruling 24: rustdoc titles a macro page "Macro libafl::feedback_and"
         # (no "!"); that heading defines `feedback_and!`
         if name.endswith("!") and re.match(r"\s*Macro\s", head):
             return bool(token_re(name[:-1]).search(head))

@@ -317,7 +317,7 @@ class Prose(unittest.TestCase):
         for alt, path, n in imgs:
             self.assertTrue(os.path.getsize(os.path.join(BOOK, path)) > 500, path)
             self.assertEqual("Fig. %s" % n, alt)
-        # ruling 20: the label bold as in the PDF
+        # ruling 23: the label bold as in the PDF
         self.assertIn("**Fig. 9.** From *SERCOM0* IRQ to handler execution", md)
         self.assertEqual(12, len(re.findall(r"^!\[", md, re.M)), "no stray figure without its caption")
 

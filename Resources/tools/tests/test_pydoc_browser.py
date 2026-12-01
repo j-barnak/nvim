@@ -55,7 +55,8 @@ for _d in (DATA, FROZEN, CACHE, OUT):
     os.makedirs(_d, exist_ok=True)
 
 SYSPY = shutil.which("python3")
-_DEFAULT_VENV = "/tmp/claude-1000/-home-jared--config-nvim/d8d8ee9e-3384-44e1-9293-0c6e8c88c297/scratchpad/re2/venv/bin/python"
+# (a fixture venv on disk, never /tmp: pwntools, unicorn, angr ...)
+_DEFAULT_VENV = os.path.expanduser("~/Scratch/docs/re2/venv/bin/python")
 VENV = os.environ.get("PYDOC_TEST_PYTHON") or (_DEFAULT_VENV if os.path.exists(_DEFAULT_VENV) else None)
 
 ENV = dict(os.environ, NVIM_DOCS_DATA=DATA, NVIM_DOCS_FROZEN=FROZEN, XDG_CACHE_HOME=CACHE)
@@ -294,9 +295,14 @@ class EscapeTidy(unittest.TestCase):
         self.assertIn(":math:`(-P/2, P/2]`", p("given a period $P$, in $(-P/2, P/2]$"))
         self.assertIn(".. deprecated:: 0.3.2", p(".. version-deprecated:: 0.3.2\n   Use :meth:`x`."))
         self.assertIn("`Google Cloud <https://c.g.com/x>`__", p("From [Google Cloud](https://c.g.com/x), :class:`dict`."))
+        self.assertIn("`Google Cloud Platform <https://c.g.com/x>`__", p("With [Google Cloud\nPlatform](https://c.g.com/x), :class:`dict`."))
+        self.assertIn(r":math:`a = \right|_{x}`", p(":math:`a =\n\\right|_{x}` and :class:`x`."))
         self.assertIn("* Key: Value as derived,\n  translated.", p("For :func:`x`.\n\n* Key: Value as derived,\ntranslated.\n\n* Value."))
         r = p("Do it.\n\nOther Parameters\n----------------\n**kwargs : :class:`Rectangle` properties\n\nProperties:\n    alpha: float\n    animated: bool\n    zorder: float\n")
         self.assertNotIn(":param Properties", r)
+        r2 = p("Dot.\n\nParameters\n----------\naxes : int or (2,) array_like\n    * integer_like\n      If an int N.\n"
+              "    * (2,) array_like\n      Or, a list of `a`.\n")
+        self.assertIn(":param axes: \n    * integer_like", r2)
         self.assertIn("``animated``", r)
 
 

@@ -165,6 +165,7 @@ def artifacts(md, data, mod=""):
     heads_seen = collections.Counter()
     parents = []
     tbl = []
+    in_math = False
     for i, l in enumerate(lines + [""]):
         if l.lstrip().startswith("```"):
             inf = not inf
@@ -186,6 +187,11 @@ def artifacts(md, data, mod=""):
             tbl = []
         if l.startswith("Traceback (most recent call last)"):
             hit("traceback_on_page", mod, l)
+        if re.match(r"^\s*(>\s*)*\$\$\s*$", l):
+            in_math = not in_math
+            continue
+        if in_math:
+            continue  # (TeX in a display formula: its backslashes are TeX)
         t = re.sub(r"``.*?``|`[^`]*`", "", l)
         t = re.sub(r"\]\([^)]*\)", "]", t)
         t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", "", t)  # (math)
@@ -242,7 +248,7 @@ def artifacts(md, data, mod=""):
         if re.match(r"^((?:\s*> ?)*)\s*(`{3,}|~{3,})", x):
             _inf = not _inf
             continue
-        if not _inf:
+        if not _inf and not x.startswith("#"):  # (a heading shows a value, not entries)
             normed.append(norm(x))
     for who, doc in docs_of(data):
         for c in code_lines(doc):

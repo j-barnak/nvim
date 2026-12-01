@@ -158,6 +158,97 @@ def py_regex(rust_pat):
     return re.sub(r"\\x\{([0-9a-fA-F]+)\}", lambda m: "\\u%04x" % int(m.group(1), 16), rust_pat)
 
 
+def _memo_file(path, tag, build):
+    """build(path) for a file, kept on disk (marshal) beside the search's
+    other caches and rebuilt when the file changes: the titles map and an
+    index's per-page counts cost 50-90 ms to parse on every keystroke."""
+    import marshal
+    import hashlib
+    st = os.stat(path)
+    d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "nvim", "docs-grep")
+    f = os.path.join(d, "memo-%s-%s.marshal" % (tag, hashlib.sha1(path.encode()).hexdigest()[:16]))
+    key = (st.st_mtime_ns, st.st_size)
+    try:
+        with open(f, "rb") as fh:
+            k, v = marshal.load(fh)
+        if tuple(k) == key:
+            return v
+    except (OSError, EOFError, ValueError, TypeError):
+        pass
+    v = build(path)
+    try:
+        os.makedirs(d, exist_ok=True)
+        tmp = "%s.%d" % (f, os.getpid())
+        with open(tmp, "wb") as fh:
+            marshal.dump((key, v), fh)
+        os.replace(tmp, f)
+    except (OSError, ValueError):
+        pass
+    return v
+
+
+class _SortedTsv:
+    """.get(key) over a "key\tf1\tf2[\tf3]" file without parsing it: a
+    sorted copy (rebuilt when the file changes), binary-searched through
+    mmap. The titles map (80,000 pages) took 60-90 ms to load per keystroke."""
+
+    def __init__(self, path):
+        import hashlib
+        import mmap
+        st = os.stat(path)
+        d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "nvim", "docs-grep")
+        base = os.path.join(d, "memo-sorted-%s" % hashlib.sha1(path.encode()).hexdigest()[:16])
+        stamp = "%d:%d" % (st.st_mtime_ns, st.st_size)
+        sf = base + ".tsv"
+        try:
+            with open(base + ".stamp", encoding="utf-8") as fh:
+                ok = fh.read() == stamp and os.path.exists(sf)
+        except OSError:
+            ok = False
+        if not ok:
+            with open(path, "rb") as fh:
+                lines = [ln if ln.endswith(b"\n") else ln + b"\n" for ln in fh if ln.strip()]
+            lines.sort()
+            os.makedirs(d, exist_ok=True)
+            tmp = "%s.%d" % (sf, os.getpid())
+            with open(tmp, "wb") as fh:
+                fh.writelines(lines)
+            os.replace(tmp, sf)
+            with open(base + ".stamp.%d" % os.getpid(), "w", encoding="utf-8") as fh:
+                fh.write(stamp)
+            os.replace(base + ".stamp.%d" % os.getpid(), base + ".stamp")
+        self._fh = open(sf, "rb")
+        self._mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ) if os.path.getsize(sf) else b""
+        self._memo = {}
+
+    def _line_at(self, pos):
+        mm = self._mm
+        a = mm.rfind(b"\n", 0, pos) + 1
+        b = mm.find(b"\n", pos)
+        return a, (b if b >= 0 else len(mm))
+
+    def get(self, key, default=None):
+        if key in self._memo:
+            return self._memo[key]
+        mm, k = self._mm, key.encode() + b"\t"
+        lo, hi = 0, len(mm)
+        val = default
+        while lo < hi:
+            mid = (lo + hi) // 2
+            a, b = self._line_at(mid)
+            ln = mm[a:b]
+            if ln.startswith(k):
+                p = ln.decode("utf-8", "replace").split("\t")
+                val = (p[1], p[2], p[3] if len(p) > 3 else "") if len(p) >= 3 else default
+                break
+            if ln < k:
+                lo = b + 1
+            else:
+                hi = a
+        self._memo[key] = val
+        return val
+
+
 class Query:
     """The query as typed, matched the way ripgrep matched it: in literal
     mode through the same pattern (markdown escapes, typographic dashes and
@@ -296,16 +387,21 @@ class Lib:
 
     def titles(self):
         if self._titles is None:
-            m = {}
-            try:
-                with open(self.ctx["map"], encoding="utf-8", errors="replace") as fh:
+            def build(path):
+                m = {}
+                with open(path, encoding="utf-8", errors="replace") as fh:
                     for ln in fh:
                         p = ln.rstrip("\n").split("\t")
                         if len(p) >= 3:
                             m[p[0]] = (p[1], p[2], p[3] if len(p) > 3 else "")
-            except (OSError, KeyError):
-                pass
-            self._titles = m
+                return m
+            try:
+                self._titles = _SortedTsv(self.ctx["map"])
+            except (OSError, KeyError, ValueError):
+                try:
+                    self._titles = build(self.ctx["map"])
+                except (OSError, KeyError):
+                    self._titles = {}
         return self._titles
 
     def conv_map(self):
@@ -491,16 +587,18 @@ class Lib:
         """How many index rows of `symf` point into page `where` (its API's size)."""
         cache = self.__dict__.setdefault("_pagecount", {})
         if symf not in cache:
-            counts = collections.Counter()
-            try:
-                with open(symf, encoding="utf-8", errors="replace") as fh:
+            def build(path):
+                counts = collections.Counter()
+                with open(path, encoding="utf-8", errors="replace") as fh:
                     for ln in fh:
                         p = ln.split("\t")
                         if len(p) >= 3:
                             counts[p[2]] += 1
+                return dict(counts)
+            try:
+                cache[symf] = _memo_file(symf, "pagecount", build)
             except OSError:
-                pass
-            cache[symf] = counts
+                cache[symf] = {}
         return cache[symf].get(where, 0)
 
     def api_entry_documented(self, path, lnum):
@@ -2167,6 +2265,14 @@ def rank_list(rows, query, kind, sizes=None):
                         end = sizes["ends"].get(pg)
                         own = 1 if (end and f[4].isdigit() and int(f[4]) > end) else 0
                         g = g + (own, -min(sizes["pages"].get(pg, 0), 5000))
+            if kind == "sym":
+                # (the item's own path - the page's title - before its re-exports
+                # of the same name: libafl::inputs::bytes::BytesInput, then
+                # libafl::inputs::BytesInput)
+                f2 = plain.split("\t", 2)
+                nm = f2[0]
+                canon = 0 if (len(f2) > 1 and "::" in nm and re.search(r"\] [A-Z][\w ]* " + re.escape(nm) + r"(?:\s|$)", f2[1])) else 1
+                g = tuple(g[:1]) + (canon,) + tuple(g[1:]) if g[0] < 2 else g
             scored.append((nondoc, g, i, r))
     scored.sort(key=lambda x: x[:3])
     if kind == "sym":

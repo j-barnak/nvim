@@ -62,7 +62,7 @@ PDF_BOOKS = [
     "books/books-security/tame-the-qemu-sstic-2024",
 ]
 
-# (an italic label, or a bold one where the PDF sets it bold: ruling 20)
+# (an italic label, or a bold one where the PDF sets it bold: ruling 23)
 CAPTION = re.compile(r"^(?:\*(Figure|Fig\.|Table|Listing|Algorithm)\s*[\w.-]+[:.]|"
                      r"\*\*(Figure|Fig\.|Table|Listing|Algorithm)\s*[\w.-]+[:.]\*\*)", re.I)
 

@@ -2452,7 +2452,7 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 # file name may not differ from keyword.self.html by case)
                 out.append(("Self", "rust:keyword", url, 1))
             if ikind == "macro":
-                # ruling 21: a macro is found as it is written in code: the
+                # ruling 24: a macro is found as it is written in code: the
                 # path with "!", `name!` and the bare name, all at the page's
                 # title line (rustdoc's heading itself has no "!"; docs.rs
                 # set indexes title it "Macro libafl::feedback_and!", the std

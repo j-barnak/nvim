@@ -2605,7 +2605,9 @@ function S.setup(M, E)
 				return cachef
 			end
 			local rows, label = file_rows(scope, source)
-			if #rows > 3000 then
+			-- (every scope: a 1,000-row list - qemu's, gdb-python's - can take
+			-- 2 s to build from its pages' titles)
+			if #rows > 0 then
 				vim.fn.mkdir(FILE_CACHE_DIR, "p")
 				pcall(vim.fn.writefile, rows, cachef .. ".tmp" .. vim.uv.os_getpid())
 				vim.uv.fs_rename(cachef .. ".tmp" .. vim.uv.os_getpid(), cachef) -- (a writer's own temp file: two nvims may build it at once)
@@ -3007,7 +3009,7 @@ function S.setup(M, E)
 			if _build then
 				return rows
 			end
-			if symcache and #rows > 2000 then
+			if symcache and #rows > 0 then -- (every set: gdb-python's 1,500 rows took 2 s)
 				vim.fn.mkdir(FILE_CACHE_DIR, "p")
 				pcall(vim.fn.writefile, rows, symcache .. ".tmp" .. vim.uv.os_getpid())
 				vim.uv.fs_rename(symcache .. ".tmp" .. vim.uv.os_getpid(), symcache) -- (a writer's own temp file: two nvims may build it at once)

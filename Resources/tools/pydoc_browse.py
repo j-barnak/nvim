@@ -1176,7 +1176,9 @@ def _field_body(first, rest, keep=False):
     rest = list(rest) if keep else _dedent(rest)
     while rest and not rest[-1].strip():
         rest.pop()
-    if first.rstrip().endswith("::") and rest:
+    # (a literal block, or a list (numpy's "* integer_like" alternatives)
+    # whose first item would sit on the field's own line: a body of its own)
+    if (first.rstrip().endswith("::") or re.match(r"^[*+-] \S", first.strip())) and rest:
         # (a literal block must sit deeper than the paragraph that opens it:
         # that paragraph goes to the body's own line)
         return [""] + ["    " + first.strip()] + [("    " + l) if l.strip() else "" for l in rest]
@@ -1667,7 +1669,10 @@ def prepare_doc(doc):
     doc = re.sub(r"(?m)^(\s*\.\. )version-(added|changed|removed)::", r"\1version\2::", doc)
     doc = re.sub(r"(?m)^(\s*\.\. )version-deprecated::", r"\1deprecated::", doc)
     # a Markdown link in reST ("[Google Cloud](https://...)"): a reST link
-    doc = re.sub(r"(?<![\\`])\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"`\1 <\2>`__", doc)
+    doc = re.sub(r"(?<![\\`])\[([^\]\[`]+?)\]\((https?://[^)\s]+)\)",
+                 lambda m: "`%s <%s>`__" % (" ".join(m.group(1).split()), m.group(2)), doc)
+    # a :math: role wrapped over lines: one line (the TeX unchanged)
+    doc = re.sub(r":math:`([^`]*\n[^`]*)`", lambda m: ":math:`%s`" % " ".join(m.group(1).split()), doc)
     # a default-role name right before a colon ("from `.pyplot` or `.Figure`:")
     # was read as a role and shown escaped: a literal
     doc = re.sub(r"(?<![:`\w])`([^`\s][^`\n]*?)`(?=:(?!\w+:`))", r"``\1``", doc)
