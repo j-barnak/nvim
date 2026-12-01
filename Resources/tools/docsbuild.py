@@ -2340,6 +2340,8 @@ def rustdoc_reexport_aliases(index, have, text, rows):
         for mm in _REEXPORT.finditer(text(url) or ""):
             src = mm.group(4)
             alias = mm.group(2) or mm.group(1) or src
+            if alias == "self":
+                alias = src          # `pub use ownedref::{self, ..}`
             if src == facade:
                 continue
             for name, kind, u, line in rows:
@@ -2362,7 +2364,7 @@ def rustdoc_module_reexports(rows, text):
             items.setdefault(r[2], r)
         else:
             members.setdefault(r[2], []).append(r)
-    lines_of, out = {}, []
+    lines_of, out, mods = {}, [], []
     for r in rows:
         if r[1] != "rust:reexport":
             out.append(r)
@@ -2376,11 +2378,29 @@ def rustdoc_module_reexports(rows, text):
         if target is None:
             out.append(r)
             continue
-        out.append((r[0], target[1], target[2], 1))
+        name = r[0]
+        if name.endswith("::self"):
+            # `pub use ownedref::{self, ..}`: the module under its own name
+            name = name[:-4] + target[0].rsplit("::", 1)[-1]
+        out.append((name, target[1], target[2], 1))
         pre = target[0] + "::"
         for m in members.get(target[2], ()):
             if m[0].startswith(pre):
-                out.append((r[0] + "::" + m[0][len(pre):], m[1], m[2], m[3]))
+                out.append((name + "::" + m[0][len(pre):], m[1], m[2], m[3]))
+        if target[1] in ("rust:module", "rust:crate"):
+            mods.append((name, pre))
+    # a re-exported module or crate: every row under its path is also found
+    # under the re-exporting path (libafl_bolts::rands::StdRand)
+    if mods:
+        import bisect
+        srt = sorted(out, key=lambda x: x[0])
+        keys = [x[0] for x in srt]
+        for name, pre in mods:
+            i = bisect.bisect_left(keys, pre)
+            while i < len(keys) and keys[i].startswith(pre):
+                x = srt[i]
+                out.append((name + "::" + x[0][len(pre):],) + tuple(x[1:]))
+                i += 1
     return out
 
 
