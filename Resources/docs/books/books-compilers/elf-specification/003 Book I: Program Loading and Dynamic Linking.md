@@ -8,11 +8,11 @@ Given an object file, the system must load it into memory for the program to run
 
 ## Program Header
 
-An executable or shared object file's program header table is an array of structures, each describing a segment or other information the system needs to prepare the program for execution. An object file segment contains one or more sections. Program headers are meaningful only for executable and shared object files. A file specifies its own program header size with the ELF header's `e_phentsize` and `e_phnum` members [see "ELF Header'' in Chapter 1].
+An executable or shared object file's program header table is an array of structures, each describing a segment or other information the system needs to prepare the program for execution. An object file *segment* contains one or more *sections*. Program headers are meaningful only for executable and shared object files. A file specifies its own program header size with the ELF header's `e_phentsize` and `e_phnum` members [see "ELF Header'' in Chapter 1].
 
-*Figure 2-1. Program Header*
+*Figure 2-1.* Program Header
 
-```
+```c
 typedef struct {
           Elf32_Word    p_type;
           Elf32_Off     p_offset;
@@ -38,7 +38,7 @@ typedef struct {
 
 Some entries describe process segments; others give supplementary information and do not contribute to the process image.
 
-*Figure 2-2. Segment Types, `p_type`*
+*Figure 2-2.* Segment Types, `p_type`
 
 ```
       Name             Value
@@ -66,13 +66,13 @@ PT_HIPROC              0x7fffffff
 
 through `PT_HIPROC`
 
-NOTE. Unless specifically required elsewhere, all program header segment types are optional.That is, a file's program header table may contain only those elements relevant to its contents.
+*NOTE. Unless specifically required elsewhere, all program header segment types are optional.That is, a file's program header table may contain only those elements relevant to its contents.*
 
 ### Note Section
 
 Sometimes a vendor or system builder needs to mark an object file with special information that other programs will check for conformance, compatibility, etc. Sections of type `SHT_NOTE` and program header elements of type `PT_NOTE` can be used for this purpose. The note information in sections and program header elements holds any number of entries, each of which is an array of 4-byte words in the format of the target processor. Labels appear below to help explain note information organization, but they are not part of the specification.
 
-*Figure 2-3. Note Information*
+*Figure 2-3.* Note Information
 
 ```
 namesz
@@ -104,7 +104,7 @@ namesz.
 
 To illustrate, the following note segment holds two entries.
 
-*Figure 2-4. Example Note Segment*
+*Figure 2-4.* Example Note Segment
 
 |  | +0 | +1 |  | +2 | +3 |
 |---|---|---|---|---|---|
@@ -121,9 +121,9 @@ To illustrate, the following note segment holds two entries.
 | desc |  | word |  | 0 |  |
 |  |  | word |  | 1 |  |
 
-NOTE. The system reserves note information with no name `(namesz==0`) and with a zero-length name (`name[0]=='\0'`) but currently defines no types. All other names must have at least one non-null character.
+*NOTE. The system reserves note information with no name* (`namesz==0`)* and with a zero-length name *(`name[0]=='\0'`*) but currently defines no types. All other names must have at least one non-null character.*
 
-NOTE. Note information is optional. The presence of note information does not affect a program's TIS conformance, provided the information does not affect the program's execution behavior. Otherwise, the program does not conform to the TIS ELF specification and has undefined behavior.
+*NOTE. Note information is optional. The presence of note information does not affect a program's TIS conformance, provided the information does not affect the program's execution behavior. Otherwise, the program does not conform to the TIS ELF specification and has undefined behavior.*
 
 ## Program Loading
 

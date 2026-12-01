@@ -10,7 +10,7 @@ This appendix describes the ELF features and functions that are both Intel Archi
 
 Various sections hold program and control information. Sections in the list below are used by the system and have the indicated types and attributes.
 
-*Figure A-1. Special Sections*
+*Figure A-1.* Special Sections
 
 ```
      Name               Type                    Attributes
@@ -35,9 +35,9 @@ If an executable file contains a reference to a function defined in one of its a
 
 Relocation entries describe how to alter the following instruction and data fields (bit numbers appear in the lower box corners).
 
-*Figure A-2. Relocatable Fields*
+*Figure A-2.* Relocatable Fields
 
-![Figure A-2. Relocatable Fields](media/elf-specification-p092-189-68.png)
+![Figure A-2](media/elf-specification-p092-189-68.png)
 
 ```text
 word32       This specifies a 32-bit field occupying 4 bytes with arbitrary byte alignment. These
@@ -65,7 +65,7 @@ Calculations below assume the actions are transforming a relocatable file into e
 
 A relocation entry's `r_offset` value designates the offset or virtual address of the first byte of the affected storage unit. The relocation type specifies which bits to change and how to calculate their values. The Intel architecture uses only `Elf32_Rel` relocation entries, the field to be relocated holds the addend. In all cases, the addend and the computed result use the same byte order.
 
-*Figure A-3. Relocation Types*
+*Figure A-3.* Relocation Types
 
 ```
         Name            Value       Field        Calculation
@@ -102,7 +102,7 @@ As the system creates or augments a process image, it logically copies a file's 
 
 Virtual addresses and file offsets for the Intel architecture segments are congruent modulo 4KB (0x1000) or larger powers of 2. Because 4KB is the maximum page size for the Intel Architecture, the files will be suitable for paging regardless of physical page size.
 
-*Figure A-4. Executable File Example*
+*Figure A-4.* Executable File Example
 
 ```text
 File Offset            File            Virtual Address
@@ -132,7 +132,7 @@ Program Header Table Other Information
 
 Figure A-5 describes the Executable File Example in Figure A-4.
 
-*Figure A-5. Program Header Segments*
+*Figure A-5.* Program Header Segments
 
 ```
        Member                  Text                  Data
@@ -157,7 +157,7 @@ Logically, the system enforces the memory permissions as if each segment were co
 
 The end of the data segment requires special handling for uninitialized data, which the system defines to begin with zero values. Thus if a file's last data page includes information not in the logical memory page, the extraneous data must be set to zero, not the unknown contents of the executable file. "Impurities'' in the other three pages are not logically part of the process image; whether the system expunges them is unspecified. The memory image for this program follows, assuming 4 KB (0x1000 pages).
 
-*Figure A-6. Process Image Segments Example*
+*Figure A-6.* Process Image Segments Example
 
 ```text
 Virtual Address           Contents           Segment
@@ -195,9 +195,9 @@ Data
 
 One aspect of segment loading differs between executable files and shared objects. Executable file segments typically contain absolute code. To let the process execute correctly, the segments must reside at the virtual addresses used to build the executable file. Thus the system uses the `p_vaddr` values unchanged as virtual addresses.
 
-On the other hand, shared object segments typically contain position-independent code. This lets a segment's virtual address change from one process to another, without invalidating execution behavior. Though the system chooses virtual addresses for individual processes, it maintains the segments relative positions. Because position-independent code uses relative addressing between segments, the difference between virtual addresses in memory must match the difference between virtual addresses in the file. The following table shows possible shared object virtual address assignments for several processes, illustrating constant relative positioning. The table also illustrates the base address computations.
+On the other hand, shared object segments typically contain position-independent code. This lets a segment's virtual address change from one process to another, without invalidating execution behavior. Though the system chooses virtual addresses for individual processes, it maintains the segments *relative positions*. Because position-independent code uses relative addressing between segments, the difference between virtual addresses in memory must match the difference between virtual addresses in the file. The following table shows possible shared object virtual address assignments for several processes, illustrating constant relative positioning. The table also illustrates the base address computations.
 
-*Figure A-7. Shared Object Segment Addresses Example*
+*Figure A-7.* Shared Object Segment Addresses Example
 
 | Source | Text | Data | Base Address |
 |---|---|---|---|
@@ -232,9 +232,9 @@ The table's entry zero is reserved to hold the address of the dynamic structure,
 
 A global offset table's format and interpretation are processor-specific. For the Intel architecture, the symbol `_GLOBAL_OFFSET_TABLE_` may be used to access the table.
 
-*Figure A-8. Global Offset Table*
+*Figure A-8.* Global Offset Table
 
-```
+```c
 extern  Elf32_Addr    _GLOBAL_OFFSET_TABLE_[];
 ```
 
@@ -252,7 +252,7 @@ Some relocations are associated with procedure linkage table entries. These entr
 
 **Procedure Linkage Table** Much as the global offset table redirects position-independent address calculations to absolute locations, the procedure linkage table redirects position-independent function calls to absolute locations. The link editor cannot resolve execution transfers (such as function calls) from one executable or shared object to another. Consequently, the link editor arranges to have the program transfer control to entries in the procedure linkage table. On the Intel architecture, procedure linkage tables reside in shared text, but they use addresses in the private global offset table. The dynamic linker determines the destinations' absolute addresses and modifies the global offset table's memory image accordingly. The dynamic linker thus can redirect the entries without compromising the position-independence and sharability of the program's text. Executable files and shared object files have separate procedure linkage tables.
 
-*Figure A-9. Absolute Procedure Linkage Table*
+*Figure A-9.* Absolute Procedure Linkage Table
 
 ```
 .PLT0:    pushl   got_plus_4
@@ -265,26 +265,26 @@ Some relocations are associated with procedure linkage table entries. These entr
 .PLT2:    jmp     *name2_in_GOT
           pushl   $offset
           jmp     .PLT0@PC
-            ...
+          ...
 ```
 
-*Figure A-10. Position-Independent Procedure Linkage Table*
+*Figure A-10.* Position-Independent Procedure Linkage Table
 
 ```
 .PLT0:    pushl   4(%ebx)
           jmp     *8(%ebx)
           nop; nop
           nop; nop
-.PLT1:    jmp     *name1@GOT(%ebx)
+.PLT1:     jmp     *name1@GOT(%ebx)
           pushl   $offset
           jmp     .PLT0@PC
-.PLT2:    jmp     *name2@GOT(%ebx)
+.PLT2:     jmp     *name2@GOT(%ebx)
           pushl   $offset
           jmp     .PLT0@PC
-            ...
+          ...
 ```
 
-NOTE. As the figures show, the procedure linkage table instructions use different operand addressing modes for absolute code and for position-independent code. Nonetheless, their interfaces to the dynamic linker are the same.
+*NOTE. As the figures show, the procedure linkage table instructions use different operand addressing modes for absolute code and for position-independent code. Nonetheless, their interfaces to the dynamic linker are the same.*
 
 Following the steps below, the dynamic linker and the program "cooperate'' to resolve symbolic references through the procedure linkage table and the global offset table.
 
@@ -299,7 +299,7 @@ Following the steps below, the dynamic linker and the program "cooperate'' to re
 
 The `LD_BIND_NOW` environment variable can change dynamic linking behavior. If its value is non-null, the dynamic linker evaluates procedure linkage table entries before transferring control to the program. That is, the dynamic linker processes relocation entries of type `R_3862_JMP_SLOT` during process initialization. Otherwise, the dynamic linker evaluates procedure linkage table entries lazily, delaying symbol resolution and relocation until the first execution of a table entry.
 
-NOTE. Lazy binding generally improves overall application performance, because unused symbols do not incur the dynamic linking overhead. Nevertheless, two situations make lazy binding undesirable for some applications. First, the initial reference to a shared object function takes longer than subsequent calls, because the dynamic linker intercepts the call to resolve the symbol. Some applications cannot tolerate this unpredictability. Second, if an error occurs and the dynamic linker cannot resolve the symbol, the dynamic linker will terminate the program. Under lazy binding, this might occur at arbitrary times. Once again, some applications cannot tolerate this unpredictability. By turning off lazy binding, the dynamic linker forces the failure to occur during process initialization, before the application receives control.
+*NOTE. Lazy binding generally improves overall application performance, because unused symbols do not incur the dynamic linking overhead. Nevertheless, two situations make lazy binding undesirable for some applications. First, the initial reference to a shared object function takes longer than subsequent calls, because the dynamic linker intercepts the call to resolve the symbol. Some applications cannot tolerate this unpredictability. Second, if an error occurs and the dynamic linker cannot resolve the symbol, the dynamic linker will terminate the program. Under lazy binding, this might occur at arbitrary times. Once again, some applications cannot tolerate this unpredictability. By turning off lazy binding, the dynamic linker forces the failure to occur during process initialization, before the application receives control.*
 
 ### Program Interpreter
 

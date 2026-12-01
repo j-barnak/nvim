@@ -8,13 +8,13 @@ There are packages for Fedora, FreeBSD, Nix, but not Ubuntu: <https://repology.o
 
 Easiest way to use KLEE is to install Nix and run it there: <https://klee-se.org/nix/>.
 
-Or use docker and then to run KLEE docker image[^1]. To copy files to/from docker, use the “docker cp” command.
+Or use *docker* and then to run KLEE docker image ^1. To copy files to/from docker, use the “docker cp” command.
 
 ## 18.2 Unit test: HTML/CSS color
 
 The most popular ways to represent HTML/CSS color is by English name (e.g., “red”) and by 6-digit hexadecimal number (e.g., “#0077CC”).
 
-There is a third, less popular way: if each byte in hexadecimal number has two doubling digits, it can be abbreviated, thus, “#0077CC” can be written just as “#07C”.
+There is a third, less popular way: if each byte in hexadecimal number has two doubling digits, it can be *abbreviated*, thus, “#0077CC” can be written just as “#07C”.
 
 Let’s write a function that identify a way of color encoding. 1) color name (if possible, first priority); 2) 3-digit hexadecimal form (if possible, second priority);
 
@@ -35,6 +35,11 @@ int HTML_color(uint8_t R, uint8_t G, uint8_t B)
 
     if (R==0xFF && G==0 && B==0) // "red"
         return 2;
+```
+
+^1<http://klee.github.io/docker/>
+
+```c
     if (R==0x0 && G==0xFF && B==0) // "green"
         return 3;
 
@@ -139,9 +144,9 @@ object 2: hex : 0x00
 
 1st test for black, 2nd/3rd/4th tests — red/green/blue.
 
-5th/6th/7th tests — full 6-nibble hex code.
+5th/6th/7th tests — *full* 6-nibble hex code.
 
-8th test — abbreviated 3-nibble hex code.
+8th test — *abbreviated* 3-nibble hex code.
 
 The test set could be a bit shorter (6 against 8), but this is not bad too.
 
@@ -159,7 +164,7 @@ int my_strcmp(const char *s1, const char *s2)
     int ret = 0;
 
     while (1)
-     {
+    {
         ret = *(unsigned char *) s1 - *(unsigned char *) s2;
         if (ret!=0)
             break;
@@ -167,15 +172,15 @@ int my_strcmp(const char *s1, const char *s2)
             break;
         s1++;
         s2++;
-     };
+    };
 
     if (ret < 0)
-     {
+    {
         return -1;
     } else if (ret > 0)
-     {
+    {
         return 1;
-     }
+    }
 
     return 0;
 }
@@ -208,7 +213,7 @@ Let’s find out, if KLEE is capable of finding all three paths? I intentionally
 ```
 
 ```
-       \
+      \
         -I /tmp/klee_src/include/klee/ strcmp.c
 
 % klee --libc=uclibc --optimize strcmp.bc
@@ -324,7 +329,7 @@ Correct fix would be moving year substraction expression down:
 ```c
 @@ -57,8 +57,6 @@
                  year++;
-         }
+        }
 
 -       year = year - YEAR0;
 -
@@ -334,7 +339,7 @@ Correct fix would be moving year substraction expression down:
 @@ -66,6 +64,8 @@
                 dayno -= _ytab[LEAPYEAR(year)][month];
                  month++;
-         }
+        }
 +
 +       year = year - YEAR0;
 ```
@@ -352,14 +357,14 @@ Just interesting, what would be if I’ll replace switch() to array of strings, 
 
  `+0200`
 
-```
+```c
 @@ -67,24 +67,7 @@
                  month++;
-         }
+        }
 
 -       char *s;
 -       switch (month)
--        {
+-       {
 -               case 0: s="January"; break;
 -               case 1: s="February"; break;
 -               case 2: s="March"; break;
@@ -374,7 +379,7 @@ Just interesting, what would be if I’ll replace switch() to array of strings, 
 -               case 11: s="December"; break;
 -               default:
 -                        assert(0);
--        };
+-       };
 +        const char *s=_months[month];
 ```
 
@@ -409,7 +414,7 @@ test000002.ptr.err
 object 0: uint: 978243712
 ```
 
-So, if this piece of code can be triggered on remote computer, with this input value (input of death), it’s possible to crash the process (with some luck, though).
+So, if this piece of code can be triggered on remote computer, with this input value (*input of death*), it’s possible to crash the process (with some luck, though).
 
 OK, now I’m fixing a bug by moving year subtracting expression down, and let’s find, what UNIX time value corresponds to some fancy date like 2022-February-2?
 
@@ -428,7 +433,7 @@ OK, now I’m fixing a bug by moving year subtracting expression down, and let�
 12  }
 
    % klee --libc=uclibc --optimize klee_time3.bc
-    ...
+   ...
 
    KLEE: ERROR: klee_time3.c:49: ASSERTION FAIL: 0
    KLEE: NOTE: now ignoring this error at this location
@@ -455,9 +460,9 @@ Success, but hours/minutes/seconds are seems random—they are random indeed, be
 
 Let’s add constraints to hours/minutes/seconds as well:
 
-```
-1          if (YEAR0+year==2022 && month==1 && dayno+1==22 &&hour==22 && minutes==22 && seconds==22)
-2                  klee_assert(0);
+```c
+        if (YEAR0+year==2022 && month==1 && dayno+1==22 &&hour==22 && minutes==22 && seconds==22)
+                klee_assert(0);
 ```
 
 Let’s run it and check …
@@ -474,7 +479,7 @@ Tue Feb 22 22:22:22 UTC 2022
 
 Now that is precise.
 
-Yes, of course, C/C++ libraries has function(s) to encode human-readable date into UNIX time value, but what we’ve got here is KLEE working antipode of decoding function, inverse function in a way.
+Yes, of course, C/C++ libraries has function(s) to encode human-readable date into UNIX time value, but what we’ve got here is KLEE working *antipode* of decoding function, *inverse function* in a way.
 
 ## 18.5 Inverse function for base64 decoder
 
@@ -482,47 +487,47 @@ It’s piece of cake for KLEE to reconstruct input base64 string given just base
 
 We add constraints (lines 86, 87) so that output buffer must have byte values from 0 to 15. We also tell to KLEE that the Base64decode() function must return 16 (i.e., size of output buffer in bytes, line 84).
 
-```
- 1  #include <string.h>
- 2  #include <stdint.h>
- 3  #include <stdbool.h>
- 4
- 5  #include "klee.h"
- 6
- 7  // copypasted from http://www.opensource.apple.com/source/QuickTimeStreamingServer/QuickTimeStreamingServer-452/CommonUtilitiesLib/base64.c
- 8
- 9  static const unsigned char pr2six[256] =
-10   {
-11      /* ASCII table */
-12      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-13      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-14      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 62, 64, 64, 64, 63,
-15      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64, 64, 64, 64, 64, 64,
-16      64,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14,
-17      15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 64, 64, 64, 64, 64,
-18      64, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
-19      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 64, 64, 64, 64, 64,
-20      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-21      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-22      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-23      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-24      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-25      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-26      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
-27      64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64
-28   };
-29
-30  int Base64decode(char *bufplain, const char *bufcoded)
-31   {
-32      int nbytesdecoded;
-33      register const unsigned char *bufin;
-34      register unsigned char *bufout;
-35      register int nprbytes;
-36
-37      bufin = (const unsigned char *) bufcoded;
-38      while (pr2six[*(bufin++)] <= 63);
-39      nprbytes = (bufin - (const unsigned char *) bufcoded) - 1;
-40      nbytesdecoded = ((nprbytes + 3) / 4) * 3;
+```c
+#include <string.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "klee.h"
+
+// copypasted from http://www.opensource.apple.com/source/QuickTimeStreamingServer/QuickTimeStreamingServer-452/CommonUtilitiesLib/base64.c
+
+static const unsigned char pr2six[256] =
+{
+    /* ASCII table */
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 62, 64, 64, 64, 63,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64, 64, 64, 64, 64, 64,
+    64,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 64, 64, 64, 64, 64,
+    64, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64
+};
+
+int Base64decode(char *bufplain, const char *bufcoded)
+{
+    int nbytesdecoded;
+    register const unsigned char *bufin;
+    register unsigned char *bufout;
+    register int nprbytes;
+
+    bufin = (const unsigned char *) bufcoded;
+    while (pr2six[*(bufin++)] <= 63);
+    nprbytes = (bufin - (const unsigned char *) bufcoded) - 1;
+    nbytesdecoded = ((nprbytes + 3) / 4) * 3;
 42      bufout = (unsigned char *) bufplain;
 43      bufin = (const unsigned char *) bufcoded;
 44
@@ -535,29 +540,29 @@ We add constraints (lines 86, 87) so that output buffer must have byte values fr
 51               (unsigned char) (pr2six[bufin[2]] << 6 | pr2six[bufin[3]]);
 52           bufin += 4;
 53           nprbytes -= 4;
-54       }
+54      }
 55
 56      /* Note: (nprbytes == 1) would be an error, so just ignore that case */
 57      if (nprbytes > 1) {
 58           *(bufout++) =
 59               (unsigned char) (pr2six[*bufin] << 2 | pr2six[bufin[1]] >> 4);
-60       }
+60      }
 61      if (nprbytes > 2) {
 62           *(bufout++) =
 63               (unsigned char) (pr2six[bufin[1]] << 4 | pr2six[bufin[2]] >> 2);
-64       }
+64      }
 65      if (nprbytes > 3) {
 66           *(bufout++) =
 67               (unsigned char) (pr2six[bufin[2]] << 6 | pr2six[bufin[3]]);
-68       }
+68      }
 69
 70      *(bufout++) = '\0';
 71      nbytesdecoded -= (4 - nprbytes) & 3;
 72      return nbytesdecoded;
-73   }
+73  }
 74
 75  int main()
-76   {
+76  {
 77      char input[32];
 78      uint8_t output[16+1];
 79
@@ -573,10 +578,11 @@ We add constraints (lines 86, 87) so that output buffer must have byte values fr
 89      klee_assert(0);
 90
 91      return 0;
-92   }
+92  }
+
 
     % clang -emit-llvm -c -g -O0 -Xclang -disable-O0-optnone -I /tmp/klee_src/include/klee/ klee_base64.c
-     ...
+    ...
 
     % klee --libc=uclibc --optimize --use-query-log=solver:smt2 klee_base64.bc
     KLEE: ERROR: klee_base64.c:84: invalid klee_assume call (provably false)
@@ -594,7 +600,7 @@ We add constraints (lines 86, 87) so that output buffer must have byte values fr
     KLEE: done: completed paths = 0
     KLEE: done: partially completed paths = 32
     KLEE: done: generated tests = 5
-     ...
+    ...
 ```
 
 We’re interesting in the second error, where `klee_assert()` has been triggered:
@@ -639,7 +645,7 @@ base64 decoder Linux utility I’ve just run blaming for “invalid input”—i
 
 The reason our generated base64 string is not padded is because base64 decoders are usually discards padding symbols (“=”) at the end. In other words, they are not require them, so is the case of our decoder. Hence, padding symbols are left unnoticed to KLEE.
 
-So we again made antipode or inverse function of base64 decoder.
+So we again made *antipode* or *inverse function* of base64 decoder.
 
 ## 18.6 LZSS decompressor
 
@@ -676,9 +682,9 @@ decompress_lzss(uint8_t *dst, uint8_t *src, uint32_t srclen)
     srcend = src + srclen;
     for (i = 0; i < N - F; i++)
         text_buf[i] = ' ';
-     r = N - F;
+    r = N - F;
     flags = 0;
-     for ( ; ; ) {
+    for ( ; ; ) {
         if (((flags >>= 1) & 0x100) == 0) {
             if (src < srcend) c = *src++; else break;
             flags = c | 0xFF00;  /* uses higher byte cleverly */
@@ -698,9 +704,9 @@ decompress_lzss(uint8_t *dst, uint8_t *src, uint32_t srclen)
                 *dst++ = c;
                 text_buf[r++] = c;
                 r &= (N - 1);
-              }
-         }
-     }
+            }
+        }
+    }
 
     return dst - dststart;
 }
@@ -789,7 +795,7 @@ KLEE consumed ≈ 2GB of RAM and worked for ≈ 6 minutes (on AMD Ryzen 5 3600).
 
 And here is it, a 15 bytes which, if decompressed by our copypasted algorithm, will result in desired plain text!
 
-So how LZSS works? Without peeking into Wikipedia, we can say that: if LZSS compressor observes some data it already had, it replaces the data with a link to some place in past with size. If it observes something yet unseen, it puts data as is. This is theory. This is indeed what we’ve got. Desired text is three “Buffalo” words, the first and the last are equivalent, but the second is almost equivalent, differing with first by one character.
+So how LZSS works? Without peeking into Wikipedia, we can say that: if LZSS compressor observes some data it already had, it replaces the data with a link to some place in past with size. If it observes something yet unseen, it puts data as is. This is theory. This is indeed what we’ve got. Desired text is three “Buffalo” words, the first and the last are equivalent, but the second is *almost* equivalent, differing with first by one character.
 
 That’s what we see (better formatted C-string):
 
@@ -797,11 +803,11 @@ That’s what we see (better formatted C-string):
 "\xff" "Buffalo " "\x09" "b" "\xef\xf4\xee\xf5"
 ```
 
-Here is some control byte (0xff), “Buffalo” word is placed as is, then another control byte (0x09), then we see beginning of the second word (“b”) and more control bytes, perhaps, links to the beginning of the buffer. These are command to decompressor, like, in plain English, “copy data from the buffer we’ve already done, from that place to that place”, etc.
+Here is some control byte (0xff), “Buffalo” word is placed *as is*, then another control byte (0x09), then we see beginning of the second word (“b”) and more control bytes, perhaps, links to the beginning of the buffer. These are command to decompressor, like, in plain English, “copy data from the buffer we’ve already done, from that place to that place”, etc.
 
 What we’ve got here is KLEE acting like a LZSS compressor – very slow, complex and expensive, but compressor.
 
-Interesting, is it possible to meddle into this piece of compressed data? Out of whim, can we force KLEE to find a compressed data, where not just “b” character has been placed as is, but also the second character of the word, i.e., “bu”?
+Interesting, is it possible to meddle into this piece of compressed data? Out of whim, can we force KLEE to find a compressed data, where not just “b” character has been placed *as is*, but also the second character of the word, i.e., “bu”?
 
 I’ve modified main() function by adding `klee_assume()`: now the 11th byte of input (compressed) data (right after “b” byte) must have “u”. I has no luck with 15 byte of compressed data, so I increased it to 16 bytes:
 
@@ -853,7 +859,7 @@ object 0: hex : 0xff42756666616c6f20136275f0f2edf5
 object 0: text: .Buffalo .bu....
 ```
 
-So now we found a piece of compressed data where two strings are placed as is: “Buffalo” and “bu”.
+So now we found a piece of compressed data where two strings are placed *as is*: “Buffalo” and “bu”.
 
 Both pieces of compressed data, if feeded into our copypasted function, produce “Buffalo buffalo Buffalo” text string.
 
@@ -861,7 +867,7 @@ Please note, I still have no access to LZSS compressor code, and I didn’t get 
 
 Unfortunately, things are not that cool: larger texts are out of reach for KLEE.
 
-Nevertheless, it’s very impressive, taking into account the fact that we’re not getting into internals of this specific LZSS decompressor. Once more time, we’ve created antipode of decompressor, or inverse function.
+Nevertheless, it’s very impressive, taking into account the fact that we’re not getting into internals of this specific LZSS decompressor. Once more time, we’ve created *antipode* of decompressor, or *inverse function*.
 
 Also, as it seems, KLEE isn’t very good so far with decompression algorithms (but who’s good then?).
 
@@ -952,7 +958,6 @@ Maybe this is not an impressive result, nevertheless, it’s yet another reminde
 
 Here is my crackme/keygenme, which may be tricky, but easy to solve using KLEE: <http://challenges.re/74/>.
 
-[^1]: <http://klee.github.io/docker/>
 [^2]: <https://web.archive.org/web/20170413223528/http://www.cise.ufl.edu/~cop4600/cgi-bin/lxr/http/source.cgi/lib/ansi/gmtime.c>
 [^3]: All timings are when KLEE 3.0 running on AMD Ryzen 5 3600.
 [^4]: All timings are when KLEE 3.0 running on AMD Ryzen 5 3600.

@@ -6,7 +6,7 @@ It’s possible to color all countries on any political map (or planar graph) us
 
 Any map or vertices on a planar graph can be colored using at most 4 colors. This is quite interesting story behind this. This is a first serious proof finished using automated theorem prover (Coq): <https://en.wikipedia.org/wiki/Four_color_theorem>.
 
-An example where I use graph coloring: 22.7.1.
+An example where I use graph coloring: [22.7.1](023%20Everything%20else.md#section-22.7.1).
 
 Let’s try to color map of Europe:
 
@@ -72,9 +72,8 @@ GeoGraphics[{EdgeForm[
    coloring}]
 ```
 
-![Figure 9.1: Colored map](media/sat-smt-by-example-p319-393-120.jpg)
-
-*Figure 9.1: Colored map*
+![Figure 9.1](media/sat-smt-by-example-p319-393-120.jpg)
+*Figure 9.1:* Colored map
 
 ### 9.1.1 MaxSMT or optimization problem
 
@@ -89,11 +88,10 @@ s.maximize(Sum(*[If(country_color[i]==0, 1, 0)
                  for i in range(countries_total)]))
 ```
 
-![Figure 9.2: The map](media/sat-smt-by-example-p320-266-120.jpg)
+![Figure 9.2](media/sat-smt-by-example-p320-266-120.jpg)
+*Figure 9.2:* The map
 
-*Figure 9.2: The map*
-
-*Listing 9.1: Statistics*
+*Listing 9.1:* Statistics
 
 ```
 22 red
@@ -109,11 +107,10 @@ s.minimize(Sum(*[If(country_color[i]==0, 1, 0)
                  for i in range(countries_total)]))
 ```
 
-![Figure 9.3: The map](media/sat-smt-by-example-p321-121-120.jpg)
+![Figure 9.3](media/sat-smt-by-example-p321-121-120.jpg)
+*Figure 9.3:* The map
 
-*Figure 9.3: The map*
-
-*Listing 9.2: Statistics*
+*Listing 9.2:* Statistics
 
 ```
  3 red
@@ -135,9 +132,8 @@ s.minimize(Sum(*[If(Or(country_color[i]==0, country_color[i]==1), 1, 0)
 
 I’ve found this problem in the “Discrete Structures, Logic and Computability” book by James L. Hein:
 
-![Figure 9.4: Graph](media/sat-smt-by-example-p322-121-206.png)
-
-*Figure 9.4: Graph*
+![Figure 9.4](media/sat-smt-by-example-p322-121-206.png)
+*Figure 9.4:* Graph
 
 Suppose some people form committees to do various tasks. The problem is to schedule the committee meetings in as few time slots as possible. To simplify the discussion, we’ll represent each person with a number. For example, let S = 1, 2, 3, 4, 5, 6, 7 represent a set of seven people, and suppose they have formed six three-person committees as follows:
 
@@ -267,10 +263,10 @@ def count_persons_in_group(g):
     If(person_0 == g, 1, 0) +
     If(person_1 == g, 1, 0) +
     If(person_2 == g, 1, 0) +
-     ...
+    ...
     If(person_15 == g, 1, 0)
 
-     """
+    """
     return Sum(*[If(person[i]==g, 1, 0) for i in range(PERSONS)])
 
 # each group must have 4 persons:
@@ -326,26 +322,26 @@ char *kmp_search(char *haystack, size_t haystack_size, char *needle, size_tneedl
     //T = (int*) malloc((needle_size+1) * sizeof(int));
     T[0] = -1;
     for (i=0; i<needle_size; i++)
-     {
+    {
         T[i+1] = T[i] + 1;
         while (T[i+1] > 0 && needle[i] != needle[T[i+1]-1])
             T[i+1] = T[T[i+1]-1] + 1;
-     }
+    }
 
     /* Perform the search */
     for (i=j=0; i<haystack_size; )
-     {
+    {
         if (j < 0 || haystack[i] == needle[j])
-         {
+        {
             ++i, ++j;
             if (j == needle_size)
-              {
+            {
                 result = haystack+i-j;
                 break;
-              }
-         }
+            }
+        }
         else j = T[j];
-     }
+    }
 
     //free(T);
     return result;

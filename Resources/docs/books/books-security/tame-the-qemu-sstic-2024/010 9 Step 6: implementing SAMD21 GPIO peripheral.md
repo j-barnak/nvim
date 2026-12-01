@@ -14,11 +14,11 @@ We create a new file named `samd21_gpio.c` in `hw/gpio/` and its associated head
 
 One of the main interesting characteristic of the state structure associated to this peripheral is the use of `qemu_irq`, which is a type dedicated to IRQs but that will be used in our case as outputs that can be connected to any other object input GPIO. This mechanism will allow to propagate a GPIO state to other components of the board and make them react to these changes.
 
-The state structure (listing 49) contains multiple members to handle the peripheral operations and associated registers. As for our previous hardware peripherals, we define a memory region (referenced by `mmio` in our structure) to handle any read and write operation on the peripheral MMIO registers and update the object state accordingly.
+The state structure (listing [49](#listing-49)) contains multiple members to handle the peripheral operations and associated registers. As for our previous hardware peripherals, we define a memory region (referenced by `mmio` in our structure) to handle any read and write operation on the peripheral MMIO registers and update the object state accordingly.
 
 ## 9.2 Handling read and write operations on MMIO registers
 
-We set up a dedicated memory region with its read/write operation handlers referenced in a `MemoryOps` structure (listing 50) and implemented two handlers: *samd21_port_read()* for read operations and *samd21_port_write()* for write operations.
+We set up a dedicated memory region with its read/write operation handlers referenced in a `MemoryOps` structure (listing [50](#listing-50)) and implemented two handlers: *samd21_port_read()* for read operations and *samd21_port_write()* for write operations.
 
 ```c
 struct SAMD21GPIOState {
@@ -84,7 +84,7 @@ bool connected, bool level)
 
 This GPIO peripheral provides an optional pull-up resistor that can be programmatically set, we need to take this into account when the register (*IN*) holding our input values is read. Writing to registers *OUTSET*, *OUTCLR* or *OUTTGL* cause the *OUT* register to be modified accordingly. Setting a bit in *OUTSET* causes the same bit to be forced in the *OUT* register while setting a bit in *OUTCLR* clears the corresponding bit in *OUT*. Setting a bit in *OUTTGL* toggles the corresponding bit in *OUT*. This behavior is implemented in *samd21_port_write()*.
 
-Whenever the *OUT* register value changes we need to update our object *GPIO*s, which is implemented in *update_output_irq()* (listing 51). We track each output individually and update the corresponding IRQ when a change is observed.
+Whenever the *OUT* register value changes we need to update our object *GPIO*s, which is implemented in *update_output_irq()* (listing [51](#listing-51)). We track each output individually and update the corresponding IRQ when a change is observed.
 
 ## 9.3 Adding our GPIO peripheral to SAMD21
 
@@ -98,7 +98,7 @@ object_initialize_child(obj, "port", &s->port,
   TYPE_SAMD21_PORT);
 ```
 
-And we realize it in *samd21_realize()* and map its MMIO memory region at the correct address (listing 52).
+And we realize it in *samd21_realize()* and map its MMIO memory region at the correct address (listing [52](#listing-52)).
 
 ```c
 /*
@@ -117,8 +117,7 @@ memory_region_add_subregion_overlap(&s->container, SAMD21_PORT_BASE, mr, 0);
 
 *Listing 52.* SAMD21 GPIO initialization
 
-SAMD21 now supports all our required peripherals as shown in Fig 12, we have everything we need to start emulating a compatible firmware. Note that some other hardware peripherals are still missing, but since they are not critical for our target firmware they have been left unimplemented. These peripherals can be added by following the same methodology, based on the SAMD21 datasheet.
+SAMD21 now supports all our required peripherals as shown in Fig [12](#fig-12), we have everything we need to start emulating a compatible firmware. Note that some other hardware peripherals are still missing, but since they are not critical for our target firmware they have been left unimplemented. These peripherals can be added by following the same methodology, based on the SAMD21 datasheet.
 
 ![Fig. 12](media/tame-the-qemu-sstic-2024-p055-227-147.png)
-
 *Fig. 12.* SAMD21 MCU overview, all our target peripherals are now supported

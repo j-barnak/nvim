@@ -104,7 +104,7 @@ The second idea
 
 My first approach is far from effective, I did what first came to my mind and worked. Another approach is to use `distinct` command from SMT-LIB, which tells Z3 that some variables must be distinct (or unique). This command is also available in Z3 Python interface.
 
-I’ve rewritten my first Sudoku solver, now it operates over Int sort, it has `distinct` commands instead of bit operations, and now also other constraint added: each cell value must be in 1..9 range, because, otherwise, Z3 will offer (although correct) solution with too big and/or negative numbers.
+I’ve rewritten my first Sudoku solver, now it operates over *Int sort*, it has `distinct` commands instead of bit operations, and now also other constraint added: each cell value must be in 1..9 range, because, otherwise, Z3 will offer (although correct) solution with too big and/or negative numbers.
 
 <https://smt.st/current_tree/puzzles/sudoku/1/sudoku2_Z3.py>
 
@@ -133,7 +133,7 @@ SMT-solvers are so helpful, is that our Sudoku solver has nothing else, we have 
 
 Homework
 
-As it seems, true Sudoku puzzle is the one which has only one solution. The piece of code I’ve included here shows only the first one. Using the method described earlier (3.14, also called “model counting”), try to find more solutions, or prove that the solution you have just found is the only one possible.
+As it seems, true Sudoku puzzle is the one which has only one solution. The piece of code I’ve included here shows only the first one. Using the method described earlier ([3.14](004%20Equations.md#section-3.14), also called “model counting”), try to find more solutions, or prove that the solution you have just found is the only one possible.
 
 Further reading
 
@@ -143,7 +143,7 @@ Sudoku as a SAT problem
 
 It’s also possible to represent Sudoku puzzle as a huge CNF equation and use SAT-solver to find solution, but it’s just trickier.
 
-Some articles about it: Building a Sudoku Solver with SAT[^2], Tjark Weber, A SAT-based Sudoku Solver[^3], Ines Lynce, Joel Ouaknine, Sudoku as a SAT Problem[^4], Gihwon Kwon, Himanshu Jain, Optimized CNF Encoding for Sudoku Puzzles[^5].
+Some articles about it: *Building a Sudoku Solver with SAT*[^2], Tjark Weber, *A SAT-based Sudoku Solver*[^3], Ines Lynce, Joel Ouaknine, *Sudoku as a SAT Problem*[^4], Gihwon Kwon, Himanshu Jain, *Optimized CNF Encoding for Sudoku Puzzles*[^5].
 
 SMT-solver can also use SAT-solver in its core, so it does all mundane translating work. As a “compiler”, it may not do this in the most efficient way, though.
 
@@ -153,13 +153,13 @@ Surely, you may want to use functions and arrays, like you would do in any PL.
 
 Arrays in SMT are immutable of course. You can’t modify them. (There is nothing to modify.) You can create a new array with a new element stored at some index, or replaced.
 
-But here we will use only select operation on arrays.
+But here we will use only *select* operation on arrays.
 
 Also, functions in SMT are more like macros.
 
 <https://smt.st/current_tree/puzzles/sudoku/2/sudoku_array.smt> Let’s see how different SMT solvers produce results, dumping array’s content:
 
-*Listing 8.1: STP*
+*Listing 8.1:* STP
 
 ```
 (model
@@ -179,9 +179,9 @@ Also, functions in SMT are more like macros.
 )
 ```
 
-Some SMT solvers dumps a function that create an array using store operations:
+Some SMT solvers dumps a function that create an array using *store* operations:
 
-*Listing 8.2: Z3*
+*Listing 8.2:* Z3
 
 ```lisp
 (
@@ -215,9 +215,9 @@ Some SMT solvers dumps a function that create an array using store operations:
 )
 ```
 
-Some other SMT solvers create an ITE-tree, that will behave exactly like the array filled with correct values. In fact, you can copy and paste this output and use it as a function in your SMT code:
+Some other SMT solvers create an ITE-tree, that will behave exactly like the array filled with correct values. In fact, you can copy and paste this output and use it as a function in your SMT code: Unlike Z3, CVC5 dumps a function that constructs array without using *let*, but again, using nested *store* operations: Yices does something slightly different:
 
-*Listing 8.3: Boolector*
+*Listing 8.3:* Boolector
 
 ```lisp
 (
@@ -240,7 +240,7 @@ Some other SMT solvers create an ITE-tree, that will behave exactly like the arr
 )
 ```
 
-*Listing 8.4: Bitwuzla*
+*Listing 8.4:* Bitwuzla
 
 ```lisp
 (
@@ -260,9 +260,7 @@ Some other SMT solvers create an ITE-tree, that will behave exactly like the arr
 )
 ```
 
-Unlike Z3, CVC5 dumps a function that constructs array without using let, but again, using nested store operations:
-
-*Listing 8.5: CVC5*
+*Listing 8.5:* CVC5
 
 ```lisp
 (
@@ -298,9 +296,7 @@ Unlike Z3, CVC5 dumps a function that constructs array without using let, but ag
 )
 ```
 
-Yices does something slightly different:
-
-*Listing 8.6: Yices*
+*Listing 8.6:* Yices
 
 ```
 (= cells @fun_172)
@@ -323,10 +319,9 @@ Yices does something slightly different:
 I’ve found this on <http://www.killersudokuonline.com>:
 
 ![Figure 8.1](media/sat-smt-by-example-p220-238-120.png)
+*Figure 8.* 1
 
-*Figure 8.1*
-
-It can be solved easily with Z3. I’ve took the same piece of code I used for the usual Sudoku: 8.1.1.
+It can be solved easily with Z3. I’ve took the same piece of code I used for the usual Sudoku: [8.1.1](#section-8.1.1).
 
 ... and added this:
 
@@ -337,17 +332,17 @@ It can be solved easily with Z3. I’ve took the same piece of code I used for t
 Subsquares:
 
 ------------------------------
-          |            |
+         |          |
  1,1     | 1,2      | 1,3
-          |            |
+         |          |
 ------------------------------
-          |            |
+         |          |
  2,1     | 2,2      | 2,3
-          |            |
+         |          |
 ------------------------------
-          |            |
+         |          |
  3,1     | 3,2      | 3,3
-          |            |
+         |          |
 ------------------------------
 """
 
@@ -445,12 +440,11 @@ The puzzle marked as “Outrageous” (for humans?), however it took ≈ 30 seco
 I’ve found this on <https://krazydad.com/killersudoku/sfiles/KD_Killer_ST16_8_v52.pdf>:
 
 ![Figure 8.2](media/sat-smt-by-example-p223-284-124.jpg)
-
-*Figure 8.2*
+*Figure 8.* 2
 
 There are “cages”, each cage must have distinct digits, and its sum must be equal to the number written there in a manner of crossword. See also: <https://en.wikipedia.org/wiki/Killer_sudoku>.
 
-This is also piece of cake for Z3. I’ve took the same piece of code I used for usual Sudoku (8.1.1).
+This is also piece of cake for Z3. I’ve took the same piece of code I used for usual Sudoku ([8.1.1](#section-8.1.1)).
 
 ```
 ...
@@ -576,61 +570,63 @@ The puzzle marked as “Super-Tough Killer Sudoku Puzzle” (again, for humans?)
 
 ### 8.1.5 KLEE
 
-(All timings are when KLEE 3.0 running on AMD Ryzen 5 3600.) I’ve also rewritten Sudoku example (8.1.1) for KLEE:
+(All timings are when KLEE 3.0 running on AMD Ryzen 5 3600.)
 
-```
- 1  #include <stdint.h>
- 2  #include <assert.h>
- 3
- 4  #include "klee.h"
- 5
- 6  /*
- 7  coordinates:
- 8  ------------------------------
- 9  00 01 02 | 03 04 05 | 06 07 08
-10  10 11 12 | 13 14 15 | 16 17 18
-11  20 21 22 | 23 24 25 | 26 27 28
-12  ------------------------------
-13  30 31 32 | 33 34 35 | 36 37 38
-14  40 41 42 | 43 44 45 | 46 47 48
-15  50 51 52 | 53 54 55 | 56 57 58
-16  ------------------------------
-17  60 61 62 | 63 64 65 | 66 67 68
-18  70 71 72 | 73 74 75 | 76 77 78
-19  80 81 82 | 83 84 85 | 86 87 88
-20  ------------------------------
-21  */
-22
-23  uint8_t cells[9][9];
-24
-25  // http://www.norvig.com/sudoku.html
-26  // http://www.mirror.co.uk/news/weird-news/worlds-hardest-sudoku-can-you-242294
-27  char *puzzle=
-28  "..53....."
-29  "8......2."
-30  ".7..1.5.."
-31  "4....53.."
-32  ".1..7...6"
-33  "..32...8."
-34  ".6.5....9"
-35  "..4....3."
-36  ".....97..";
-37
-38  int main()
-39  {
-40      klee_make_symbolic(cells, sizeof cells, "cells");
-41
-42      // process text line:
-43      for (int row=0; row<9; row++)
-44          for (int column=0; column<9; column++)
-45           {
+I’ve also rewritten Sudoku example ([8.1.1](#section-8.1.1)) for KLEE:
+
+```c
+#include <stdint.h>
+#include <assert.h>
+
+#include "klee.h"
+
+/*
+coordinates:
+------------------------------
+00 01 02 | 03 04 05 | 06 07 08
+10 11 12 | 13 14 15 | 16 17 18
+20 21 22 | 23 24 25 | 26 27 28
+------------------------------
+30 31 32 | 33 34 35 | 36 37 38
+40 41 42 | 43 44 45 | 46 47 48
+50 51 52 | 53 54 55 | 56 57 58
+------------------------------
+60 61 62 | 63 64 65 | 66 67 68
+70 71 72 | 73 74 75 | 76 77 78
+80 81 82 | 83 84 85 | 86 87 88
+------------------------------
+*/
+
+uint8_t cells[9][9];
+
+// http://www.norvig.com/sudoku.html
+// http://www.mirror.co.uk/news/weird-news/worlds-hardest-sudoku-can-you-242294
+char *puzzle=
+"..53....."
+"8......2."
+".7..1.5.."
+"4....53.."
+".1..7...6"
+"..32...8."
+".6.5....9"
+"..4....3."
+".....97..";
+
+int main()
+{
+    klee_make_symbolic(cells, sizeof cells, "cells");
+
+    // process text line:
+    for (int row=0; row<9; row++)
+        for (int column=0; column<9; column++)
+        {
 ```
 
 46 47 48 49 50 51 52 53 54 55
 
 ```c
 56
-57           };
+57          };
 58
 59
 char c=puzzle[row*9 + column];
@@ -649,9 +645,9 @@ else
 
 60
 
-```
+```c
 for (int row=0; row<9; row++)
-61      {
+61       {
 62
 63
 if (((1<<cells[row][0]) |
@@ -659,7 +655,7 @@ if (((1<<cells[row][0]) |
 
 64 65 66 67 68 69 70 71
 
-```
+```c
 72
 73      };
 74
@@ -678,16 +674,16 @@ if (((1<<cells[row][0]) |
 
 76
 
-```
+```c
 for (int c=0; c<9; c++)
-77      {
+77       {
 78
 if (((1<<cells[0][c]) |
 ```
 
 79 80 81 82 83 84 85 86
 
-```
+```c
 87
 88      };
 89
@@ -712,7 +708,7 @@ for (int r=0; r<9; r+=3)
 
 92
 
-```
+```c
 for (int c=0; c<9; c+=3)
 93           {
 94
@@ -728,7 +724,7 @@ if ((1<<cells[r+0][c+0] |
 102                  1<<cells[r+2][c+1] |
 103                  1<<cells[r+2][c+2])!=0x3FE ) return 0;
 104                  // 0x3FE = 0b 11 1111 1110
-105           };
+105          };
 106
 107      // at this point, all constraints must be satisfied
 108      assert(0);
@@ -756,11 +752,11 @@ real    6m4.584s
 user    6m3.999s
 ```
 
-Now this is really slower (on AMD Ryzen 5 3600) in comparison to Z3Py solution (8.1.1).
+Now this is really slower (on AMD Ryzen 5 3600) in comparison to Z3Py solution ([8.1.1](#section-8.1.1)).
 
 But the answer is correct:
 
-*Listing 8.7: I formatted the output manually, to make square*
+*Listing 8.7:* I formatted the output manually, to make square
 
 ```
 % ls klee-last/*err
@@ -861,16 +857,17 @@ int main()
     // process text line:
     for (int row=0; row<9; row++)
         for (int column=0; column<9; column++)
-         {
+        {
             char c=puzzle[row*9 + column];
             if (c!='.')
                 klee_assume (cells[row][column]==c-'0');
             else
-              {
+            {
                 klee_assume (cells[row][column]>=1);
                 klee_assume (cells[row][column]<=9);
-              };
-         };
+            };
+        };
+
 
     // for all 9 rows
 for (int row=0; row<9; row++)
@@ -903,10 +900,11 @@ for (int c=0; c<9; c++)
                  // 0x3FE = 0b 11 1111 1110
 };
 
+
 // enumerate all 9 squares
 for (int r=0; r<9; r+=3)
     for (int c=0; c<9; c+=3)
-     {
+    {
         // add constraints for each 3*3 square:
         klee_assume ((1<<cells[r+0][c+0] |
                     1<<cells[r+0][c+1] |
@@ -918,7 +916,7 @@ for (int r=0; r<9; r+=3)
                     1<<cells[r+2][c+1] |
                     1<<cells[r+2][c+2])==0x3FE );
                      // 0x3FE = 0b 11 1111 1110
-     };
+    };
 
 // at this point, all constraints must be satisfied
 assert(0);
@@ -944,9 +942,9 @@ It’s still much slower than Z3Py solution, though.
 
 ### 8.1.6 Sudoku in SAT
 
-One might think that we can encode each 1..9 number in binary form: 5 bits or variables would be enough. But there is even simpler way: allocate 9 bits, where only one bit will be True. The number 1 can be encoded as [1, 0, 0, 0, 0, 0, 0, 0, 0], the number 3 as [0, 0, 1, 0, 0, 0, 0, 0, 0], etc. Seems uneconomical? Yes, but other operations would be simpler.
+One might think that we can encode each 1..9 number in binary form: 5 bits or variables would be enough. But there is even simpler way: allocate 9 bits, where only one bit will be *True*. The number 1 can be encoded as [1, 0, 0, 0, 0, 0, 0, 0, 0], the number 3 as [0, 0, 1, 0, 0, 0, 0, 0, 0], etc. Seems uneconomical? Yes, but other operations would be simpler.
 
-First of all, we’ll reuse important `POPCNT1` function I’ve described earlier: 8.4.1.
+First of all, we’ll reuse important `POPCNT1` function I’ve described earlier: [8.4.1](#section-8.4.1).
 
 The second important operation we need to invent is making 9 numbers unique. If each number is encoded as 9-bits vector, 9 numbers can form a matrix, like:
 
@@ -962,7 +960,7 @@ The second important operation we need to invent is making 9 numbers unique. If 
 0 0 0 1 0 0 0 0 0 <- 9th number
 ```
 
-Now we will use a `POPCNT1` function to make each row in the matrix to contain only one True bit, that will preserve consistency in encoding, since no vector can contain more than 1 True bit, or no True bits at all. Then we will use a `POPCNT1` function again to make all columns in the matrix to have only one single True bit. That will make all rows in matrix unique, in other words, all 9 encoded numbers will always be unique.
+Now we will use a `POPCNT1` function to make each row in the matrix to contain only one *True* bit, that will preserve consistency in encoding, since no vector can contain more than 1 *True* bit, or no *True* bits at all. Then we will use a `POPCNT1` function again to make all columns in the matrix to have only one single *True* bit. That will make all rows in matrix unique, in other words, all 9 encoded numbers will always be unique.
 
 After applying `POPCNT1` function 9+9=18 times we’ll have 9 unique numbers in 1..9 range.
 
@@ -994,7 +992,7 @@ len(clauses)= 12195
 5 2 1 8 3 9 7 6 4
 ```
 
-Same solution as earlier: 8.1.1.
+Same solution as earlier: [8.1.1](#section-8.1.1).
 
 Picosat tells this SAT instance has only one solution. Indeed, as they say, true Sudoku puzzle can have only one solution.
 
@@ -1108,7 +1106,7 @@ Using this method, I could sort various Sudoku puzzles by hardness. And of cours
 
 Getting rid of one POPCNT1 function call
 
-To make 9 unique 1..9 numbers we can use `POPCNT1` function to make each row in matrix be unique and use OR boolean operation for all columns. That will have merely the same effect: all rows has to be unique to make each column to be evaluated to True if all variables in column are OR’ed. (I will do this in the next example: 8.2.4.)
+To make 9 unique 1..9 numbers we can use `POPCNT1` function to make each row in matrix be unique and use *OR* boolean operation for all columns. That will have merely the same effect: all rows has to be unique to make each column to be evaluated to *True* if all variables in column are OR’ed. (I will do this in the next example: [8.2.4](#section-8.2.4).)
 
 That will make 3447 clauses instead of 12195, but somehow, SAT solvers works slower. No idea why.
 
@@ -1451,7 +1449,7 @@ int main()
 };
 ```
 
-I force KLEE to find distinct values for colors, nationalities, cigarettes, etc, in the same way as I did for Sudoku earlier (8.1.1).
+I force KLEE to find distinct values for colors, nationalities, cigarettes, etc, in the same way as I did for Sudoku earlier ([8.1.1](#section-8.1.1)).
 
 Let’s run it:
 
@@ -1525,7 +1523,7 @@ This is indeed the correct solution. How many tests are there?
 43
 ```
 
-This is because KLEE found a test for each path, till each return. How many return statement our program has, after all? Almost 43:
+This is because KLEE found a test for each path, till each *return*. How many *return* statement our program has, after all? Almost 43:
 
 ```
  % cat klee_zebra1.c| grep return | wc -l
@@ -1802,9 +1800,12 @@ int check()
     return 0;
 };
 
+
 % cbmc --trace --function check CBMC_zebra.c
 
-...
+
+. . .
+
 
 ** Results:
 
@@ -1812,7 +1813,9 @@ CBMC_zebra.c function check
 
 [check.assertion.1] line 102 assertion 0: FAILURE
 
+
 Trace for check.assertion.1:
+
 
 State 21 file CBMC_zebra.c function check line 5 thread 0
 
@@ -1820,11 +1823,13 @@ State 21 file CBMC_zebra.c function check line 5 thread 0
 
   Yellow=1 (00000000 00000000 00000000 00000001)
 
+
 State 22 file CBMC_zebra.c function check line 5 thread 0
 
 ----------------------------------------------------
 
   Blue=2 (00000000 00000000 00000000 00000010)
+
 
 State 23 file CBMC_zebra.c function check line 5 thread 0
 ----------------------------------------------------
@@ -1922,6 +1927,7 @@ Violated property:
   assertion 0
   0 != 0
 
+
 ** 1 of 1 failed (2 iterations)
 VERIFICATION FAILED
 ```
@@ -1930,11 +1936,11 @@ The solution is no different, of course.
 
 ### 8.2.4 Zebra puzzle as a SAT problem
 
-I would define each variable as vector of 5 variables, as I did before in Sudoku solver: 8.1.6.
+I would define each variable as vector of 5 variables, as I did before in Sudoku solver: [8.1.6](#section-8.1.6).
 
 I also use `POPCNT1` function, but unlike previous example, I used Wolfram Mathematica to generate it in CNF form:
 
-```
+```c
 In[]:= tbl1=Table[PadLeft[IntegerDigits[i,2],5] ->If[Equal[DigitCount[i,2][[1]],1],1,0],{i,0,63}]
 Out[]= {{0,0,0,0,0}->0,
 {0,0,0,0,1}->1,
@@ -1952,7 +1958,7 @@ In[]:= BooleanConvert[BooleanFunction[tbl1,{a,b,c,d,e}],"CNF"]
 Out[]= (!a||!b)&&(!a||!c)&&(!a||!d)&&(!a||!e)&&(a||b||c||d||e)&&(!b||!c)&&(!b||!d)&&(!b||!e)&&(!c||!d)&&(!c||!e)&&(!d||!e)
 ```
 
-Also, as I suggested before (8.1.6), I used OR operation as the second step.
+Also, as I suggested before ([8.1.6](#section-8.1.6)), I used *OR* operation as the second step.
 
 ```python
 def mathematica_to_CNF (s, d):
@@ -2012,13 +2018,13 @@ alloc_distinct_variables(["Fox", "Horse", "Snails", "Dog", "Zebra"])
 ...
 ```
 
-Now we have 5 boolean variables for each high-level variable, and each group of variables will always have distinct values.
+Now we have 5 boolean variables for each *high-level* variable, and each group of variables will always have distinct values.
 
 Now let’s reread puzzle description: “2.The Englishman lives in the red house.”. That’s easy. In my Z3 and KLEE examples I just wrote “Englishman==Red”. Same story here: we just add a clauses showing that 5 boolean variables for “Englishman” must be equal to 5 booleans for “Red”.
 
 On a lowest CNF level, if we want to say that two variables must be equal to each other, we add two clauses:
 
-(var1 ∨¬var2) ∧ (¬var1 ∨ var2) That means, both var1 and var2 values must be False or True, but they cannot be different.
+(var1 ∨¬var2) ∧ (¬var1 ∨ var2) That means, both *var1* and *var2* values must be *False* or *True*, but they cannot be different.
 
 ```python
 def add_eq_clauses(var1, var2):
@@ -2200,7 +2206,7 @@ add_right_or_left("Kools","Horse") # left or right
 
 This is it! The full source code: <https://smt.st/current_tree/puzzles/zebra/SAT/zebra_SAT.py>.
 
-Resulting CNF instance has 125 boolean variables and 511 clauses: <https://smt.st/current_tree/puzzles/zebra/SAT/1.cnf>. It is a piece of cake for any SAT solver. Even my toy-level SAT-solver (23.1) can solve it in ~1 second on my ancient Intel Atom netbook.
+Resulting CNF instance has 125 boolean variables and 511 clauses: <https://smt.st/current_tree/puzzles/zebra/SAT/1.cnf>. It is a piece of cake for any SAT solver. Even my toy-level SAT-solver ([23.1](024%20Toy-level%20solvers.md#section-23.1)) can solve it in ~1 second on my ancient Intel Atom netbook.
 
 And of course, there is only one possible solution, what is acknowledged by Picosat.
 
@@ -2239,15 +2245,13 @@ Zebra 5
 
 This is how shuffled puzzle looks like:
 
-![Figure 8.3: Shuffled puzzle](media/sat-smt-by-example-p252-121-194.png)
-
-*Figure 8.3: Shuffled puzzle*
+![Figure 8.3](media/sat-smt-by-example-p252-121-194.png)
+*Figure 8.3:* Shuffled puzzle
 
 …and solved:
 
-![Figure 8.4: Solved puzzle](media/sat-smt-by-example-p252-377-195.png)
-
-*Figure 8.4: Solved puzzle*
+![Figure 8.4](media/sat-smt-by-example-p252-377-195.png)
+*Figure 8.4:* Solved puzzle
 
 Let’s try to find a way to solve it.
 
@@ -2263,11 +2267,11 @@ Once set, it’s now easy to find type for each cell. There are:
 
 ![Figure](media/sat-smt-by-example-p253-433-189.png)
 
-Dangling joints can be preset at a first stage (i.e., cell with only one joint), but they are removed recursively, these cells are transforming into empty cells. Hence, at the end, all cells has at least two joints, and the whole plumbing system has no connections with outer world—I hope this would make things clearer.
+*Dangling* joints can be preset at a first stage (i.e., cell with only one joint), but they are removed recursively, these cells are transforming into empty cells. Hence, at the end, all cells has at least two joints, and the whole plumbing system has no connections with outer world—I hope this would make things clearer.
 
-The C source code of generator is here: <https://smt.st/current_tree/puzzles/pipe/generator>. All horizontal joints are stored in the global array hjoints[] and vertical in vjoints[].
+The C source code of generator is here: <https://smt.st/current_tree/puzzles/pipe/generator>. All horizontal joints are stored in the global array *hjoints[]* and vertical in *vjoints[]*.
 
-The C program generates ANSI-colored output like it has been showed above (8.3, 8.4) plus an array of types, with no angle information about each cell:
+The C program generates ANSI-colored output like it has been showed above ([8.3](#fig-8.3), [8.4](#fig-8.4)) plus an array of types, with no angle information about each cell:
 
 ```
 [
@@ -2362,9 +2366,9 @@ for c in range(WIDTH):
     s.add(B[HEIGHT-1][c]==f)
 ```
 
-Now we’ll enumerate all cells in the initial array (8.3.1). First two cells are empty there. And the third one has type “2b”. This is “ ” and it can be oriented in 4 possible ways. And if it has angle 0○, bottom and right half-joints are present, others are absent. If it has angle 90○, it looks like “ ”, and bottom and left half-joints are present, others are absent.
+Now we’ll enumerate all cells in the initial array ([8.3.1](#section-8.3.2)). First two cells are empty there. And the third one has type “2b”. This is “ ” and it can be oriented in 4 possible ways. And if it has angle 0○, bottom and right half-joints are present, others are absent. If it has angle 90○, it looks like “ ”, and bottom and left half-joints are present, others are absent.
 
-In plain English: “if cell of this type has angle 0○, these half-joints must be present OR if it has angle 90○, these half-joints must be present, OR, etc, etc.”
+In plain English: “if cell of this type has angle 0○, these half-joints must be present **OR** if it has angle 90○, these half-joints must be present, **OR**, etc, etc.”
 
 Likewise, we define all these rules for all types and all possible angles:
 
@@ -2402,23 +2406,21 @@ Full source code is here: <https://smt.st/current_tree/puzzles/pipe/solver/solve
 
 It produces this result (prints angle for each cell and (pseudo)graphical representation):
 
-![Figure 8.5: Solver script output](media/sat-smt-by-example-p256-121-120.png)
-
-*Figure 8.5: Solver script output*
+![Figure 8.5](media/sat-smt-by-example-p256-121-120.png)
+*Figure 8.5:* Solver script output
 
 It worked ≈ 4 seconds on my old and slow Intel Atom N455 1.66GHz. Is it fast? I don’t know, but again, what is really cool, we do not know about any mathematical background of all this, we just defined cells, (half-)joints and defined relations between them.
 
-Now the next question is, how many solutions are possible? Using method described earlier (3.14), I’ve altered solver script[^7] and solver said two solutions are possible.
+Now the next question is, how many solutions are possible? Using method described earlier ([3.14](004%20Equations.md#section-3.14)), I’ve altered solver script[^7] and solver said two solutions are possible.
 
 Let’s compare these two solutions using gvimdiff:
 
-![Figure 8.6: gvimdiff output (pardon my red cursor at left pane at left-top corne](media/sat-smt-by-example-p256-525-120.png)
-
-*Figure 8.6: gvimdiff output (pardon my red cursor at left pane at left-top corner)*
+![Figure 8.6](media/sat-smt-by-example-p256-525-120.png)
+*Figure 8.6:* gvimdiff output (pardon my red cursor at left pane at left-top corner)
 
 4 cells in the middle can be orientated differently. Perhaps, other puzzles may produce different results.
 
-P.S. Half-joint is defined as boolean type. But in fact, the first version of the solver has been written using integer type for half-joints, and 0 was used for False and 1 for True. I did it so because I wanted to make source code tidier and narrower without using long words like “False” and “True”. And it worked, but slower. Perhaps, Z3 handles boolean data types faster? Better? Anyway, I writing this to note that integer type can also be used instead of boolean, if needed.
+P.S. *Half-joint* is defined as boolean type. But in fact, the first version of the solver has been written using integer type for half-joints, and 0 was used for False and 1 for True. I did it so because I wanted to make source code tidier and narrower without using long words like “False” and “True”. And it worked, but slower. Perhaps, Z3 handles boolean data types faster? Better? Anyway, I writing this to note that integer type can also be used instead of boolean, if needed.
 
 ## 8.4 Eight queens problem (SAT)
 
@@ -2439,9 +2441,9 @@ Let’s try to figure out how to solve it.
 
 ### 8.4.1 make_one_hot
 
-One important function we will (often) use is `make_one_hot`. This is a function which returns True if one single of inputs is True and others are False. It will return False otherwise.
+One important function we will (often) use is `make_one_hot`. This is a function which returns *True* if one single of inputs is *True* and others are *False*. It will return *False* otherwise.
 
-In my other examples, I’ve used Wolfram Mathematica to generate CNF clauses for it, for example: 3.10.2. What expression Mathematica offers as `make_one_hot` function with 8 inputs?
+In my other examples, I’ve used Wolfram Mathematica to generate CNF clauses for it, for example: [3.10.2](004%20Equations.md#section-3.10.2). What expression Mathematica offers as `make_one_hot` function with 8 inputs?
 
 ```
 (!a||!b)&&(!a||!c)&&(!a||!d)&&(!a||!e)&&(!a||!f)&&
@@ -2452,13 +2454,13 @@ In my other examples, I’ve used Wolfram Mathematica to generate CNF clauses fo
 (!e||!f)&&(!e||!g)&&(!e||!h)&&(!f||!g)&&(!f||!h)&&(!g||!
 ```
 
- `h)`
+ `h`)
 
-We can clearly see that the expression consisting of all possible variable pairs (negated) plus enumeration of all variables (non-negated). In plain English terms, this means: “no pair can be equal to two True’s AND at least one True must be present among all variables”.
+We can clearly see that the expression consisting of all possible variable pairs (negated) plus enumeration of all variables (non-negated). In plain English terms, this means: “no pair can be equal to two *True*’s *AND* at least one *True* must be present among all variables”.
 
-This is how it works: if two variables will be True, negated they will be both False, and this clause will not be evaluated to True, which is our ultimate goal. If one of variables is True, both negated will produce one True and one False (fine). If both variables are False, both negated will produce two True’s (again, fine).
+This is how it works: if two variables will be *True*, negated they will be both *False*, and this clause will not be evaluated to *True*, which is our ultimate goal. If one of variables is *True*, both negated will produce one *True* and one *False* (fine). If both variables are False, both negated will produce two *True’s* (again, fine).
 
-Here is how I can generate clauses for the function using itertools module from Python, which provides many important functions from combinatorics:
+Here is how I can generate clauses for the function using *itertools* module from Python, which provides many important functions from combinatorics:
 
 ```python
 # naive/pairwise encoding
@@ -2472,9 +2474,9 @@ def make_one_hot(self, lst):
     self.OR_always(lst)
 ```
 
-`AtMost1()` function enumerates all possible pairs using itertools function combinations().
+`AtMost1()` function enumerates all possible pairs using *itertools* function *combinations()*.
 
-`make_one_hot()` function does the same, but also adds a final clause, which forces at least one True variable to be present.
+`make_one_hot()` function does the same, but also adds a final clause, which forces at least one *True* variable to be present.
 
 What clauses will be generated for 5 variables (1..5)?
 
@@ -2517,7 +2519,7 @@ s SOLUTIONS 5
 
 Now let’s get back to eight queens.
 
-We can assign 64 variables to 8 ⋅ 8 = 64 cells. Cell occupied with queen will be True, vacant cell will be False.
+We can assign 64 variables to 8 ⋅ 8 = 64 cells. Cell occupied with queen will be *True*, vacant cell will be *False*.
 
 The problem of placing non-attacking (each other) queens on chess board (of any size) can be stated in plain English like this:
 
@@ -2527,13 +2529,13 @@ The problem of placing non-attacking (each other) queens on chess board (of any 
 
 These rules can be translated like that:
 
-- make_one_hot(each row)==True
-- make_one_hot(each column)==True
-- AtMost1(each diagonal)==True
+- make_one_hot(each row)==*True*
+- make_one_hot(each column)==*True*
+- AtMost1(each diagonal)==*True*
 
 Now all we need is to enumerate rows, columns and diagonals and gather all clauses:
 
-<https://smt.st/current_tree/puzzles/8queens/8queens.py> Perhaps, `gen_diagonal()` function is not very aesthetically appealing: it enumerates also subdiagonals of already enumerated longer diagonals. To prevent presence of duplicate clauses, clauses global variable is not a list, rather set, which allows only unique data to be present there.
+<https://smt.st/current_tree/puzzles/8queens/8queens.py> Perhaps, `gen_diagonal()` function is not very aesthetically appealing: it enumerates also subdiagonals of already enumerated longer diagonals. To prevent presence of duplicate clauses, *clauses* global variable is not a list, rather set, which allows only unique data to be present there.
 
 Also, I’ve used `AtMost1` for each column, this will help to produce slightly lower number of clauses. Each column will have a queen anyway, this is implied from the first rule (`make_one_hot` for each row).
 
@@ -2556,11 +2558,11 @@ How many possible solutions are there? Picosat tells 92, which is indeed correct
 
 Performance of Picosat is not impressive, probably because it has to output all the solutions. It took 34 seconds on my ancient Intel Atom 1.66GHz netbook to enumerate all solutions for 11 ⋅ 11 chess board (2680 solutions), which is way slower than my straight brute-force program: <https://yurichev.com/blog/8queens/>. Nevertheless, it’s lighting fast (as other SAT solvers) in finding first solution.
 
-The SAT instance is also small enough to be easily solved by my simplest possible backtracking SAT solver: 23.1.
+The SAT instance is also small enough to be easily solved by my simplest possible backtracking SAT solver: [23.1](024%20Toy-level%20solvers.md#section-23.1).
 
 ### 8.4.3 Counting all solutions
 
-We get a solution, negate it and add as a new constraint. In plain English language this sounds “find a solution, which is also can’t be equal to the recently found/added”. We add them consequently and the process is slowing—just because a problem (instance) is growing and SAT solver experience hard times in find yet another solution.
+We get a solution, negate it and add as a new constraint. In plain English language this sounds “find a solution, which is also can’t be equal to the recently found/added”. We add them consequently and the process is slowing—just because a problem (*instance*) is growing and SAT solver experience hard times in find yet another solution.
 
 ### 8.4.4 Skipping symmetrical solutions
 
@@ -2568,9 +2570,8 @@ We can also add rotated and reflected (horizontally) solution, so to skip symmet
 
 ## 8.5 Solving pocket Rubik’s cube (`2*2*2`) using Z3
 
-![Figure 8.7: Pocket cube](media/sat-smt-by-example-p260-429-241.jpg)
-
-*Figure 8.7: Pocket cube*
+![Figure 8.7](media/sat-smt-by-example-p260-429-241.jpg)
+*Figure 8.7:* Pocket cube
 
 ( The image has been taken [from Wikipedia](https://en.wikipedia.org/wiki/Pocket_Cube). )
 
@@ -2788,7 +2789,7 @@ From EE[^8] courses we can remember about a simple if-then-else (ITE) gate, it t
 
 I once have written small utility to search for shortest possible CNF formula for a specific function, in a bruteforce manner (<https://smt.st/current_tree/puzzles/rubik2/SAT/XOR_CNF_bf.c>). It was inspired by ”aha! hacker assistant” by Henry Warren. So here is a function:
 
-```
+```c
 bool func(bool v[VARIABLES])
 {
         // ITE:
@@ -2876,23 +2877,23 @@ Now the question, is it possible to make it smaller? I’ve tried to use Mathema
 
 ```
 ...
-1111111111010101101100
-1111111111010101101111
-1111111111010101110000
-1111111111010101110011
-1111111111010101110100
-1111111111010101110111
-1111111111010101111000
-1111111111010101111011
-1111111111010101111100
-1111111111010101111111
-1111111111010110000000
-1111111111010110000011
-1111111111010110000100
-1111111111010110000111
-1111111111010110001000
-1111111111010110001011
-1111111111010110001100
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 0 1 1     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 0 1 1     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 0 0     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 0 0     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 0 1     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 0 1     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 1 0     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 1 0     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 1 1     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 0 1 1 1 1 1     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 0 0     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 0 0     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 0 1     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 0 1     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 1 0     0     0
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 1 0     1     1
+1 1 1 1      1 1 1 1 1 1 0 1 0 1 1 0 0 0 1 1     0     0
 ...
 ```
 
@@ -2900,7 +2901,7 @@ First 4 bits is selector, then 16 bits of input. Then the possible output and th
 
 Then I load this table to Mathematica and make CNF expression out of truth table:
 
-```
+```c
 arr=Import["/home/dennis/P/Rubik/TT","Table"]
 {{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
 {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0},
@@ -2921,6 +2922,7 @@ arr=Import["/home/dennis/P/Rubik/TT","Table"]
 {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0},
 {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}}
 
+
 TT=(Most[#]->Last[#])&/@arr
 {{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}->1,
 {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}->0,
@@ -2940,6 +2942,7 @@ TT=(Most[#]->Last[#])&/@arr
 {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1}->1,
 {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0}->0,
 {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}->1}
+
 
 BooleanConvert[BooleanFunction[TT,{s3,s2,s1,s0, i15,i14,i13,i12,i11,i10,i9,i8,i7,i6,i5,i4,i3, i2, i1, i0,x}],"CNF
 ```
@@ -3183,9 +3186,8 @@ Also, to prevent ”annihilating” turns, we can set a constraint so that each 
 
 However, you can use `3*3*3` cube to play, because it can act as `2*2*2` cube: just use corners and ignore edge and center cubes. Here is mine I used, you can see that corners are correctly solved:
 
-![Figure 8.8: Solved Rubik’s cube as a pocket cube](media/sat-smt-by-example-p271-276-142.jpg)
-
-*Figure 8.8: Solved Rubik’s cube as a pocket cube*
+![Figure 8.8](media/sat-smt-by-example-p271-276-142.jpg)
+*Figure 8.8:* Solved Rubik’s cube as a pocket cube
 
 ### 8.6.4 Some discussion
 
@@ -3193,7 +3195,7 @@ However, you can use `3*3*3` cube to play, because it can act as `2*2*2` cube: j
 
 ## 8.7 Rubik’s cube (`3*3*3`) and Z3 SMT-solver
 
-As I wrote before, I couldn’t solve even `2*2*2` pocket cube with Z3 (8.5), but I wanted to play with it further, and found that it’s still possible to solve one face instead of all 6.
+As I wrote before, I couldn’t solve even `2*2*2` pocket cube with Z3 ([8.5](#section-8.5)), but I wanted to play with it further, and found that it’s still possible to solve one face instead of all 6.
 
 I tried to model color of each facelet using integer sort (type), but now I can use bool: white facelet is True and all other non-white is False. I can encode state of Rubik’s cube like that: ”W” for white facelet, ”.” for other.
 
@@ -3224,6 +3226,7 @@ def rotate_FH(s):
         [ s[4][8], s[3][1], s[3][2], s[4][5], s[3][4], s[3][5], s[4][2], s[3][7], s[3][8], ],
         [ s[4][0], s[4][1], s[3][6], s[4][3], s[4][4], s[3][3], s[4][6], s[4][7], s[3][0], ],
         [ s[5][0], s[5][1], s[5][2], s[5][3], s[5][4], s[5][5], s[5][6], s[5][7], s[5][8], ] ]
+
 
 ...
 
@@ -3348,22 +3351,17 @@ It seems that majority of all states can be solved for 7-8 half turns (half-turn
 You probably saw Flow Free puzzle:
 
 ![Figure 8.9](media/sat-smt-by-example-p274-189-235.png)
-
-*Figure 8.9*
+*Figure 8.* 9
 
 I’ll stick to Numberlink version of the puzzle. This is the example puzzle from Wikipedia:
 
 ![Figure 8.10](media/sat-smt-by-example-p274-415-229.png)
+*Figure 8.* 10
 
-*Figure 8.10*
-
-This is solved:
+This is solved: See also: <https://en.wikipedia.org/wiki/Numberlink>, <https://en.wikipedia.org/wiki/Flow_Free>.
 
 ![Figure 8.11](media/sat-smt-by-example-p275-121-229.png)
-
-*Figure 8.11*
-
-See also: <https://en.wikipedia.org/wiki/Numberlink>, <https://en.wikipedia.org/wiki/Flow_Free>.
+*Figure 8.* 11
 
 The code:
 
@@ -3375,11 +3373,11 @@ from z3 import *
 
 puzzle=["   4   ",
 " 3  25 ",
-" 31 ",
-"5",
-"        ",
-"1 ",
-"2 4 "]
+"   31  ",
+"   5   ",
+"       ",
+"  1    ",
+"2   4  "]
 
 width=len(puzzle[0])
 height=len(puzzle)
@@ -3520,18 +3518,17 @@ sat
 2 5 1 1 1 5 4
 2 5 1 5 5 5 4
 2 5 5 5 4 4 4
-RD|LR|LD|R|LR|LR|LD|
+R D| LR  | L  D|  R  | LR  | LR  | L  D|
  UD|    D|  RU | LR  | L   |    D|   UD|
  UD|  RU | LR  | L   |    D|   UD|   UD|
  UD|  R D| LR  | L   |   UD|   UD|   UD|
  UD|   UD|  R D| LR  | L U |   UD|   UD|
  UD|   UD|   U |  R D| LR  | L U |   UD|
-U|RU|LR|LU|R|LR|LU|
+ U |  RU | LR  | L U |  R  | LR  | L U |
 ```
 
-![Figure 8.12: The solution](media/sat-smt-by-example-p277-229-232.png)
-
-*Figure 8.12: The solution*
+![Figure 8.12](media/sat-smt-by-example-p277-229-232.png)
+*Figure 8.12:* The solution
 
 ### 8.8.2 Numberlink (AKA Flow Free) puzzle as a MaxSAT problem + toy PCB router
 
@@ -3542,8 +3539,7 @@ What if holes in the puzzle exist? Can we make all paths as short as possible? I
 But now we “maximize” number of empty cells:
 
 ![Figure 8.13](media/sat-smt-by-example-p278-121-249.png)
-
-*Figure 8.13*
+*Figure 8.* 13
 
 This is a solution with shortest possible paths. Others are possible, but their sum wouldn’t be shorter. This is like toy PCB routing.
 
@@ -3552,8 +3548,7 @@ What if we comment the `s.fix_soft_always_true(cell_is_empty[r][c],`
 1. line and set `maxsat=True`?
 
 ![Figure 8.14](media/sat-smt-by-example-p278-379-249.png)
-
-*Figure 8.14*
+*Figure 8.* 14
 
 Lines 2 and 3 “roaming” chaotically, but the solution is correct, under given constraints.
 
@@ -3634,7 +3629,7 @@ while True:
         break
 ```
 
-*Listing 8.8: Output*
+*Listing 8.8:* Output
 
 ```
 left:     w3                 | right:  w1       obj_w= 2
@@ -3670,7 +3665,7 @@ There are 13 distinct `obj_w` values. So this is the answer.
 
 By the way, an interesting problem I’ve found in the Simon Singh — Fermat’s Last Theorem (1997) book:
 
-The Arithmetica which inspired Fermat was a Latin translation made by Claude Gaspar Bachet de Méziriac, reputedly the most learned man in all of France. As well as being a brilliant linguist, poet and classics scholar, Bachet had a passion for mathematical puzzles. His first publication was a compilation of puzzles entitled Problemes plaisans et délectables qui se font par les nombres, which included river-crossing problems, a liquid-pouring problem and several think-of-a-number tricks. One of the questions posed was a problem about weights:
+The *Arithmetica* which inspired Fermat was a Latin translation made by Claude Gaspar Bachet de Méziriac, reputedly the most learned man in all of France. As well as being a brilliant linguist, poet and classics scholar, Bachet had a passion for mathematical puzzles. His first publication was a compilation of puzzles entitled *Problemes plaisans et délectables qui se font par les nombres*, which included river-crossing problems, a liquid-pouring problem and several think-of-a-number tricks. One of the questions posed was a problem about weights:
 
 What is the least number of weights that can be used on a set of scales to weigh any whole number of kilograms from 1 to 40
 
@@ -3754,7 +3749,7 @@ from z3 import *
 A, I, L, N, O, R, S, T, V = Ints('A, I, L, N, O, R, S, T
 ```
 
- `, V')`
+ `, V'`)
 
 ```python
 s=Solver()
@@ -3797,7 +3792,7 @@ sat
  VIOLIN, = 354652]
 ```
 
-This puzzle I’ve found in pySMT examples[^9]:
+This puzzle I’ve found in pySMT examples^9:
 
 ```python
 #!/usr/bin/env python3
@@ -3819,6 +3814,11 @@ s.add(And(R>=1, R<=9))
 s.add(And(D>=1, D<=9))
 
 s.add(H+E+L+L+O == 25)
+```
+
+^9<http://pysmt.readthedocs.io/en/latest/getting_started.html>
+
+```python
 s.add(W+O+R+L+D == 25)
 
 print (s.check())
@@ -3828,7 +3828,7 @@ sat
 [D = 5, R = 4, O = 3, E = 8, L = 6, W = 7, H = 2]
 ```
 
-This is an exercise Q209 from the [Companion to the Papers of Donald Knuth][^10].
+This is an exercise Q209 from the [Companion to the Papers of Donald Knuth]^10.
 
 ```
  KNIFE
@@ -3873,6 +3873,11 @@ def list_to_expr(lst):
     coeff=1
     _sum=0
     for var in lst[::-1]:
+```
+
+^10<http://www-cs-faculty.stanford.edu/~knuth/cp.html>
+
+```python
         _sum=_sum+var*coeff
         coeff=coeff*10
     return _sum
@@ -3887,6 +3892,7 @@ s.add(KNIFE+FORK+SPOON+SOUP == SUPPER)
 
 print (s.check())
 print (s.model())
+
 
 sat
 [K = 7,
@@ -4255,7 +4261,7 @@ UNSAT
 solutions= 1
 ```
 
-See also: solving Fred puzzle using regex matcher: 22.2.
+See also: solving *Fred puzzle* using regex matcher: [22.2](023%20Everything%20else.md#section-22.2).
 
 ## 8.13 Multiple choice logic puzzle
 
@@ -4330,12 +4336,12 @@ I can also rewrite this in SMT-LIB v2 form:
     (and a (not b) (not c))
     (and (not a) b (not c))
     (and (not a) (not b) c)
-     )))
+    )))
 (assert (= e (and (not a) (not b) (not c) (not d))))
 (assert (= f (and (not a) (not b) (not c) (not d) (not e
 ```
 
- `))))`
+ `)`)))
 
 ```lisp
 (check-sat)
@@ -4446,7 +4452,7 @@ Hence, my SMT solver constructing a digital circuit based on the input SMT file.
 
 The SAT instance is also small enough to be solved using my simplest backtracking SAT solver written:
 
-```
+```console
 $ ./SAT_backtrack.py tmp.cnf
 
 SAT
@@ -4960,7 +4966,7 @@ vertical:
 ((0, 14), (6, 14)) descent
 ```
 
-Unsat is possible if the dictionary is too small or have no words of length present in pattern.
+*Unsat* is possible if the dictionary is too small or have no words of length present in pattern.
 
 Constructing a crossword puzzle by bruteforce is not feasible, especially in the presence of big dictionary.
 
@@ -5006,7 +5012,7 @@ pattern=[
 "********* *****",
 " * * * * * *  *",
 "****** ********",
-"*****",
+"   * * * * *   ",
 "******** ******",
 "*  * * * * * * ",
 "***** *********",
@@ -5067,7 +5073,7 @@ words = [x.strip() for x in content]
 # FIXME: slow, called too often
 def find_words_len(l):
     rt=[]
-     i=0
+    i=0
     for word in words:
         if len(word)==l:
             rt.append ((i, word))
@@ -5218,17 +5224,17 @@ def op(l, r, n):
 # expression may have form like (please note, many constants are optimized/folded):
 
 # If(op_1 == 0,
-#     1 +
+#    1 +
 #    If(op_0 == 0, 5, If(op_0 == 1, -1, If(op_0 == 2, 6, 0))),
 #    If(op_1 == 1,
-#        1 -
+#       1 -
 #       If(op_0 == 0,
-#            5,
+#          5,
 #          If(op_0 == 1, -1, If(op_0 == 2, 6, 0))),
 #       If(op_1 == 2,
-#            1*
+#          1*
 #          If(op_0 == 0,
-#               5,
+#             5,
 #             If(op_0 == 1, -1, If(op_0 == 2, 6, 0))),
 #          0)))
 
@@ -5261,7 +5267,7 @@ for tree in enum_ordered(input_values):
     n=-1
 ```
 
-For 9 terms, there are 1430 binary trees, or expressions (9th Catalan number).
+For 9 terms, there are 1430 binary trees, or expressions (9th *Catalan number*).
 
 For 0, there are 1391 solutions, some of them:
 
@@ -5412,9 +5418,8 @@ for tree in enum_ordered(input_values):
 
 This is a sample one, from Wikipedia:
 
-![Listing 8.9: Partial listing](media/sat-smt-by-example-p311-121-120.png)
-
-*Listing 8.9: Partial listing*
+![Listing 8.9](media/sat-smt-by-example-p311-121-120.png)
+*Listing 8.9:* Partial listing
 
 ```python
 #!/usr/bin/env python3
@@ -5541,10 +5546,10 @@ sat
          ****    *****
          ***      ***
          ***      ***
-           *         *
+          *        *
 ```
 
-How it works (briefly). Given a row of width 8 and input (or clue) like [3,2], we create two islands of two bitstrings of corresponding lengths:
+How it works (briefly). Given a row of width 8 and input (or *clue*) like [3,2], we create two *islands* of two bitstrings of corresponding lengths:
 
 ```
 00000111
@@ -5553,7 +5558,7 @@ How it works (briefly). Given a row of width 8 and input (or clue) like [3,2], w
 
 The whole length of each bitvector/bitstring is 8 (width of row).
 
-We then define another variable: `island_shift`, for each island, which defines a count, on which a bitstring is shifted left. We also calculate limits for each island: position of each one must not be lower/equal then the position of the previous island.
+We then define another variable: `island_shift`, for each *island*, which defines a count, on which a bitstring is shifted left. We also calculate limits for each *island*: position of each one must not be lower/equal then the position of the previous *island*.
 
 All islands are then merged into one (`merged_islands[]`) using OR operation:
 
@@ -5599,32 +5604,32 @@ There are only 3 ways to allocate food to kids. The problem is also small enough
 ; children's preferences:
 
 (assert
-     (or
+    (or
         (= E (_ bv2 2))
         (= E (_ bv3 2))
-     )
+    )
 )
 
 (assert
-     (or
+    (or
         (= F (_ bv0 2))
         (= F (_ bv2 2))
-     )
+    )
 )
 
 (assert
-     (or
+    (or
         (= G (_ bv1 2))
         (= G (_ bv2 2))
-     )
+    )
 )
 
 (assert
-     (or
+    (or
         (= H (_ bv0 2))
         (= H (_ bv2 2))
         (= H (_ bv3 2))
-     )
+    )
 )
 
 ; each child must get a food of one type:
@@ -5748,5 +5753,3 @@ state 7, 4-4-0
 [^6]: Constraint satisfaction problem
 [^7]: <https://smt.st/current_tree/puzzles/pipe/solver/solve_pipe_puzzle2.py>
 [^8]: Electrical engineering
-[^9]: <http://pysmt.readthedocs.io/en/latest/getting_started.html>
-[^10]: <http://www-cs-faculty.stanford.edu/~knuth/cp.html>

@@ -4,7 +4,7 @@ Once the main MCU and its required hardware peripherals have been implemented, d
 
 ## 10.1 Connecting the QEMU console to our *SERCOM0* interface
 
-First, we need to assign our machine first serial interface to our SAMD21 *MCU*’s `serial0` character device (listing 53). QEMU *serial_hd()* function retrieves the first serial device configured for our custom board and assign it to our *SERCOM0* interface, allowing the user to interact with it through a terminal.
+First, we need to assign our machine first serial interface to our SAMD21 *MCU*’s `serial0` character device (listing [53](#listing-53)). QEMU *serial_hd()* function retrieves the first serial device configured for our custom board and assign it to our *SERCOM0* interface, allowing the user to interact with it through a terminal.
 
 ```c
 /**
@@ -19,7 +19,7 @@ qdev_prop_set_chr(DEVICE(&s->samd21), "serial0", serial_hd(0));
 
 ## 10.2 Creating and plugging an external SPI Flash
 
-Once our MCU and its interfaces initialized, we can create an SPI Flash device and connect it to our MCU’s SERCOM4 interface similarly to our real custom board (listing 54). This flash device will be linked to a character device which content will be used as this Flash chip content, and this behavior is implemented off-the-shelf in QEMU’s M25P80 Flash chip emulation code. This flash chip will be created and connected to SERCOM4 if and only if at least one device drive is provided through QEMU command-line arguments.
+Once our MCU and its interfaces initialized, we can create an SPI Flash device and connect it to our MCU’s SERCOM4 interface similarly to our real custom board (listing [54](#listing-54)). This flash device will be linked to a character device which content will be used as this Flash chip content, and this behavior is implemented off-the-shelf in QEMU’s M25P80 Flash chip emulation code. This flash chip will be created and connected to SERCOM4 if and only if at least one device drive is provided through QEMU command-line arguments.
 
 We use QEMU’s *qdev_new()* to dynamically create a specific device, in our case an *SST25VF016B* Flash chip, and we connect it to SERCOM4’s interface SSI bus with a call to *qdev_realize_and_unref()*. Last but not least, we also need to tie this chip *CS* line to a dedicated *GPIO* (#21) of our SAMD21 MCU with a call to *qdev_connect_gpio_out()*.
 

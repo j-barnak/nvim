@@ -40,6 +40,6 @@ About This Document
 
 This document is intended for developers who are creating object or executable files on various 32-bit environment operating systems. In order to extend ELf into different operating systems, the current ELF version 1.2 document has been reorganized based on operating system-specific information. It is divided into the following three books:
 
-- Book I: Executable and Linking Format, describes the object file format called ELF. This book also contains an appendix that describes historical references and lists processor and operating system reserved names and words.
-- Book II: Processor Specific (Intel Achitecture), conveys hardware-specific ELF information, such as Intel Architecture information.
-- Book III: Operating System Specific, describes ELF information that is operating system dependent, such as System V Release 4 information. This book also contains an appendix that describes ELF information that is both operating system and processor dependent.
+- Book I: *Executable and Linking Format*, describes the object file format called ELF. This book also contains an appendix that describes historical references and lists processor and operating system reserved names and words.
+- Book II: *Processor Specific* (*Intel Achitecture)*, conveys hardware-specific ELF information, such as Intel Architecture information.
+- Book III: *Operating System Specific*, describes ELF information that is operating system dependent, such as System V Release 4 information. This book also contains an appendix that describes ELF information that is both operating system and processor dependent.

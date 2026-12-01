@@ -6,19 +6,19 @@ As previously explained, our new custom board will be defined as a specific QEMU
 
 ## 4.1 Board state structure
 
-We create a dedicated file `/hw/arm/qblilboard.c` that will hold the code in charge of our new board. No need of a custom header file, this board will not be used by anything else but the final user through QEMU’s CLI. We add the mandatory includes directives as well as a custom structure that will hold our board state (listing 5)
+We create a dedicated file `/hw/arm/qblilboard.c` that will hold the code in charge of our new board. No need of a custom header file, this board will not be used by anything else but the final user through QEMU’s CLI. We add the mandatory includes directives as well as a custom structure that will hold our board state (listing [5](#listing-5))
 
 This state structure has a single member declared as a `MachineState` structure and named `parent`, which is mandatory as it is required by the parent type of our board.
 
 ## 4.2 Board type definition
 
-We then add some code to declare our new object type and its associated name (listing 6), declaring a new `TYPE_LILBOARD_MACHINE` macro that will hold our board name. We also add some code to populate a new `TypeInfo` structure describing our new object type and some basic callbacks required to initialize the board (listing 7).
+We then add some code to declare our new object type and its associated name (listing [6](#listing-6)), declaring a new `TYPE_LILBOARD_MACHINE` macro that will hold our board name. We also add some code to populate a new `TypeInfo` structure describing our new object type and some basic callbacks required to initialize the board (listing [7](#listing-7)).
 
-Our new type declaration requires a first callback function to be implemented, *lilboard_machine_class_init()* (listing 8). This function is called by QEMU on type initialization, and will set the machine display name, the type instance initialization callback and the maximum number of CPUs of the board. The instance initialization callback, *lilboard_init()*, will be in charge of the board initialization but is now defined as an empty function (listing 9). This callback function will be called by QEMU when our custom board is instanciated to setup everything before running the firmware.
+Our new type declaration requires a first callback function to be implemented, *lilboard_machine_class_init()* (listing [8](#listing-8)). This function is called by QEMU on type initialization, and will set the machine display name, the type instance initialization callback and the maximum number of CPUs of the board. The instance initialization callback, *lilboard_init()*, will be in charge of the board initialization but is now defined as an empty function (listing [9](#listing-9)). This callback function will be called by QEMU when our custom board is instanciated to setup everything before running the firmware.
 
 ## 4.3 Modifying the build system
 
-QEMU uses *Meson* as its main build system, we need to modify one of its configuration file to include our custom board in the build process: `/hw/arm/meson.build`. We add a line telling *Meson* to include our C file when the `CONFIG_QBLILBOARD` option is set (listing 10).
+QEMU uses *Meson* as its main build system, we need to modify one of its configuration file to include our custom board in the build process: `/hw/arm/meson.build`. We add a line telling *Meson* to include our C file when the `CONFIG_QBLILBOARD` option is set (listing [10](#listing-10)).
 
 ```c
 #include "qemu/osdep.h"
@@ -111,7 +111,7 @@ static void lilboard_init(MachineState *machine)
 
 ## 4.4 Building QEMU
 
-Following QEMU build instructions, we build our modified version of QEMU for ARM targets (listing 11). Once completed, running *qemu-system-arm* with the *–machine help* option displays every supported machine types, including our new custom board !
+Following QEMU build instructions, we build our modified version of QEMU for ARM targets (listing [11](#listing-11)). Once completed, running *qemu-system-arm* with the *–machine help* option displays every supported machine types, including our new custom board !
 
 ```meson
 [...]

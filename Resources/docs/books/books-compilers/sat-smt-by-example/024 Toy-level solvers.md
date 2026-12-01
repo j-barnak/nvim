@@ -4,7 +4,7 @@
 
 ## 23.1 Simplest SAT solver in ~120 lines
 
-This is simplest possible backtracking SAT solver written in Python (not a DPLL[^1] one). It uses the same backtracking algorithm you can find in many simple Sudoku and 8 queens solvers. It works significantly slower, but due to its extreme simplicity, it can also count solutions. For example, it can count all solutions of 8 queens problem (8.4).
+This is simplest possible backtracking SAT solver written in Python (not a DPLL[^1] one). It uses the same backtracking algorithm you can find in many simple Sudoku and 8 queens solvers. It works significantly slower, but due to its extreme simplicity, it can also count solutions. For example, it can count all solutions of 8 queens problem ([8.4](009%20Recreational%20mathematics%20and%20puzzles.md#section-8.4)).
 
 Also, there are 70 solutions for POPCNT4 function[^2] (the function is true if any 4 of its input 8 variables are true):
 
@@ -29,7 +29,7 @@ UNSAT
 solutions= 70
 ```
 
-It was also tested on my SAT-based Minesweeper cracker (3.10.2), and finishes in reasonable time (though, slower than MiniSat by a factor of ~10).
+It was also tested on my SAT-based Minesweeper cracker ([3.10.2](004%20Equations.md#section-3.10.2)), and finishes in reasonable time (though, slower than MiniSat by a factor of ~10).
 
 On bigger CNF instances, it gets stuck, though.
 
@@ -45,7 +45,7 @@ Some comments: <https://www.reddit.com/r/compsci/comments/6jn3th/simplest_sat_so
 
 ## 23.2 SAT solvers with watched literals/lists
 
-These are couple of my remakes of Donald Knuth’s SAT0W SAT solver[^3], [CWEBfile](https://www-cs-faculty.stanford.edu/~knuth/programs/sat0w.w) on his website which is very basic and only serves as a demonstration of watch lists. Read more about it in TAOCP 7.2.2.226.2 (algorithm B, pp. 30-31).
+These are couple of my remakes of Donald Knuth’s SAT0W SAT solver[^3], [CWEBfile](https://www-cs-faculty.stanford.edu/~knuth/programs/sat0w.w) on his website which is very basic and only serves as a demonstration of watch lists. Read more about it in TAOCP 7.2.2.2[26.2](027%20Further%20reading.md#section-26.2) (algorithm B, pp. 30-31).
 
 In short:
 
@@ -53,17 +53,17 @@ In short:
 - Literal is a variable plus sign. 1234 and −1234 are two different literals for the same variable. A clause consists of literals. A CNF instance consists of clauses.
 - We need to find an assignment for all SAT variables so that all clauses in CNF would be satisfied.
 - We don’t need to take into account all variables in each clause. Only one literal in each clause must be true to satisfy the whole CNF instance — keep in mind that fact.
-- A literal of our current focus in each clause is called watched literal or watchee. Each watchee is connected to a literal in a database, forming a watch list. Default watchee is a first literal of a clause.
-- Assignment is a goal of a SAT solver: a list of false/true variables. Partial assignment is an assignment of several variables, not all of them. During solving, each watchee is either connected to a literal in a partial assignment, or to (yet) unassigned literal.
-- When we switch a variable from false to true (or back) in a partial assignment, a watch list connected to a false literal is to be disemboweled: all clauses in watch list are to be reconnected to other literals, either under partial assignment, or shoved into yet unassigned literals (in other words, postponed to future). Reconnecting involves finding another watchee to be picked from literals in a clause. If you can’t find another watchee, either switch to another alternative for this variable (false/true) or backtrack.
+- A literal of our current focus in each clause is called *watched literal* or *watchee*. Each *watchee* is connected to a literal in a database, forming a *watch list*. Default *watchee* is a first literal of a clause.
+- *Assignment* is a goal of a SAT solver: a list of false/true variables. *Partial assignment* is an assignment of several variables, not all of them. During solving, each *watchee* is either connected to a literal in a partial assignment, or to (yet) unassigned literal.
+- When we switch a variable from false to true (or back) in a partial assignment, a watch list connected to a false literal is to be *disemboweled*: all clauses in watch list are to be reconnected to other literals, either under partial assignment, or *shoved* into yet unassigned literals (in other words, postponed to future). Reconnecting involves finding another *watchee* to be picked from literals in a clause. If you can’t find another *watchee*, either switch to another alternative for this variable (false/true) or backtrack.
 - Several books and articles says that in this scheme, all clauses are always satisfied, this is like invariant. In my opinion, this is not correct. All clauses connected to watch lists under partial assignment during solving are satisfied, so far. While we can’t say this about other clauses connected to watch lists behind partial assignment: they are to be processed in future.
-- Essentially, the whole process of SAT solving in this tiny SAT solver is moving clauses from one watch list to another.
+- Essentially, the whole process of SAT solving in this tiny SAT solver is moving clauses from one *watch list* to another.
 
-[The Python source code, 190 SLOC](https://smt.st/current_tree/solvers/SAT_WL/SAT_WL.py) It can solve many tiny SAT instances[^4] such as queens on a 10*10 chess board, etc.
+[The Python source code, 190 SLOC](https://smt.st/current_tree/solvers/SAT_WL/SAT_WL.py) It can solve many tiny SAT instances^4 such as queens on a 10*10 chess board, etc.
 
 Now my second solver in C/C++, which works almost like Donald Knuth’s SAT0W. My goal was to remake it precisely, so that I can be sure I understood everything well. To be run fast, there is no recursion.
 
-[615 SLOC of C/C++](https://smt.st/current_tree/solvers/SAT_WL/SAT0W_remake.cc) Also, as we may notice, clauses are not to be added to a watch list or removed. They are rather moved. Also, order of clauses in watch list is not important at all. Hence, by moving a clause from one watch list to another, we can add it to the front of destination watch list.
+[615 SLOC of C/C++](https://smt.st/current_tree/solvers/SAT_WL/SAT0W_remake.cc) Also, as we may notice, clauses are not to be added to a watch list or removed. They are rather *moved*. Also, order of clauses in watch list is not important at all. Hence, by moving a clause from one watch list to another, we can add it to the front of destination watch list.
 
 My solution is single-linked lists, but with no pointers. Rather, indices are stored (and -1 is a terminating value). Like Donald Knuth’s SAT0W, my solver can even factorize small 8-bit numbers.
 
@@ -77,7 +77,7 @@ Thanks to PicoSAT SAT solver, its performance on small and simple bitvector exam
 
 ### 23.3.1 Simple adder in SAT/SMT
 
-Let’s solve the following equation a + b = 4 ≡ 2[^4] on the 4-bit CPU (hence, modulo 2[^4]):
+Let’s solve the following equation a + b = 4 ≡ 2^4 on the 4-bit CPU (hence, modulo 2^4):
 
 ```lisp
 (declare-fun a () (_ BitVec 4))
@@ -86,6 +86,11 @@ Let’s solve the following equation a + b = 4 ≡ 2[^4] on the 4-bit CPU (hence
 (assert (= (bvadd a b) #x4))
 
 ; find a, b:
+```
+
+^4<https://smt.st/current_tree/solvers/SAT_WL/tests/tests>
+
+```
 (get-all-models)
 ```
 
@@ -112,9 +117,9 @@ Model count: 16
 
 How I implemented this in my toy-level SMT solver?
 
-First, we need an electronic adder, like it’s implemented in digital circuits. Take a look at a full adder: ??.
+First, we need an electronic adder, like it’s implemented in digital circuits. Take a look at a full adder: **??**.
 
-And this is how full adders gathered together to form a simple 4-bit carryripple adder: ??.
+And this is how full adders gathered together to form a simple 4-bit carryripple adder: **??**.
 
 More info from wikipedia: <https://en.wikipedia.org/wiki/Adder_(electronics)>. I’m implementing full-adder like this:
 
@@ -173,9 +178,9 @@ Then I connect full-adders to create a n-bit adder:
 ```c
 void generate_adder(struct variable* a, struct variable* b, struct variable *carry_in, // inputs
     struct variable** sum, struct variable** carry_out) // outputs
-     {
+    {
 
-     ...
+    ...
 
     *sum=create_internal_variable("adder_sum", TY_BITVEC, a->width);
 
@@ -183,12 +188,12 @@ void generate_adder(struct variable* a, struct variable* b, struct variable *car
 
     // the first full-adder could be half-adder, but we make things simple here
     for (int i=0; i<a->width; i++)
-     {
+    {
         *carry_out=create_internal_variable("adder_carry", TY_BOOL, 1);
         add_FA(a->var_no+i, b->var_no+i, carry, (*sum)->var_no+i, (*carry_out)->var_no);
         // newly created carry_out is a carry_in for the next full-adder:
         carry=(*carry_out)->var_no;
-     };
+    };
 };
 ```
 
@@ -413,18 +418,18 @@ solutions= 16
 
 ### 23.3.2 Combinatorial optimization
 
-This is minimize/maximize commands in SMT-LIB. See simple example on GCD: 14.4.1.
+This is minimize/maximize commands in SMT-LIB. See simple example on GCD: [14.4.1](015%20MaxSAT-MaxSMT.md#section-14.4.1).
 
-It was surprisingly easy to add support of it to MK85. First, we take MaxSAT/WBO solver Open-WBO[^5]. It supports both hard and soft clauses. Hard are clauses which are must be satisfied. Soft are should be satisfied, but they are also weighted. The task of MaxSAT solver is to find such an assignment for variables, so the sum of weights of soft clauses would be maximized. This is GCD example rewritten to SMT-LIB format:
+It was surprisingly easy to add support of it to MK85. First, we take MaxSAT/WBO solver Open-WBO^5. It supports both hard and soft clauses. Hard are clauses which are *must* be satisfied. Soft are *should* be satisfied, but they are also weighted. The task of MaxSAT solver is to find such an assignment for variables, so the sum of weights of soft clauses would be *maximized*. This is GCD example rewritten to SMT-LIB format:
 
-<https://smt.st/current_tree/GCD_BV2.smt> We are going to find such an assignment, for which GCD variable will be as big as possible (that would not break hard constraints, of course).
+<https://smt.st/current_tree/GCD_BV2.smt> We are going to find such an assignment, for which GCD variable will be as big as possible (that would not break *hard* constraints, of course).
 
-Whenever my MK85 encounters minimize/maximize command, the following function is called:
+Whenever my MK85 encounters *minimize/maximize* command, the following function is called:
 
 ```c
 void create_min_max (struct expr* e, bool min_max)
 {
-     ...
+    ...
 
     struct SMT_var* v=generate(e);
 
@@ -439,7 +444,7 @@ void create_min_max (struct expr* e, bool min_max)
     for (int i=0; i<v->width; i++)
         add_soft_clause1(/* weight */ 1<<i, v->SAT_var+i);
 
-     ...
+    ...
 };
 ```
 
@@ -449,6 +454,11 @@ What is in the WCNF file for the GCD example?
 
 ```
 ...
+```
+
+^5<http://sat.inesc-id.pt/open-wbo/>
+
+```
 c create_min_max(min_max=1) id=GCD var=51
 1 51 0
 2 52 0
@@ -468,7 +478,7 @@ c create_min_max(min_max=1) id=GCD var=51
 32768 66 0
 ```
 
-Weights from 1 to 32768 to be assigned to specific bits of GCD variable. Minimization works just as the same, but the input value is negated. Now some practical examples MK85 can already solve: Assignment problem: 14.5, Finding minimum of function: 14.9, Minimizing cost10.1.
+Weights from 1 to 32768 to be assigned to specific bits of GCD variable. Minimization works just as the same, but the input value is negated. Now some practical examples MK85 can already solve: Assignment problem: [14.5](015%20MaxSAT-MaxSMT.md#section-14.5), Finding minimum of function: [14.9](015%20MaxSAT-MaxSMT.md#section-14.9), Minimizing cost[10.1](011%20Knapsack%20problems.md#section-10.1).
 
 ### 23.3.3 Making (almost) barrel shifter in my toy-level SMT solver
 
@@ -476,13 +486,12 @@ Weights from 1 to 32768 to be assigned to specific bits of GCD variable. Minimiz
 
 We will simulate barrel shifter, a device which can shift a value by several bits in one cycle.
 
-![Figure 23.1: A nice illustration of barrel shifter](media/sat-smt-by-example-p625-121-152.png)
-
-*Figure 23.1: A nice illustration of barrel shifter*
+![Figure 23.1](media/sat-smt-by-example-p625-121-152.png)
+*Figure 23.1:* A nice illustration of barrel shifter
 
 See also: <https://en.wikipedia.org/wiki/Barrel_shifter> So we have a pack of multiplexers. A tier of them for each bit in cnt variable (number of bits to shift).
 
-First, I define functions which do rewiring rather than shifting, it’s just another name. Part of input is connected to output bits, other bits are fixed to zero:
+First, I define functions which do *rewiring* rather than shifting, it’s just another name. Part of input is *connected* to output bits, other bits are fixed to zero:
 
 ```c
 // "cnt" is not a SMT variable!
@@ -508,7 +517,7 @@ struct SMT_var* generate_shift_right(struct SMT_var* X, unsigned int cnt)
 
 It can be said, the |cnt| variable would be set during SAT instance creation, but it cannot be changed during solving.
 
-Now let’s create a real shifter. Now for 8-bit left shifter, I’m generating the following (long) expression:
+Now let’s create a *real* shifter. Now for 8-bit left shifter, I’m generating the following (long) expression:
 
 ```
 X=ITE(cnt&1, X<<1, X)
@@ -544,15 +553,15 @@ sat
 
 ### 23.3.4 A poor man’s MaxSMT
 
-First, what is incremental SAT? When a SAT-solver is warmed up, and you want only to alter list of clauses slightly by adding one, why to reset it? In my toy SMT solver, I use incremental SAT for model counting, or getting all models: see the [picosat_get_all_models()](https://smt.st/MK85) function.
+First, what is incremental SAT? When a SAT-solver is *warmed up*, and you want only to alter list of clauses slightly by adding one, why to reset it? In my toy SMT solver, I use incremental SAT for model counting, or getting all models: see the [picosat_get_all_models()](https://smt.st/MK85) function.
 
-Also, many SAT solvers supports assumptions. That is you supply a list of clauses + temporary clauses that will be dropped each time.
+Also, many SAT solvers supports *assumptions*. That is you supply a list of clauses + *temporary* clauses that will be dropped each time.
 
 Now a digression: this is my own binary search implementation:
 
-<https://smt.st/current_tree/solvers/MK85/MaxSMT/binsearch.c> You wouldn’t use it, but I wrote it because it’s fits so nicely on SAT. To solve an optimization problem, you want to find some optimum variable, that is minimized or maximized. Like in my implementation of binary search in MK85, I can try bit by bit, but these are added as assumptions.
+<https://smt.st/current_tree/solvers/MK85/MaxSMT/binsearch.c> You wouldn’t use it, but I wrote it because it’s fits so nicely on SAT. To solve an optimization problem, you want to find some *optimum* variable, that is minimized or maximized. Like in my implementation of binary search in MK85, I can try bit by bit, but these are added as assumptions.
 
-<https://smt.st/current_tree/solvers/MK85/MaxSMT/1.c> For the popsicle problem (10.1):
+<https://smt.st/current_tree/solvers/MK85/MaxSMT/1.c> For the popsicle problem ([10.1](011%20Knapsack%20problems.md#section-10.1)):
 
 ```
 idx=15 trying true
@@ -619,20 +628,16 @@ run_poor_mans_MaxSMT() begin -> true, val=13
 
 It works slower than if using Open-WBO, but sometimes even faster than Z3!
 
-This is as well: 14.9.
+This is as well: [14.9](015%20MaxSAT-MaxSMT.md#section-14.9).
 
 And this is close to LEXSAT, see exercise and solution from the TAOCP, section 7.2.2.2:
 
-![Figure 23.2: The exercise](media/sat-smt-by-example-p628-333-120.png)
+![Figure 23.2](media/sat-smt-by-example-p628-333-120.png)
+*Figure 23.2:* The exercise
 
-*Figure 23.2: The exercise*
-
-![Figure 23.3: The solution](media/sat-smt-by-example-p628-409-120.png)
-
-*Figure 23.3: The solution*
+![Figure 23.3](media/sat-smt-by-example-p628-409-120.png)
+*Figure 23.3:* The solution
 
 [^1]: Davis–Putnam–Logemann–Loveland
 [^2]: <https://smt.st/current_tree/solvers/backtrack/POPCNT4.cnf>
 [^3]: <https://smt.st/current_tree/solvers/SAT_WL/sat0w.pdf>
-[^4]: <https://smt.st/current_tree/solvers/SAT_WL/tests/tests>
-[^5]: <http://sat.inesc-id.pt/open-wbo/>

@@ -30,11 +30,11 @@ struct ADS7846State {
 
 *Listing 1.* ADS7846 class definition
 
-QEMU’s official documentation details the QEMU Object Model\[[8](015%20References.md#ref-8)\] and provides some example code for new device class implementation including some very specific usages that are not covered in this document.
+QEMU’s official documentation details the QEMU Object Model[[8]](015%20References.md#ref-8) and provides some example code for new device class implementation including some very specific usages that are not covered in this document.
 
 ## 2.2 Definition of object classes in QEMU
 
-From a technical perspective, those classes are basically defined as C structures, as shown in listing 1. In this example the `SSIPeripheral` structure defines the base class with its members (a serial synchronous interface peripheral), and listing 2 shows how this structure is defined in QEMU. And of course this `SSIPeripheral` structure inherits from the base device class `DeviceClass`, defined with its own structure as shown in listing 3.
+From a technical perspective, those classes are basically defined as C structures, as shown in listing [1](#listing-1). In this example the `SSIPeripheral` structure defines the base class with its members (a serial synchronous interface peripheral), and listing [2](#listing-2) shows how this structure is defined in QEMU. And of course this `SSIPeripheral` structure inherits from the base device class `DeviceClass`, defined with its own structure as shown in listing [3](#listing-3).
 
 This method based on nested structures allows generic APIs to manipulate the various fields of a defined class that inherits from a base class, while keeping the APIs manipulating the base class functional. This mechanism is at the core of the QEMU Object Model.
 
@@ -108,28 +108,25 @@ struct ObjectClass
 
 *Listing 4.* QEMU ObjectClass type definition
 
-Moreover, each class type is given a unique name that is used to reference it by other building blocks, and QEMU provides all the required primitives to instanciate an object based on its class name as well as access its properties from outside its implementation, this is covered later in this paper (see 5.2).
+Moreover, each class type is given a unique name that is used to reference it by other building blocks, and QEMU provides all the required primitives to instanciate an object based on its class name as well as access its properties from outside its implementation, this is covered later in this paper (see [5.2](006%205%20Step%202%3A%20adding%20a%20new%20SAMD21%20MCU%20in%20QEMU.md#section-5.2)).
 
-Using nested structures and specific members for each of them allows QEMU to define a *type hierarchy*, each type being by a structure placed at its beginning that inherits from a base type (in this case, `ObjectClass`) completed with a set of other members defined by each derived type successively. Fig 1 shows the type hierarchy of the *ADS7846* peripheral structure. The resulting structure once unfolded is presented in Fig 2. Using these nested structures, QEMU can easily retrieve the different members corresponding to the related classes as they are stored at specific offsets in memory.
+Using nested structures and specific members for each of them allows QEMU to define a *type hierarchy*, each type being by a structure placed at its beginning that inherits from a base type (in this case, `ObjectClass`) completed with a set of other members defined by each derived type successively. Fig [1](#fig-1) shows the type hierarchy of the *ADS7846* peripheral structure. The resulting structure once unfolded is presented in Fig [2](#fig-2). Using these nested structures, QEMU can easily retrieve the different members corresponding to the related classes as they are stored at specific offsets in memory.
 
-Every declared class inherits from `ObjectClass` (defined in `include/qom/object.h`), a structure that stores critical information regarding an object but also a set of properties that this object exposes stored in its `properties` member (listing 4).
+Every declared class inherits from `ObjectClass` (defined in `include/qom/object.h`), a structure that stores critical information regarding an object but also a set of properties that this object exposes stored in its `properties` member (listing [4](#listing-4)).
 
 ![Fig. 1](media/tame-the-qemu-sstic-2024-p007-114-147.png)
-
 *Fig. 1.* QEMU type hierarchy example
 
 ![Fig. 2](media/tame-the-qemu-sstic-2024-p007-416-181.png)
-
 *Fig. 2.* Resulting structure for ADS7846 peripheral state
 
 ## 2.3 Communication between objects
 
 Creating objects is one thing but allowing them to interact with other objects is another. For instance, we may have a *CPU* defined with a *Nested Vector Interrupt Controller (NVIC)* that manages every possible incoming interrupt request or *IRQ*, but this *NVIC* needs to be connected to some other objects that need to trigger an *IRQ*. This is why QEMU provide support for *GPIO*s and *IRQ*s.
 
-Basically, a *GPIO* is an output line that can hold a value (usually 0 or 1) and can be connected to an *IRQ* of another object. By doing so, each time this *GPIO* value is updated it may trigger a callback associated with the *IRQ* it is connected to and let an object trigger a specific behaviour of another object. Fig 3 shows how multiple peripherals of a machine can be connected to its *NVIC* to trigger a call to the corresponding interrupt handlers through dedicated *IRQ*s. Section 8 below in this document demonstrates a possible use of this mechanism to handle events triggered by the user such as characters sent to a serial port by QEMU.
+Basically, a *GPIO* is an output line that can hold a value (usually 0 or 1) and can be connected to an *IRQ* of another object. By doing so, each time this *GPIO* value is updated it may trigger a callback associated with the *IRQ* it is connected to and let an object trigger a specific behaviour of another object. Fig [3](#fig-3) shows how multiple peripherals of a machine can be connected to its *NVIC* to trigger a call to the corresponding interrupt handlers through dedicated *IRQ*s. Section [8](009%208%20Step%205%3A%20implementing%20SERCOM%20peripherals.md#section-8) below in this document demonstrates a possible use of this mechanism to handle events triggered by the user such as characters sent to a serial port by QEMU.
 
 ![Fig. 3](media/tame-the-qemu-sstic-2024-p008-294-146.png)
-
 *Fig. 3.* Example of peripherals connected to a NVIC
 
 ## 2.4 Assembling components like Lego bricks

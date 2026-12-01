@@ -3,22 +3,20 @@
 SAMD21’s *SERCOM* (stands for *SER*ial *COM*munication) peripheral provides an interface for different serial protocols including the *Universal Synchronous/Asynchronous Receiver Transmitter* protocol (USART) and the *Serial Peripheral Interface* (SPI) protocol. The same hardware peripheral can be configured to interact with external components, be it some SPI Flash memory chip or a computer. Microchip’s SAMD21 has 6 SERCOM hardware peripherals (*SERCOM0* to *SERCOM5*) defined in its specification but not all chip variants provide the corresponding physical inputs and outputs.
 
 ![Fig. 9](media/tame-the-qemu-sstic-2024-p040-237-129.png)
-
 *Fig. 9.* From *SERCOM0* IRQ to handler execution
 
-SAMD21’s SERCOM peripheral has one interrupt line (IRQ) connected to the main CPU Nested Vector Interrupt Controller (NVIC) that is triggered when specific events occur and conditions are met. This allows the associated vector handler to be called in order to handle a specific event that happened, such as some data received or any error that may happen (as shown in figure 9). In QEMU, this IRQ is part of the hardware peripheral model and can be connected to the corresponding NVIC interrupt line depending on the peripheral number. The figure 10 taken from the datasheet shows the interrupted lines associated with each *SERCOM* peripheral.
+SAMD21’s SERCOM peripheral has one interrupt line (IRQ) connected to the main CPU Nested Vector Interrupt Controller (NVIC) that is triggered when specific events occur and conditions are met. This allows the associated vector handler to be called in order to handle a specific event that happened, such as some data received or any error that may happen (as shown in figure [9](#fig-9)). In QEMU, this IRQ is part of the hardware peripheral model and can be connected to the corresponding NVIC interrupt line depending on the peripheral number. The figure [10](#fig-10) taken from the datasheet shows the interrupted lines associated with each *SERCOM* peripheral.
 
 As other hardware peripherals, the SAMD21 SERCOM hardware peripheral has its own set of memory-mapped registers we need to emulate. Again, we follow as strictly as possible the datasheet to implement the correct behavior, but we also need this time to interact with QEMU as we want the SERCOM0 USART interface to be available to the user in a terminal. Instead of outputting bytes to some GPIOs, we will forward the bytes sent over one USART interface (in our case, *SERCOM0*) to an emulated serial interface handled by QEMU. If this serial interface is set to be the standard output by the user, then the produced text output will be displayed in the terminal. In a similar manner, we want any input provided by the user in the terminal (using the standard input) to be fed into our *SERCOM0* hardware peripheral in order for the firmware to catch this data and process it as if it was sent over a real USART interface.
 
 ![Fig. 10](media/tame-the-qemu-sstic-2024-p041-79-93.png)
-
 *Fig. 10.* *SERCOM* peripherals NVIC interrupt lines as specified in the datasheet
 
 *SERCOM* implementation is located in `hw/misc/samd21_sercom.c` as this peripheral supports both USART and SPI protocols. Usually, any USART (or UART) peripheral implementation is placed in `hw/char/` while SPI-related peripherals are located in `hw/ssi/`. It implements a new object type `TYPE_SAMD21_SERCOM` as described in previous sections of this document. We will not explain in this section how this new type is declared and initialized, the reader is invited to read the corresponding source code with a focus on the *samd21_sercom_class_init()* and *samd21_sercom_init()* functions.
 
 ## 8.1 Adding support for USART protocol
 
-When a byte is sent through the *SERCOM* peripheral, we simply tell QEMU that the associated *character device* has received one byte of data (listing 37). When data is received on the configured serial interface, we interact with the peripheral registers and notify the hardware that an event occured (if corresponding interrupts have been enabled by software) by setting the peripheral interrupt flags (listing 38). The corresponding interrupt request (*IRQ*) is triggered by our code if at least one event has been enabled by software (listing 39), by calling *qemu_set_irq()*.
+When a byte is sent through the *SERCOM* peripheral, we simply tell QEMU that the associated *character device* has received one byte of data (listing [37](#listing-37)). When data is received on the configured serial interface, we interact with the peripheral registers and notify the hardware that an event occured (if corresponding interrupts have been enabled by software) by setting the peripheral interrupt flags (listing [38](#listing-38)). The corresponding interrupt request (*IRQ*) is triggered by our code if at least one event has been enabled by software (listing [39](#listing-39)), by calling *qemu_set_irq()*.
 
 When `qemu_set_irq()` is called with a level of 1, the corresponding NVIC interrupt line is triggered and this causes the associated vector handler to be executed next. This emulates the way interrupts are triggered on the real hardware and allows the handler code to query this peripheral, retrieve the received byte and process it immediately, interrupting whatever the code was doing. Then the execution resumes to the place it has been interrupted, and the CPU goes on with the next instructions.
 
@@ -149,11 +147,11 @@ static void samd21_sercom_realize(DeviceState *dev, Error **errp)
 
 *Listing 41.* SAMD21 SERCOM chardev configuration
 
-We also use a specific object property named `chardev` mapped to our `SAMD21SercomState` structure member `chr` to allow external code to assign a character device to use for input/output (listing 40). This same `chr` structure member is used in our code to read incoming data typed in by the user and write data sent by the firmware back into the user’s terminal. This character device is configured in *samd21_sercom_realize()* (listing 41).
+We also use a specific object property named `chardev` mapped to our `SAMD21SercomState` structure member `chr` to allow external code to assign a character device to use for input/output (listing [40](#listing-40)). This same `chr` structure member is used in our code to read incoming data typed in by the user and write data sent by the firmware back into the user’s terminal. This character device is configured in *samd21_sercom_realize()* (listing [41](#listing-41)).
 
 ## 8.2 Adding support for SPI master
 
-The SAMD21 SERCOM peripheral can also acts as an *SPI* master or slave, depending on its configuration. Luckily for us, QEMU provides a way to create a system bus dedicated to synchronous serial interfaces, or *SSI*. Creating a dedicated *SSI* bus is required as we may want to connect multiple devices on it, each device being selected through a dedicated *Chip Select* line (usually called *CS*). We will cover how *CS* lines are handled later in this document. First, we need to update our SERCOM state structure to include a reference to an *SSI* bus that is going to be dynamically allocated (listing 42). Then, we add in our *sercom_init()* function a few lines to create our bus (*SSIBus*) and save it inside our state structure (listing 43).
+The SAMD21 SERCOM peripheral can also acts as an *SPI* master or slave, depending on its configuration. Luckily for us, QEMU provides a way to create a system bus dedicated to synchronous serial interfaces, or *SSI*. Creating a dedicated *SSI* bus is required as we may want to connect multiple devices on it, each device being selected through a dedicated *Chip Select* line (usually called *CS*). We will cover how *CS* lines are handled later in this document. First, we need to update our SERCOM state structure to include a reference to an *SSI* bus that is going to be dynamically allocated (listing [42](#listing-42)). Then, we add in our *sercom_init()* function a few lines to create our bus (*SSIBus*) and save it inside our state structure (listing [43](#listing-43)).
 
 ```c
 struct SAMD21SERCOMState {
@@ -175,15 +173,15 @@ s->ssi = ssi_create_bus(dev, "ssi");
 
 *Listing 43.* SERCOM SSI bus creation
 
-Once this bus created, we can handle data transmission when a write operation is performed on the *DATA* MMIO register. First, we create a dedicated function (listing 44) in charge of transferring the content of the *DATA* register to our *SSI* bus, and we call this function every time a byte is written into the *DATA* regiser (listing 45). Since *SPI* is full-duplex, we send and receive data at the same time, so we end up updating the *DATA* register each time a byte has been sent.
+Once this bus created, we can handle data transmission when a write operation is performed on the *DATA* MMIO register. First, we create a dedicated function (listing [44](#listing-44)) in charge of transferring the content of the *DATA* register to our *SSI* bus, and we call this function every time a byte is written into the *DATA* regiser (listing [45](#listing-45)). Since *SPI* is full-duplex, we send and receive data at the same time, so we end up updating the *DATA* register each time a byte has been sent.
 
 Our SERCOM peripheral has now its own *SSI* bus and is able to send data to and receive data from it. We will later connect an emulated *SPI* Flash chip to one of our SERCOM peripheral in order to communicate with it.
 
-Last but not least, we add some initialization code in the SAMD21 instance initialization callback *samd21_realize()* in order to create our 6 SERCOM interfaces, and assign the first one to our default serial interface (listing 46).
+Last but not least, we add some initialization code in the SAMD21 instance initialization callback *samd21_realize()* in order to create our 6 SERCOM interfaces, and assign the first one to our default serial interface (listing [46](#listing-46)).
 
 ## 8.3 Creating our default 6 SERCOM interfaces
 
-Once our *SERCOM* object type implemented, we can add the 6 default *SERCOM* interfaces to our SAMD21 *MCU*. We first add an array of `SAMD21SercomState` structures in our `SAMD21State` structure, initialize 6 interfaces in *samd21_init()* (listing 47) and then configure all of them in *samd21_realize()* (listing 48). For each interface, we map the corresponding memory region into our container at the expected address using *memory_region_add_subregion_overlap()* and then connect each *SERCOM* IRQ line to the CPU NVIC input GPIO following the datasheet. Interrupt numbers 9 to 15 are connected to our 6 different *SERCOM* interfaces. We create a new property `serial0` for our SAMD21 *MCU* that is an alias of *SERCOM0* `chardev` property.
+Once our *SERCOM* object type implemented, we can add the 6 default *SERCOM* interfaces to our SAMD21 *MCU*. We first add an array of `SAMD21SercomState` structures in our `SAMD21State` structure, initialize 6 interfaces in *samd21_init()* (listing [47](#listing-47)) and then configure all of them in *samd21_realize()* (listing [48](#listing-48)). For each interface, we map the corresponding memory region into our container at the expected address using *memory_region_add_subregion_overlap()* and then connect each *SERCOM* IRQ line to the CPU NVIC input GPIO following the datasheet. Interrupt numbers 9 to 15 are connected to our 6 different *SERCOM* interfaces. We create a new property `serial0` for our SAMD21 *MCU* that is an alias of *SERCOM0* `chardev` property.
 
 ```c
 static void sercom_spi_transfer(SAMD21SERCOMState *s)
@@ -312,5 +310,4 @@ for (i=0; i<6; i++)
 *Listing 48.* SAMD21 SERCOM interfaces configuration
 
 ![Fig. 11](media/tame-the-qemu-sstic-2024-p050-379-147.png)
-
 *Fig. 11.* SAMD21 MCU overview, core peripherals and SERCOM done

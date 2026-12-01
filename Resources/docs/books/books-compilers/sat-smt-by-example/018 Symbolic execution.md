@@ -1,6 +1,6 @@
 # Symbolic execution
 
-Untitled collection of math notes[^1]has short intro to symbolic computation.
+Untitled collection of math notes^(1)has short intro to symbolic computation.
 
 ## 17.1 Symbolic execution
 
@@ -34,6 +34,11 @@ def XOR_swap(X, Y):
     Y=Y^X
     X=X^Y
     return X, Y
+```
+
+^1<https://xn--mxacd.xn--qxam/math-prog.pdf>
+
+```python
 new_X, new_Y=XOR_swap(Expr("X"), Expr("Y"))
 print ("new_X", new_X)
 print ("new_Y", new_Y)
@@ -71,9 +76,8 @@ or      eax, edx
 
 In fact, many reverse engineers play shell game a lot, keeping track of what is stored where, at each point of time.
 
-![Figure 17.1: Hieronymus Bosch – The Conjurer](media/sat-smt-by-example-p483-121-120.jpg)
-
-*Figure 17.1: Hieronymus Bosch – The Conjurer*
+![Figure 17.1](media/sat-smt-by-example-p483-121-120.jpg)
+*Figure 17.1:* Hieronymus Bosch – The Conjurer
 
 Again, we can build equivalent function which can take both numerical variables and Expr() objects. We also extend Expr() class to support many arithmetical and boolean operations. Also, Expr() methods would take both Expr() objects on input and integer values.
 
@@ -88,7 +92,7 @@ Again, we can build equivalent function which can take both numerical variables 
 
 Now this is something more readable, however, a bit LISPy at first sight. In fact, this is a function which change endianness in 32-bit word.
 
-By the way, my Toy Decompiler can do this job as well, but operates on AST instead of plain strings: 16.
+By the way, my Toy Decompiler can do this job as well, but operates on AST instead of plain strings: [16](017%20Toy%20decompiler.md#toy-decompiler).
 
 A real life story
 
@@ -96,7 +100,7 @@ In past, before Hex-Rays decompiler was available, the author reversed a lot of 
 
 Maybe it was primitive, but easier that trying to guess what is stored in which register at the each moment.
 
-An example of this method: 19.2.7.
+An example of this method: [19.2.7](020%20%28Amateur%29%20cryptography.md#section-19.2.7).
 
 ### 17.1.3 Fast Fourier transform
 
@@ -110,7 +114,7 @@ from cmath import exp,pi
 def FFT(X):
     n = len(X)
     w = exp(-2*pi*1j/n)
-     if n > 1:
+    if n > 1:
         X = FFT(X[::2]) + FFT(X[1::2])
         for k in range(int(n/2)):
             xk = X[k]
@@ -280,7 +284,7 @@ state 0=((((((((((((((in_0_0^1)^(in_0_1^1))^(in_0_2^1))^(in_0_4^1))^(in_0_5^1))^
 
 Expression for the 0th bit of the final state for 8-byte buffer has length of ≈ 350KiB, which is, of course, can be reduced significantly (because this expression is basically XOR tree), but you can feel the weight of it.
 
-Now we can process this expressions somehow to get a smaller picture on what is affecting what. Let’s say, if we can find “in_2_3” substring in expression, this means that 3rd bit of 2nd byte of input affects this expression. But even more than that: since this is XOR tree (i.e., expression consisting only of XOR operations), if some input variable is occurring twice, it’s annihilated, since x ⊕ x = 0. More than that: if a variable occurred even number of times (2, 4, 8, etc), it’s annihilated, but left if it’s occurred odd number of times (1, 3, 5, etc).
+Now we can process this expressions somehow to get a smaller picture on what is affecting what. Let’s say, if we can find “in_2_3” substring in expression, this means that 3rd bit of 2nd byte of input affects this expression. But even more than that: since this is XOR tree (i.e., expression consisting only of XOR operations), if some input variable is occurring twice, it’s *annihilated*, since x ⊕ x = 0. More than that: if a variable occurred even number of times (2, 4, 8, etc), it’s annihilated, but left if it’s occurred odd number of times (1, 3, 5, etc).
 
 ```
 for i in range(32):
@@ -557,7 +561,7 @@ KLEE can produce SMT-LIB file for SMT-solver, if the ’–use-query-log=solver:
 (declare-fun input () (Array (_ BitVec 32) (_ BitVec 8)
 ```
 
- `) )`
+ `)`)
 
 ```lisp
 (assert (=  (_ bv5 32) (bvurem  (bvadd  (_ bv4 32) (bvudiv  (concat  (select  input (_ bv3 32) ) (concat  (select  input (_ bv2 32) ) (concat  (select  input (_ bv1 32) ) (select  input (_ bv032) ) ) ) ) (_ bv86400 32) )
@@ -647,7 +651,7 @@ CBMC can also produce an SMT-LIB 2.x file for a SMT solver, with this problem co
 
 It’s not very verbose, thanks to the tiny size of our problem:
 
-*Listing 17.1: Excerpt*
+*Listing 17.1:* Excerpt
 
 ```lisp
 ; set_to true (equal)
@@ -750,7 +754,7 @@ int lets_party(uint32_t input)
         uint32_t dayno = input / SECS_DAY;
         uint32_t wday = (dayno + 4) % 7;
         if (wday==5)
-         {
+        {
                 // friday
 
                 uint32_t hour=(input % SECS_DAY) /SECS_HOUR;
@@ -759,7 +763,7 @@ int lets_party(uint32_t input)
                         return 1;
                  else
                         return 0;
-         }
+        }
         else
                 return 0;
 };
@@ -870,10 +874,12 @@ int is_it_friday(uint32_t input)
                 return 0;
 };
 
+
 void check(uint64_t input)
 {
         assert (is_it_friday(input)==0);
 };
+
 
 % cbmc --trace --function check TGIF_CBMC2.c
 
@@ -890,13 +896,14 @@ State 21 file TGIF_CBMC2.c function __CPROVER__start line 25 thread 0
   INPUT input: 165600ul (00000000 00000000 00000000 00000000 0000000000000010 10000110 11100000)
 ...
 
+
 % date -d @165600 -u "+%a %Y-%m-%d %H:%M:%S"
 Fri 1970-01-02 22:00:00
 ```
 
 The SMT-LIB file generated by CBMC:
 
-*Listing 17.2: Excerpt*
+*Listing 17.2:* Excerpt
 
 ```lisp
 ; set_to true (equal)
@@ -966,7 +973,7 @@ Result:
 
 ### 17.1.9 Extending Expr class
 
-This is somewhat senseless, nevertheless, it’s easy task to extend my Expr class to support AST instead of plain strings. It’s also possible to add folding steps (like I demonstrated in Toy Decompiler: 16). Maybe someone will want to do this as an exercise. By the way, the toy decompiler can be used as a simple symbolic engine as well, just feed all the instructions to it and it will track contents of each register.
+This is somewhat senseless, nevertheless, it’s easy task to extend my Expr class to support AST instead of plain strings. It’s also possible to add folding steps (like I demonstrated in Toy Decompiler: [16](017%20Toy%20decompiler.md#toy-decompiler)). Maybe someone will want to do this as an exercise. By the way, the toy decompiler can be used as a simple symbolic engine as well, just feed all the instructions to it and it will track contents of each register.
 
 ### 17.1.10 Conclusion
 
@@ -990,7 +997,6 @@ The files used in this part: <https://smt.st/current_tree/symbolic/exec>.
 - Breaking Kryptonite’s obfuscation: a static analysis approach relying on symbolic execution[^7].
 - Sean Heelan – Anatomy of a Symbolic Emulator[^8]
 
-[^1]: <https://xn--mxacd.xn--qxam/math-prog.pdf>
 [^2]: C runtime library
 [^3]: Virtual Machine
 [^4]: <https://classes.soe.ucsc.edu/cmps290g/Fall09/Papers/AssigningMeanings1967.pdf>

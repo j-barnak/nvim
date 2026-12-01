@@ -8,7 +8,7 @@ Synthesis is construction of some structure, according to specification...
 
 What a smallest possible logic circuit is possible for a given truth table?
 
-Let’s try to define truth tables for inputs and outputs and find smallest circuit. This program is almost the same as I mentioned earlier: 15.2.1, but reworked slightly:
+Let’s try to define truth tables for inputs and outputs and find smallest circuit. This program is almost the same as I mentioned earlier: [15.2.1](#section-15.2.1), but reworked slightly:
 
 ```python
 #!/usr/bin/env python3
@@ -275,6 +275,7 @@ def simulate_op(R, op, op1_reg, op2_reg, op3_reg):
            If(op==I_AND3, op1_val & selector(R, op2_reg) & selector (R, op3_reg),
                0)))))))) # default
 
+
 def print_model(m, R, STEPS, op, op1_reg, op2_reg, op3_reg):
     print ("%d instructions" % (STEPS-len(INPUTS)))
     for s in range(STEPS):
@@ -529,11 +530,9 @@ Circuit for a central ”g” segment of 7-segment display
 
 I couldn’t find a circuit for the all 7 segments, but found for one, a central one (”g”). Yes, encoders like these are usually implemented using a ROM. But I always been wondering, how to do this using only gates.
 
-The truth table for ”g” segment I’ve used from this table:
+The truth table for ”g” segment I’ve used from this table: (The image taken from <http://www.nutsvolts.com>.)
 
 ![Figure](media/sat-smt-by-example-p406-121-120.png)
-
-(The image taken from <http://www.nutsvolts.com>.)
 
 ```
 INPUTS=[0b1111111100000000, 0b1111000011110000, 0b1100110011001100, 0b1010101010101010]
@@ -586,7 +585,7 @@ s+i−1 jo ⋅ m ∏
 
 j=i
 
-*Figure 15.1: The general formula. j = how many inputs available to an instruction at a step; i = total number of inputs of a program (4 in my case); s = total number of instructions in program (steps); o = total number of operands each instruction has; m = how many instructions available to choose from.*
+*Figure 15.1:* The general formula. j = how many inputs available to an instruction at a step; i = total number of inputs of a program (4 in my case); s = total number of instructions in program (*steps*); o = total number of operands each instruction has; m = how many instructions available to choose from.
 
 (4^2 ⋅ 4) ⋅ (5^2 ⋅ 4) ⋅ (6^2 ⋅ 4) ⋅ (7^2 ⋅ 4) ⋅ (8^2 ⋅ 4) = 46242201600 And log2(46242201600) ≈ 35 bits. This is feasible on a fast computer. Now what about a program of 8 instructions, where each instruction is always NOR and has 3 inputs/operands? 1st instruction: 4^3 ... 8th instruction: 11^3. How many programs there can be?
 
@@ -596,13 +595,11 @@ j=i
 
 Found this exercise in [TAOCP section 7.1.1 (Boolean basics)](http://www.cs.utsa.edu/~wagner/knuth/fasc0b.pdf):
 
-![Figure 15.2: Page 3](media/sat-smt-by-example-p408-121-120.png)
+![Figure 15.2](media/sat-smt-by-example-p408-121-120.png)
+*Figure 15.2:* Page 3
 
-*Figure 15.2: Page 3*
-
-![Figure 15.3: Page 34](media/sat-smt-by-example-p408-413-120.png)
-
-*Figure 15.3: Page 34*
+![Figure 15.3](media/sat-smt-by-example-p408-413-120.png)
+*Figure 15.3:* Page 34
 
 I’m not clever enough to solve this manually (yet), but I could try using logic synthesis, as I did before. As they say, “machines should work; people should think”.
 
@@ -1024,15 +1021,14 @@ r4=ANDN r2, r3           1111
 
 Correct answers from TAOCP:
 
-![Figure 15.4: Page 51](media/sat-smt-by-example-p416-306-120.png)
-
-*Figure 15.4: Page 51*
+![Figure 15.4](media/sat-smt-by-example-p416-306-120.png)
+*Figure 15.4:* Page 51
 
 My solutions are slightly different: I haven’t ”pass through” instruction, so sometimes a value is copied from the input to the output using NAND/ANDN. Also, my versions are sometimes different, but correct and has the same length.
 
 What about bruteforce? Bruteforce for each ANDN and NAND instructions and 9 steps requires enumerating of 3 ⋅ 10^11 possible solutions:
 
-*Listing 15.1: small*
+*Listing 15.1:* small
 
 ```
 attempt, STEPS= 9
@@ -1252,17 +1248,16 @@ The code
 
 See also
 
-Multiplication using a series of additions also called addition chain. [See Alexander A. Stepanov, Daniel E. Rose – From Mathematics to Generic Programming, section 2.1 Egyptian Multiplication.]
+Multiplication using a series of additions also called *addition chain*. [See *Alexander A. Stepanov, Daniel E. Rose – From Mathematics to Generic Programming*, section *2.1 Egyptian Multiplication*.]
 
 ### 15.2.2 Rockey dongle: finding unknown algorithm using only input/output pairs
 
-Some smartcards can execute Java or .NET code - that’s the way to hide your sensitive algorithm into chip that is very hard to break (decapsulate). For example, one may encrypt/decrypt data files by hidden crypto algorithm rendering software piracy of such software close to impossible—an encrypted date file created on software with connected smartcard would be impossible to decrypt on cracked version of the same software. (This leads to many nuisances, though.) That’s what is called black box.
+Some smartcards can execute Java or .NET code - that’s the way to hide your sensitive algorithm into chip that is very hard to break (decapsulate). For example, one may encrypt/decrypt data files by hidden crypto algorithm rendering software piracy of such software close to impossible—an encrypted date file created on software with connected smartcard would be impossible to decrypt on cracked version of the same software. (This leads to many nuisances, though.) That’s what is called *black box*.
 
 Some software protection dongles offers this functionality too. One example is Rockey 4[^2].
 
-![Figure 15.5: Rockey 4 dongle](media/sat-smt-by-example-p422-206-142.jpg)
-
-*Figure 15.5: Rockey 4 dongle*
+![Figure 15.5](media/sat-smt-by-example-p422-206-142.jpg)
+*Figure 15.5:* Rockey 4 dongle
 
 This is a small dongle connected via USB. Is contain some user-defined memory but also memory for user algorithms.
 
@@ -1272,7 +1267,7 @@ Second instruction argument can be a constant (from 0 to 63) instead of register
 
 Each algorithm is described by string like `A=A+B, B=C*13, D=D^A, C=B*55, C=C&A, D=D|A, A=A*9, A=A&B`.
 
-There are no memory, stack, conditional/unconditional jumps, etc. Each algorithm, obviously, can’t have side effects, so they are actually pure functions and their results can be memoized.
+There are no memory, stack, conditional/unconditional jumps, etc. Each algorithm, obviously, can’t have side effects, so they are actually *pure functions* and their results can be *memoized*.
 
 By the way, as it has been mentioned in Rockey 4 manual, first and last instruction cannot have constants. Maybe that’s because these fields used for some internal data: each algorithm start and end should be marked somehow internally anyway.
 
@@ -1348,10 +1343,10 @@ Now let’s start with Z3. We will need to express Rockey 4 toy CPU in Z3Py (Z3 
 
 It can be said, my Python script is divided into two parts:
 
-- constraint definitions (like, output_1 should be n for input_1=m, constant cannot be greater than 63, etc);
+- constraint definitions (like, *output_1 should be* n *for input_1=m*, *constant cannot be greater than 63*, etc);
 - functions constructing system of equations.
 
-This piece of code define some kind of structure consisting of 4 named 16-bit variables, each represent register in our toy CPU.
+This piece of code define some kind of *structure* consisting of 4 named 16-bit variables, each represent register in our toy CPU.
 
 ```
 Registers_State=Datatype ('Registers_State')
@@ -1359,7 +1354,7 @@ Registers_State.declare('cons', ('A', BitVecSort(16)), ('B', BitVecSort(16)), ('
 Registers_State=Registers_State.create()
 ```
 
-These enumerations define two new types (or sorts in Z3’s terminology):
+These enumerations define two new types (or *sorts* in Z3’s terminology):
 
 ```
 Operation, (OP_MULT, OP_MINUS, OP_PLUS, OP_XOR, OP_OR, OP_AND) = EnumSort('Operation', ('OP_MULT', 'OP_MINUS', 'OP_PLUS', 'OP_XOR', 'OP_OR', 'OP_AND'))
@@ -1367,7 +1362,7 @@ Operation, (OP_MULT, OP_MINUS, OP_PLUS, OP_XOR, OP_OR, OP_AND) = EnumSort('Opera
 Register, (A, B, C, D) = EnumSort('Register', ('A', 'B', 'C', 'D'))
 ```
 
-This part is very important, it defines all variables in our system of equations. `op_step` is type of operation in instruction. `reg_or_constant` is selector between register and constant in second argument — False if it’s a register and True if it’s a constant. `reg_step` is a destination register of this instruction. `reg1_step` and `reg2_step` are just registers at arg1 and arg2. `constant_step` is constant (in case it’s used in instruction instead of arg2).
+This part is very important, it defines all variables in our system of equations. `op_step` is type of operation in instruction. `reg_or_constant` is selector between register and constant in second argument — *False* if it’s a register and *True* if it’s a constant. `reg_step` is a destination register of this instruction. `reg1_step` and `reg2_step` are just registers at arg1 and arg2. `constant_step` is constant (in case it’s used in instruction instead of arg2).
 
 ```
 op_step=[Const('op_step%s' % i, Operation) for i in range(STEPS)]
@@ -1393,7 +1388,7 @@ for x in range(STEPS):
 
 Known input/output values are added as constraints too.
 
-So far, I used the fact that multiplication by zero results to zero. As Leopold Kronecker said: “God made the integers; all else is the work of man.” This works in place of If ’s, but clumsy.
+So far, I used the fact that multiplication by zero results to zero. As Leopold Kronecker said: “God made the integers; all else is the work of man.” This works in place of *If* ’s, but clumsy.
 
 We can just use “If” operation instead.
 
@@ -1409,7 +1404,7 @@ If(register==D, Registers_State.D(input_registers),
                 0)))) # default
 ```
 
-This function returning corresponding register value from structure. Needless to say, the code above is not executed. `If()` is Z3Py function. The code only declares the function, which will be used in another. Expression declaration resembling LISP PL in some way.
+This function returning corresponding register value from *structure*. Needless to say, the code above is not executed. `If()` is Z3Py function. The code only declares the function, which will be used in another. Expression declaration resembling LISP PL in some way.
 
 Here is another function where `register_selector()` is used:
 
@@ -1574,9 +1569,8 @@ Exercise
 
 Found this exercise in TAOCP 7.1.3 (Bitwise Tricks and Techniques):
 
-![Figure 15.6: Exercise from TAOCP book](media/sat-smt-by-example-p428-121-120.png)
-
-*Figure 15.6: Exercise from TAOCP book*
+![Figure 15.6](media/sat-smt-by-example-p428-121-120.png)
+*Figure 15.6:* Exercise from TAOCP book
 
 This is like program synthesis by sketching: you give a sketch with several “holes” missing and ask some automated software to fill the “holes”. In our case, a, b and c are “holes”.
 
@@ -1682,19 +1676,17 @@ Bruteforce is feasible here.
 
 Found this exercise in TAOCP 7.1.3 (Bitwise Tricks and Techniques):
 
-![Figure 15.7: Screenshot from TAOCP book](media/sat-smt-by-example-p430-243-120.png)
-
-*Figure 15.7: Screenshot from TAOCP book*
+![Figure 15.7](media/sat-smt-by-example-p430-243-120.png)
+*Figure 15.7:* Screenshot from TAOCP book
 
 What is MOR instruction in MMIX?
 
-![Figure 15.8: Screenshot from the MMIX book](media/sat-smt-by-example-p430-389-120.jpg)
-
-*Figure 15.8: Screenshot from the MMIX book*
+![Figure 15.8](media/sat-smt-by-example-p430-389-120.jpg)
+*Figure 15.8:* Screenshot from the MMIX book
 
 ( <http://mmix.cs.hm.edu/doc/mmix-doc.pdf> ) Let’s try to solve. We create two functions. First has MOR instructions simulation + the program from TAOCP. The second is a naive implementation.
 
-Then we add “forall” quantifier: for all inputs, both functions must produce the same result. But, we don’t know a/b/c/d/e/f and ask Z3 SMT-solver to
+Then we add “forall” quantifier: for all inputs, both functions must produce the same result. **But**, we don’t know a/b/c/d/e/f and ask Z3 SMT-solver to
 
 ```python
 #!/usr/bin/env python3
@@ -1706,7 +1698,7 @@ set_param("parallel.enable", True)
 a, b, c, d, e=BitVecs('a b c d e', 64)
 
 def simulate_MOR(y,z):
-     """
+    """
     set each bit of 64-bit result, as:
 
     $x_i_j = y_0_j z_i_0 \vee y_1_j z_i_1 \vee \cdots \vee y_7_j z_i_7$
@@ -1715,7 +1707,7 @@ def simulate_MOR(y,z):
     IOW:
 
     x<byte><bit> = (y<0><bit> AND z<byte><0>) OR (y<1><bit> AND z<byte><1>) OR ... OR (y<7><bit> AND z<byte><7>)
-     """
+    """
 
     def get_ij(x, i, j):
         return (x>>(i*8+j))&1
@@ -1723,7 +1715,7 @@ def simulate_MOR(y,z):
     rt=0
     for byte in range(8):
         for bit in range(8):
-              t=0
+            t=0
             for i in range(8):
                 t|=get_ij(y, i, bit) & get_ij(z, byte, i)
 
@@ -1798,9 +1790,8 @@ a,b,c,d,e = 8000400020001 f0f0f0f0f0f0f0f 56d656d616969616 411a00000000 bf3fbf3f
 
 D.Knuth’s TAOCP also has answers:
 
-![Figure 15.9: Screenshot from TAOCP book](media/sat-smt-by-example-p432-203-120.png)
-
-*Figure 15.9: Screenshot from TAOCP book*
+![Figure 15.9](media/sat-smt-by-example-p432-203-120.png)
+*Figure 15.9:* Screenshot from TAOCP book
 
 …which are different, but also correct.
 
@@ -1892,14 +1883,14 @@ def attempt(STEPS):
         for shift_cnt in [0,8,16,24]:
             sl.add(And((op2_imm[s]>>shift_cnt)&0xff>=0x21),(op2_imm[s]>>shift_cnt)&0xff<=0x7e)
 
-         """
+        """
         # or use 0..9, a..z, A..Z:
         for shift_cnt in [0,8,16,24]:
             sl.add(Or(
                 And((op2_imm[s]>>shift_cnt)&0xff>=ord('0'),(op2_imm[s]>>shift_cnt)&0xff<=ord('9')),
                 And((op2_imm[s]>>shift_cnt)&0xff>=ord('a'),(op2_imm[s]>>shift_cnt)&0xff<=ord('z')),
                 And((op2_imm[s]>>shift_cnt)&0xff>=ord('A'),(op2_imm[s]>>shift_cnt)&0xff<=ord('Z'))))
-         """
+        """
 
     # for all input random numbers, the result must be CONST:
     for c in range(CHAINS):
@@ -2245,9 +2236,8 @@ As you can see, it has testing procedure, which is, in turn, can be used instead
 
 States in double circles — initial (`S_0`) and accepting:
 
-![Figure 15.10: DFA for numbers divisible by 3 (4 states) (minimal)](media/sat-smt-by-example-p439-267-120.png)
-
-*Figure 15.10: DFA for numbers divisible by 3 (4 states) (minimal)*
+![Figure 15.10](media/sat-smt-by-example-p439-267-120.png)
+*Figure 15.10:* DFA for numbers divisible by 3 (4 states) (minimal)
 
 ... is almost like the one someone posted [here](https://stackoverflow.com/questions/7974655/regex-for-binary-multiple-of-3), but my solution has two separate states as initial and accepting.
 
@@ -2255,75 +2245,57 @@ Some of solutions are hard to find manually.
 
 DFAs are bigger for prime numbers, of course, and smaller for even numbers.
 
-![Figure 15.11: DFA for numbers divisible by 2 (2 states) (minimal)](media/sat-smt-by-example-p439-497-120.png)
+![Figure 15.11](media/sat-smt-by-example-p439-497-120.png)
+*Figure 15.11:* DFA for numbers divisible by 2 (2 states) (minimal)
 
-*Figure 15.11: DFA for numbers divisible by 2 (2 states) (minimal)*
+![Figure 15.12](media/sat-smt-by-example-p440-121-120.png)
+*Figure 15.12:* DFA for numbers divisible by 4 (3 states) (minimal)
 
-![Figure 15.12: DFA for numbers divisible by 4 (3 states) (minimal)](media/sat-smt-by-example-p440-121-120.png)
+![Figure 15.13](media/sat-smt-by-example-p440-374-120.png)
+*Figure 15.13:* DFA for numbers divisible by 5 (6 states) (minimal)
 
-*Figure 15.12: DFA for numbers divisible by 4 (3 states) (minimal)*
+![Figure 15.14](media/sat-smt-by-example-p440-540-120.png)
+*Figure 15.14:* DFA for numbers divisible by 6 (4 states) (minimal)
 
-![Figure 15.13: DFA for numbers divisible by 5 (6 states) (minimal)](media/sat-smt-by-example-p440-374-120.png)
+![Figure 15.15](media/sat-smt-by-example-p441-121-120.png)
+*Figure 15.15:* DFA for numbers divisible by 7 (8 states) (minimal)
 
-*Figure 15.13: DFA for numbers divisible by 5 (6 states) (minimal)*
+![Figure 15.16](media/sat-smt-by-example-p441-259-120.png)
+*Figure 15.16:* DFA for numbers divisible by 8 (4 states) (minimal)
 
-![Figure 15.14: DFA for numbers divisible by 6 (4 states) (minimal)](media/sat-smt-by-example-p440-540-120.png)
+![Figure 15.17](media/sat-smt-by-example-p441-465-120.png)
+*Figure 15.17:* DFA for numbers divisible by 9 (10 states) (minimal)
 
-*Figure 15.14: DFA for numbers divisible by 6 (4 states) (minimal)*
-
-![Figure 15.15: DFA for numbers divisible by 7 (8 states) (minimal)](media/sat-smt-by-example-p441-121-120.png)
-
-*Figure 15.15: DFA for numbers divisible by 7 (8 states) (minimal)*
-
-![Figure 15.16: DFA for numbers divisible by 8 (4 states) (minimal)](media/sat-smt-by-example-p441-259-120.png)
-
-*Figure 15.16: DFA for numbers divisible by 8 (4 states) (minimal)*
-
-![Figure 15.17: DFA for numbers divisible by 9 (10 states) (minimal)](media/sat-smt-by-example-p441-465-120.png)
-
-*Figure 15.17: DFA for numbers divisible by 9 (10 states) (minimal)*
-
-![Figure 15.18: DFA for numbers divisible by 10 (6 states) (minimal)](media/sat-smt-by-example-p442-121-120.png)
-
-*Figure 15.18: DFA for numbers divisible by 10 (6 states) (minimal)*
+![Figure 15.18](media/sat-smt-by-example-p442-121-120.png)
+*Figure 15.18:* DFA for numbers divisible by 10 (6 states) (minimal)
 
 These DFAs above are guaranteed to be minimal.
 
 The following DFA may not be minimal. I couldn’t find it for 11 states after Z3 working for one hour, but I could find it for 12 states. So it may be minimal, but may be not.
 
-![Figure 15.19: DFA for numbers divisible by 11 (12 states) (may be not minimal)](media/sat-smt-by-example-p442-375-120.png)
-
-*Figure 15.19: DFA for numbers divisible by 11 (12 states) (may be not minimal)*
+![Figure 15.19](media/sat-smt-by-example-p442-375-120.png)
+*Figure 15.19:* DFA for numbers divisible by 11 (12 states) (may be not minimal)
 
 But this is minimal:
 
-![Figure 15.20: DFA for numbers divisible by 12 (5 states) (minimal)](media/sat-smt-by-example-p442-521-120.png)
-
-*Figure 15.20: DFA for numbers divisible by 12 (5 states) (minimal)*
+![Figure 15.20](media/sat-smt-by-example-p442-521-120.png)
+*Figure 15.20:* DFA for numbers divisible by 12 (5 states) (minimal)
 
 May not be minimal again. Search failed for 11, 12, 13 states (one hour for each), but found for 14 states:
 
-![Figure 15.21: DFA for numbers divisible by 13 (14 states) (may be not minimal)](media/sat-smt-by-example-p443-159-120.png)
+![Figure 15.21](media/sat-smt-by-example-p443-159-120.png)
+*Figure 15.21:* DFA for numbers divisible by 13 (14 states) (may be not minimal)
 
-*Figure 15.21: DFA for numbers divisible by 13 (14 states) (may be not minimal)*
+![Figure 15.22](media/sat-smt-by-example-p443-308-120.png)
+*Figure 15.22:* DFA for numbers divisible by 14 (8 states) (minimal)
 
-![Figure 15.22: DFA for numbers divisible by 14 (8 states) (minimal)](media/sat-smt-by-example-p443-308-120.png)
+May be not be minimal. Search failed for 10..15 states, but found for 16 states: **Further work** Convert DFAs to RE...
 
-*Figure 15.22: DFA for numbers divisible by 14 (8 states) (minimal)*
+![Figure 15.23](media/sat-smt-by-example-p443-498-120.png)
+*Figure 15.23:* DFA for numbers divisible by 15 (16 states) (may be not minimal)
 
-May be not be minimal. Search failed for 10..15 states, but found for 16 states:
-
-![Figure 15.23: DFA for numbers divisible by 15 (16 states) (may be not minimal)](media/sat-smt-by-example-p443-498-120.png)
-
-*Figure 15.23: DFA for numbers divisible by 15 (16 states) (may be not minimal)*
-
-![Figure 15.24: DFA for numbers divisible by 16 (5 states) (minimal)](media/sat-smt-by-example-p444-121-120.png)
-
-*Figure 15.24: DFA for numbers divisible by 16 (5 states) (minimal)*
-
-Further work
-
-Convert DFAs to RE...
+![Figure 15.24](media/sat-smt-by-example-p444-121-120.png)
+*Figure 15.24:* DFA for numbers divisible by 16 (5 states) (minimal)
 
 What about bruteforce?
 
@@ -2333,9 +2305,8 @@ The files
 
 <https://smt.st/current_tree/synth/DFA> A problem from the “Digital Logic RTL & Verilog Interview Questions” book
 
-![Figure 15.25: A problem from the “Digital Logic RTL & Verilog Interview Ques-](media/sat-smt-by-example-p445-163-155.jpg)
-
-*Figure 15.25: A problem from the “Digital Logic RTL & Verilog Interview Questions” book*
+![Figure 15.25](media/sat-smt-by-example-p445-163-155.jpg)
+*Figure 15.25:* A problem from the “Digital Logic RTL & Verilog Interview Questions” book
 
 I’ve found the problem [here](https://www.facebook.com/yuri.panchul/posts/10159286775398392) (Russian Facebook post). The book is available at amazon[^5]. More information on [its website](http://www.verilogcode.com/).
 
@@ -2483,9 +2454,8 @@ No, it’s not possible, because 7*3 is a odd number. However, if you reduce 7 s
 
 Now the graph of mutual exchanging of postcards between 6 students:
 
-![Figure 15.26: 6 students](media/sat-smt-by-example-p450-121-207.png)
-
-*Figure 15.26: 6 students*
+![Figure 15.26](media/sat-smt-by-example-p450-121-207.png)
+*Figure 15.26:* 6 students
 
 [^1]: Instruction Set Architecture
 [^2]: <http://www.rockey.nl/en/rockey.html>

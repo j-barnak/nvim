@@ -36,7 +36,7 @@ Armin Biere has patiently answered to my endless and boring questions.
 
 Leonardo Mendonça de Moura[^2], Nikolaj Bjørner[^3], Johannes Altmanninger[^4] and Mate Soos[^5] have also helped.
 
-Masahiro Sakai[^6] has helped with numberlink puzzle: 8.8.
+Masahiro Sakai[^6] has helped with numberlink puzzle: [8.8](009%20Recreational%20mathematics%20and%20puzzles.md#section-8.8).
 
 Helped with KLEE: Cristian Cadar[^7], Frank Busse[^8].
 
@@ -50,7 +50,7 @@ Martin Nyx Brain has helped with CBMC, etc.
 
 ## 1.5 Disclaimer
 
-This collection is a non-academic reading for end-users, i.e., programmers, etc.
+This collection is a non-academic reading for *end-users*, i.e., programmers, etc.
 
 The author of these lines is no expert in SAT/SMT, by any means. This is not a book, rather a student’s notes. Take it with a grain of salt...
 
@@ -80,7 +80,7 @@ Some people find it inconvenient to copy&paste source code from this PDF. You ca
 
 For news and updates, subscribe to my <https://yurichev.com/blog/> ([RSS](https://yurichev.com/blog/rss.xml)).
 
-Also, subscribe to my [mailing list](https://groups.google.com/forum/#!forum/yurichev) by sending an empty email to yurichev+subscribe@googlegroups.com
+Also, subscribe to my [mailing list](https://groups.google.com/forum/#!forum/yurichev) by sending an empty email to **yurichev+subscribe@googlegroups.com**
 
 ## 1.11 Is it hype? Yet another fad?
 
@@ -117,7 +117,7 @@ From easiest to hardest:
 - CBMC examples. CBMC[^16] is easy to install. Examples are in pure C, so anybody can hack them without additional training. CBMC exists for Windows.
 - KLEE examples. Also in pure C, but KLEE is trickier to install, via docker[^17]... No Windows supports, AFAIR.
 - Z3Py examples. These are for Z3 Python API. Only Python knowledge is required. Grep for ”from z3 import *” in *.py files, these are for Z3Py.
-- SMT-LIB 2.x examples. Lispy language, way less handy than Python, C++, C#, etc... But this language is distilled, and not contaminated by Python’s (or C++’s) specific features, operator overloading, etc, so there you can see a clear border between SMT API and API’s implementation in specific PL.
+- SMT-LIB 2.x examples. Lispy language, way less handy than Python, C++, C#, etc... But this language is *distilled*, and not *contaminated* by Python’s (or C++’s) specific features, operator overloading, etc, so there you can see a clear border between SMT API and API’s implementation in specific PL.
 - SAT examples. Low-level. Like assembly language – hard to understand, hard to use, but the most efficient way of using SAT solvers.
 
 So grab [the source code](https://smt.st/src/) for my book and start tinkering...

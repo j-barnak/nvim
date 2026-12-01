@@ -21,13 +21,9 @@ celsius = (fahrenheit − 32) ⋅ ^5
 This expression can be represented as a tree:
 
 ```
-             /
-
+              /
           *       9
-
-      -
-             5
-
+      -       5
 INPUT    32
 ```
 
@@ -39,7 +35,7 @@ I’ll use simplest possible way of representing this structure: a Python tuple.
 
 Node type and operation type are stored as plain strings—to make debugging output easier to read.
 
-There are constructors in our code, in OOP sense:
+There are *constructors* in our code, in OOP sense:
 
 ```
 def create_val_expr (val):
@@ -52,7 +48,7 @@ def create_binary_expr (op, op1, op2):
     return ("EXPR_OP", op, op1, op2)
 ```
 
-There are also accessors:
+There are also *accessors*:
 
 ```python
 def get_expr_type(e):
@@ -88,11 +84,14 @@ The temperature conversion expression we just saw will be represented as:
                          "EXPR_OP"
                             "/"
 
+
                  "EXPR_OP"     "EXPR_VALUE"
                     "*"             9
 
+
           "EXPR_OP"     "EXPR_VALUE"
              "-"             5
+
 
 "EXPR_SYMBOL"   "EXPR_VALUE"
     "arg1"           32
@@ -125,7 +124,7 @@ When we handle MOV instruction, we just copy expression from RDI to RAX. When we
 
 I can feed this to decompiler and we will see how register’s state is changed through processing:
 
-```
+```console
 python td.py --show-registers --python-expr tests/mul.s
 ...
 line=[mov rax, rdi]
@@ -155,7 +154,7 @@ In this output, the data structures are dumped using Python `str()` function, wh
 
 Output is bulky, and we can turn off Python expressions output, and see how this internal data structure can be rendered neatly using our internal `expr_to_string()` function:
 
-```
+```console
 python td.py --show-registers tests/mul.s
 
 ...
@@ -189,7 +188,7 @@ lea     rax, [rdi+rdx]
 
 LEA instruction is treated just as ADD.
 
-```
+```console
 python td.py --show-registers --python-expr tests/mul_add.s
 
 ...
@@ -217,7 +216,7 @@ result=('EXPR_OP', '+', ('EXPR_OP', '*', ('EXPR_SYMBOL', 'arg1'), ('EXPR_SYMBOL'
 
 And again, let’s see this expression dumped neatly:
 
-```
+```console
 python td.py --show-registers tests/mul_add.s
 ...
 result=((arg1 * arg2) + arg3)
@@ -229,6 +228,7 @@ Now another example, where we use 2 input arguments:
 imul    rdi, rdi, 1234
 imul    rsi, rsi, 5678
 lea     rax, [rdi+rsi]
+
 
 python td.py --show-registers --python-expr tests/mul_add3.s
 
@@ -265,7 +265,7 @@ result=('EXPR_OP', '+', ('EXPR_OP', '*', ('EXPR_SYMBOL', 'arg1'), ('EXPR_VALUE',
 
 …and now neat output:
 
-```
+```console
 python td.py --show-registers tests/mul_add3.s
 ...
 result=((arg1 * 1234) + (arg2 * 5678))
@@ -283,7 +283,7 @@ idiv    rbx
 
 You can see, how register’s state is changed over execution (or parsing). Raw:
 
-```
+```console
 python td.py --show-registers --python-expr tests/fahr_to_celsius.s
 
 ...
@@ -335,7 +335,7 @@ result=('EXPR_OP', '/', ('EXPR_OP', '*', ('EXPR_OP', '-', ('EXPR_SYMBOL', 'arg1'
 
 Neat:
 
-```
+```console
 python td.py --show-registers tests/fahr_to_celsius.s
 
 ...
@@ -397,7 +397,7 @@ def handle_unary_DIV_IDIV (registers, op1):
     registers["rdx"]=create_binary_expr ("%", current_RAX, op1_expr)
 ```
 
-Now this is `align2grain()` function[^3]:
+Now this is `align2grain()` function^3:
 
 ```
 ; uint64_t align2grain (uint64_t i, uint64_t grain)
@@ -421,6 +421,11 @@ rbx=initial_RBX
 rdx=arg3
 rdi=arg1
 rax=initial_RAX
+```
+
+^3Taken from <https://docs.oracle.com/javase/specs/jvms/se6/html/Compiling.doc.html>
+
+```
 line=[add   rdi, rsi]
 rcx=arg4
 rsi=(arg2 - 1)
@@ -467,7 +472,7 @@ mov     rax, rdi
 add     rax, rax
 ```
 
-…will be transformed into (arg1 + arg1) expression. It can be reduced to (arg1 * 2). Our toy decompiler can identify patterns like such and rewrite them.
+…will be transformed into *(arg1 + arg1)* expression. It can be reduced to *(arg1 * 2)*. Our toy decompiler can identify patterns like such and rewrite them.
 
 ```
 # X+X -> X*2
@@ -478,11 +483,11 @@ def reduce_ADD1 (expr):
 return expr # no match
 ```
 
-This function will just test, if the current node has EXPR_OP type, operation is “+” and both children are equal to each other. By the way, since our data structure is just tuple of tuples, Python can compare them using plain “==” operation. If the testing is finished successfully, current node is then replaced with a new expression: we take one of children, we construct a node of EXPR_VALUE type with “2” number in it, and then we construct a node of EXPR_OP type with “*”.
+This function will just test, if the current node has *EXPR_OP* type, operation is “+” and both children are equal to each other. By the way, since our data structure is just tuple of tuples, Python can compare them using plain “==” operation. If the testing is finished successfully, current node is then replaced with a new expression: we take one of children, we construct a node of *EXPR_VALUE* type with “2” number in it, and then we construct a node of *EXPR_OP* type with “*”.
 
 `dbg_print_reduced_expr()` serving solely debugging purposes—it just prints the old and the new (reduced) expressions.
 
-Decompiler is then traverse expression tree recursively in deep-first search fashion.
+Decompiler is then traverse expression tree recursively in *deep-first search* fashion.
 
 ```
 def reduce_step (e):
@@ -498,9 +503,10 @@ def reduce_step (e):
 
 ...
 
+
 # same as "return ...(reduce_MUL1 (reduce_ADD1 (reduce_ADD2 (... expr))))"
 reducers=compose([
-         ...
+        ...
     reduce_ADD1, ...
     ...])
 
@@ -515,7 +521,7 @@ def reduce (e):
 
 Reduction functions called again and again, as long, as expression changes. Now we run it:
 
-```
+```console
 python td.py tests/add1.s
 
 ...
@@ -541,7 +547,7 @@ working out tests/add2.s
 going to reduce (((arg1 + arg1) + (arg1 + arg1)) + ((arg1 + arg1) + (arg1 + arg1
 ```
 
- `)))`
+ `)`))
 
 ```
 reduction in reduce_ADD1() (arg1 + arg1) -> (arg1 * 2)
@@ -557,9 +563,9 @@ result=(((arg1 * 2) * 2) * 2)
 
 This is correct, but too verbose.
 
-We would like to rewrite (X\*n)\*m expression to X\*(n\*m), where n and m are numbers. We can do this by adding another function like `reduce_ADD1()`, but there is much better option: we can make matcher for tree. You can think about it as regular expression matcher, but over trees.
+We would like to rewrite *(X\*n)\*m* expression to *X\*(n\*m)*, where n and m are numbers. We can do this by adding another function like `reduce_ADD1()`, but there is much better option: we can make matcher for tree. You can think about it as regular expression matcher, but over trees.
 
-```
+```c
 def bind_expr (key):
     return ("EXPR_WILDCARD", key)
 
@@ -646,21 +652,21 @@ def reduce_MUL1 (expr):
         create_val_expr (m["A"] * m["B"]))) # new op2
 ```
 
-We take input expression, and we also construct pattern to be matched. Matcher works recursively over both expressions synchronously. Pattern is also expression, but can use two additional node types: EXPR_WILDCARD and EXPR_WILDCARD_VALUE. These nodes are supplied with keys (stored as strings). When matcher encounters EXPR_WILDCARD in pattern, it just stashes current expression and will return it. If matcher encounters EXPR_WILDCARD_VALUE, it does the same, but only in case the current node has EXPR_VALUE type.
+We take input expression, and we also construct pattern to be matched. Matcher works recursively over both expressions synchronously. Pattern is also expression, but can use two additional node types: *EXPR_WILDCARD* and *EXPR_WILDCARD_VALUE*. These nodes are supplied with keys (stored as strings). When matcher encounters *EXPR_WILDCARD* in pattern, it just stashes current expression and will return it. If matcher encounters *EXPR_WILDCARD_VALUE*, it does the same, but only in case the current node has *EXPR_VALUE* type.
 
 `bind_expr()` and `bind_value()` are functions which create nodes with the types we have seen.
 
-All this means, `reduce_MUL1()` function will search for the expression in form (X*A)*B, where A and B are numbers. In other cases, matcher will return input expression untouched, so these reducing function can be chained.
+All this means, `reduce_MUL1()` function will search for the expression in form *(X\*A)\*B*, where A and B are numbers. In other cases, matcher will return input expression untouched, so these reducing function can be chained.
 
 Now when `reduce_MUL1()` encounters (sub)expression we are interesting in, it will return dictionary with keys and expressions. Let’s add `print m` call somewhere before return and rerun:
 
-```
+```console
 python td.py tests/add2.s
 ...
 going to reduce (((arg1 + arg1) + (arg1 + arg1)) + ((arg1 + arg1) + (arg1 + arg1
 ```
 
- `)))`
+ `)`))
 
 ```
 reduction in reduce_ADD1() (arg1 + arg1) -> (arg1 * 2)
@@ -691,7 +697,7 @@ sal     rax, 5
 sub     rax, rdi
 ```
 
-Without reduction functions, our decompiler will translate this into ((arg1 « 5) - arg1). We can replace shifting left by multiplication:
+Without reduction functions, our decompiler will translate this into *((arg1 « 5) - arg1)*. We can replace shifting left by multiplication:
 
 ```
 # X<<n -> X*(2^n)
@@ -703,7 +709,7 @@ def reduce_SHL1 (expr):
     return dbg_print_reduced_expr ("reduce_SHL1", expr, create_binary_expr ("*", m["X"], create_val_expr (1<<m["Y"])))
 ```
 
-Now we getting ((arg1 * 32) - arg1). We can add another reduction function:
+Now we getting *((arg1 * 32) - arg1)*. We can add another reduction function:
 
 ```
 # (X*n)-X -> X*(n-1)
@@ -732,7 +738,7 @@ reduction in reduce_SUB3() ((arg1 * 32) - arg1) -> (arg1
 ```
 
 ```
-       * 31)
+      * 31)
 going to reduce (arg1 * 31)
 ...
 result=(arg1 * 31)
@@ -748,7 +754,7 @@ shl rax, 4
 
 This code is quite common in ARM thumb code, because it’s a headache to encode 32-bit constants using couple of 16-bit thumb instructions, while single 16-bit instruction can shift by 4 bits left or right.
 
-Also, the expression (x»4)«4 can be jokingly called as “twitching operator”: I’ve heard the “--i++” expression was called like this in Russian-speaking social networks, it was some kind of meme (“operator podergivaniya”).
+Also, the expression *(x»4)«4* can be jokingly called as “twitching operator”: I’ve heard the “--i++” expression was called like this in Russian-speaking social networks, it was some kind of meme (“operator podergivaniya”).
 
 Anyway, these reduction functions will be used:
 
@@ -774,7 +780,7 @@ def reduce_SHL1 (expr):
     return dbg_print_reduced_expr ("reduce_SHL1", expr, create_binary_expr ("*", m["X"], create_val_expr (1<<m["Y
 ```
 
- `"])))`
+ `"]`)))
 
 ```python
 ...
@@ -783,6 +789,7 @@ def reduce_SHL1 (expr):
 # returns True if n=2^x or popcnt(n)=1
 def is_2n(n):
     return bin(n).count("1")==1
+
 
 # AND operation using DIV/MUL or SHL/SHR
 # (X / (2^n)) * (2^n) -> X&(∼((2^n)-1))
@@ -844,7 +851,7 @@ def handle_unary_MUL_IMUL (registers, op1):
     registers["rdx"]=create_binary_expr (">>", result, create_val_expr
 ```
 
- `(64))`
+ `(64)`)
 
 In other words, the assembly code we have just seen multiplication operations
 
@@ -873,7 +880,7 @@ def reduce_div_by_MUL (expr):
     return dbg_print_reduced_expr ("reduce_div_by_MUL", expr, create_binary_expr ("/", m["X"], create_val_expr (int(divisor))))
 ```
 
-This works, but we have a problem: this rule takes (arg1 * 0xcccccccccccccccd) » 64 expression first and finds divisor to be equal to 1.25. This is correct: result is shifted by 3 bits after (or divided by 8), and 1.25 ⋅ 8 = 10. But our toy decompiler doesn’t support real numbers.
+This works, but we have a problem: this rule takes *(arg1 * 0xcccccccccccccccd) » 64* expression first and finds divisor to be equal to 1.25. This is correct: result is shifted by 3 bits after (or divided by 8), and 1.25 ⋅ 8 = 10. But our toy decompiler doesn’t support real numbers.
 
 We can solve this problem in the following way: if divisor has fractional part, we postpone reducing, with a hope, that two subsequent right shift operations will be reduced into single one:
 
@@ -919,7 +926,7 @@ result=(arg1 / 10)
 
 I don’t know if this is best solution. In early version of this decompiler, it processed input expression in two passes: first pass for everything except division by multiplication, and the second pass for the latter. I don’t know which way is better. Or maybe we could support real numbers in expressions?
 
-Couple of words about better understanding division by multiplication. Many people miss “hidden” division by 2^32 or 2^64, when lower 32-bit part (or 64-bit part) of product is not used (or just dropped). Also, there is misconception that modulo inverse is used here. This is close, but not the same thing. Extended Euclidean algorithm is usually used to find magic coefficient, but in fact, this algorithm is rather used to solve the equation. You can solve it using any other method. Also, needless to mention, the equation is unsolvable for some divisors, because this is diophantine equation (i.e., equation allowing result to be only integer), since we work on integer CPU registers, after all.
+Couple of words about better understanding division by multiplication. Many people miss “hidden” division by 2^32 or 2^64, when lower 32-bit part (or 64-bit part) of product is not used (or just dropped). Also, there is misconception that modulo inverse is used here. This is close, but not the same thing. Extended Euclidean algorithm is usually used to find *magic coefficient*, but in fact, this algorithm is rather used to solve the equation. You can solve it using any other method. Also, needless to mention, the equation is unsolvable for some divisors, because this is diophantine equation (i.e., equation allowing result to be only integer), since we work on integer CPU registers, after all.
 
 ## 16.5 Obfuscation/deobfuscation
 
@@ -960,7 +967,7 @@ def reduce_op_0 (expr):
         m=match(expr, create_binary_expr(op, bind_expr("X"), create_val_expr (0)
 ```
 
- `))`
+ `)`)
 
 ```
         if m!=None:
@@ -968,6 +975,7 @@ def reduce_op_0 (expr):
 
     # default:
     return expr # no match
+
 
 working out tests/t9_obf.s
 going to reduce ((((arg1 ^ 0x12345678) ^ 0xdeadbeef) ^ 0x12345678) ^ 0xdeadbeef)
@@ -1000,18 +1008,20 @@ going to reduce (arg1 ^ 1)
 result=(arg1 ^ 1)
 ```
 
-I also used aha![^4] superoptimizer to find weird piece of code which does nothing.
+I also used *aha*!^4 superoptimizer to find weird piece of code which does nothing.
 
-Aha! is so called superoptimizer, it tries various piece of codes in brute-force manner, in attempt to find shortest possible alternative for some mathematical operation. While sane compiler developers use superoptimizers for this task, I tried it in opposite way, to find oddest pieces of code for some simple operations, including NOP operation. In past, I’ve used it to find weird alternative to XOR operation (4.1).
+*Aha!* is so called superoptimizer, it tries various piece of codes in brute-force manner, in attempt to find shortest possible alternative for some mathematical operation. While sane compiler developers use superoptimizers for this task, I tried it in opposite way, to find oddest pieces of code for some simple operations, including NOP operation. In past, I’ve used it to find weird alternative to XOR operation (4.1).
 
-So here is what aha! can find for NOP:
+So here is what *aha!* can find for NOP:
 
 ```
 ; do nothing (as found by aha)
 
+
 mov rax, rdi
 and rax, rax
 or rax, rax
+
 
 # X & X -> X
 def reduce_AND3 (expr):
@@ -1030,6 +1040,11 @@ def reduce_OR1 (expr):
         return dbg_print_reduced_expr("reduce_OR1", expr, m["X1"])
     else:
         return expr # no match
+```
+
+^4<http://www.hackersdelight.org/aha/aha.pdf>
+
+```
 working out tests/t11_obf.s
 going to reduce ((arg1 & arg1) | (arg1 & arg1))
 reduction in reduce_AND3() (arg1 & arg1) -> arg1
@@ -1083,6 +1098,7 @@ def reduce_AND2 (expr):
     else:
         return expr # no match
 
+
 going to reduce ((-(-arg1)) & (arg1 | 2))
 
 reduction in reduce_double_NEG_or_NOT() (-(-arg1)) ->
@@ -1096,7 +1112,7 @@ going to reduce arg1
 result=arg1
 ```
 
-I also forced aha! to find piece of code which adds 2 with no addition/subtraction operations allowed:
+I also forced *aha!* to find piece of code which adds 2 with no addition/subtraction operations allowed:
 
 ```
 ; arg1+2, without add/sub allowed, as found by aha:
@@ -1133,7 +1149,7 @@ reduction in reduce_NEG_NOT() (-(∼(arg1 + 1))) -> ((arg1+ 1) + 1)
 reduction in reduce_ADD3() ((arg1 + 1) + 1) -> (arg1 +
 ```
 
- `2)`
+ `2`)
 
 ```
 going to reduce (arg1 + 2)
@@ -1251,7 +1267,7 @@ or      rcx, rdx
 and     rax, rcx
 ```
 
-…but in fact, it’s all reduced by `reduce_AND2()` function we already saw (16.5):
+…but in fact, it’s all reduced by `reduce_AND2()` function we already saw ([16.5](#section-16.5)):
 
 ```
 working out tests/fahr_to_celsius_obf2.s
@@ -1288,7 +1304,7 @@ Despite simplicity of the decompiler, it’s still error-prone. We need to be su
 
 ### 16.6.1 Evaluating expressions
 
-First of all, we would just evaluate (or run, or execute) expression with random values as arguments, and then compare results.
+First of all, we would just evaluate (or *run*, or *execute*) expression with random values as arguments, and then compare results.
 
 Evaluator do arithmetical operations when possible, recursively. When any symbol is encountered, its value (randomly generated before) is taken from a table.
 
@@ -1340,19 +1356,19 @@ def do_selftest(old, new):
             exit(0)
 ```
 
-In fact, this is very close to what LISP EVAL function does, or even LISP interpreter. However, not all symbols are set. If the expression is using initial values from RAX or RBX (to which symbols “initial_RAX” and “initial_RBX” are assigned, decompiler will stop with exception, because no random values assigned to these registers, and these symbols are absent in symbols dictionary.
+In fact, this is very close to what LISP *EVAL* function does, or even LISP interpreter. However, not all symbols are set. If the expression is using initial values from RAX or RBX (to which symbols “initial_RAX” and “initial_RBX” are assigned, decompiler will stop with exception, because no random values assigned to these registers, and these symbols are absent in *symbols* dictionary.
 
 Using this test, I’ve suddenly found a bug here (despite simplicity of all these reduction rules). Well, no-one protected from eye strain. Nevertheless, the test has a serious problem: some bugs can be revealed only if one of arguments is 0, or 1, or −1. Maybe there are even more special cases exists.
 
-Mentioned above aha! superoptimizer tries at least these values as arguments while testing: 1, 0, -1, 0x80000000, 0x7FFFFFFF, 0x80000001, 0x7FFFFFFE, 0x01234567, 0x89ABCDEF, -2, 2, -3, 3, -64, 64, -5, -31415.
+Mentioned above *aha!* superoptimizer tries at least these values as arguments while testing: 1, 0, -1, 0x80000000, 0x7FFFFFFF, 0x80000001, 0x7FFFFFFE, 0x01234567, 0x89ABCDEF, -2, 2, -3, 3, -64, 64, -5, -31415.
 
 Still, you cannot be sure.
 
 ### 16.6.2 Using Z3 SMT-solver for testing
 
-So here we will try Z3 SMT-solver. SMT-solver can prove that two expressions are equivalent to each other.
+So here we will try Z3 SMT-solver. SMT-solver can *prove* that two expressions are equivalent to each other.
 
-For example, with the help of aha!, I’ve found another weird piece of code, which does nothing:
+For example, with the help of *aha!*, I’ve found another weird piece of code, which does nothing:
 
 ```
 ; do nothing (obfuscation)
@@ -1378,14 +1394,14 @@ sub rax, rbx
 sub rax, rcx
 ```
 
-Using toy decompiler, I’ve found that this piece is reduced to arg1 expression:
+Using toy decompiler, I’ve found that this piece is reduced to *arg1* expression:
 
 ```
 working out tests/t5_obf.s
 going to reduce ((((-arg1) - 3) - (-arg1)) - ((-arg1) -
 ```
 
- `3))`
+ `3`))
 
 ```
 reduction in reduce_SUB2() ((-arg1) - 3) ->
@@ -1416,7 +1432,7 @@ And this is SMT-LIB-file for Z3:
         (arg2 (_ BitVec 64))
         (arg3 (_ BitVec 64))
         (arg4 (_ BitVec 64)))
-         (=
+        (=
             (bvsub (bvsub (bvsub (bvneg arg1) #x0000000000000003) (bvneg arg1)) (bvsub (bvneg arg1) #x0000000000000003)
 ```
 
@@ -1424,19 +1440,19 @@ And this is SMT-LIB-file for Z3:
 
 ```lisp
             arg1
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
 
-In plain English terms, what we asking it to be sure, that forall four 64-bit arguments, two expressions are equivalent (second is just arg1).
+In plain English terms, what we asking it to be sure, that *forall* four 64-bit arguments, two expressions are equivalent (second is just *arg1*).
 
-The syntax maybe hard to understand, but in fact, this is very close to LISP, and arithmetical operations are named “bvsub”, “bvadd”, etc, because “bv” stands for bit vector.
+The syntax maybe hard to understand, but in fact, this is very close to LISP, and arithmetical operations are named “bvsub”, “bvadd”, etc, because “bv” stands for *bit vector*.
 
 While running, Z3 shows “sat”, meaning “satisfiable”. In other words, Z3 couldn’t find counterexample for this expression.
 
-In fact, I can rewrite this expression in the following form: expr1 != expr2, and we would ask Z3 to find at least one set of input arguments, for which expressions are not equal to each other:
+In fact, I can rewrite this expression in the following form: *expr1 != expr2*, and we would ask Z3 to find at least one set of input arguments, for which expressions are not equal to each other:
 
 ```lisp
 (declare-const arg1 (_ BitVec 64))
@@ -1446,7 +1462,7 @@ In fact, I can rewrite this expression in the following form: expr1 != expr2, an
 
 (assert
     (not
-         (=
+        (=
             (bvsub (bvsub (bvsub (bvneg arg1) #x0000000000000003) (bvneg arg1)) (bvsub (bvneg arg1) #x0000000000000003)
 ```
 
@@ -1454,8 +1470,8 @@ In fact, I can rewrite this expression in the following form: expr1 != expr2, an
 
 ```lisp
             arg1
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
@@ -1468,22 +1484,22 @@ Nevertheless, Z3 is not omnipotent. It fails to prove equivalence of the code wh
 (declare-const x (_ BitVec 64))
     (assert
         (forall ((x (_ BitVec 64)))
-              (=
+            (=
                 ((_ zero_extend 64) (bvudiv x (_ bv17
 ```
 
- `64)))`
+ `64`)))
 
 ```lisp
                 (bvlshr (bvmul ((_ zero_extend 64) x) #x0000000000000000f0f0f0f0f0f0f0f1)(_ bv68 128))
-              )
-         )
-     )
+            )
+        )
+    )
 (check-sat)
 (get-model)
 ```
 
-(bv17 is just 64-bit number 17, etc. “bv” stands for “bit vector”, as opposed to integer value.) Z3 works too long without any answer, and I had to interrupt it.
+(*bv17* is just 64-bit number 17, etc. “bv” stands for “bit vector”, as opposed to integer value.) Z3 works too long without any answer, and I had to interrupt it.
 
 As Z3 developers mentioned, such expressions are hard for Z3 so far: <https://github.com/Z3Prover/z3/issues/514>.
 
@@ -1497,7 +1513,7 @@ Matchers in both C++ and C versions doesn’t return any dictionary, but instead
 
 Here are two pieces of code from LLVM source code with couple of reducing rules:
 
-```
+```c
 // (X >> A) << A -> X
   Value *X;
   if (match(Op0, m_Exact(m_Shr(m_Value(X), m_Specific(Op1)))))
@@ -1506,7 +1522,7 @@ Here are two pieces of code from LLVM source code with couple of reducing rules:
 
 ( [lib/Analysis/InstructionSimplify.cpp](http://llvm.org/docs/doxygen/html/InstructionSimplify_8cpp_source.html) )
 
-```
+```c
 // (A | B) | C  and  A | (B | C)                  -> bswap ifpossible.
   // (A >> B) | (C << D)  and  (A << B) | (B >> C)  -> bswapif possible.
   if (match(Op0, m_Or(m_Value(), m_Value())) ||
@@ -1519,11 +1535,11 @@ Here are two pieces of code from LLVM source code with couple of reducing rules:
 
 ( <https://github.com/numba/llvm-mirror/blob/master/lib/Transforms/InstCombine/InstCombineAndOrXor.cpp> )
 
-As you can see, my matcher tries to mimic LLVM. What I call reduction is called folding in LLVM. Both terms are popular.
+As you can see, my matcher tries to mimic LLVM. What I call *reduction* is called *folding* in LLVM. Both terms are popular.
 
 I have also a blog post about LLVM obfuscator, in which LLVM matcher is mentioned: <https://yurichev.com/blog/llvm/>.
 
-Python version of toy decompiler uses strings in place where enumerate data type is used in C version (like OP_AND, OP_MUL, etc) and symbols used in Racket version[^6] (like ’OP_DIV, etc). This may be seen as inefficient, nevertheless, thanks to strings interning, only address of strings are compared in Python version, not strings as a whole. So strings in Python can be seen as possible replacement for LISP symbols.
+Python version of toy decompiler uses strings in place where enumerate data type is used in C version (like *OP_AND*, *OP_MUL*, etc) and symbols used in Racket version[^6] (like *’OP_DIV*, etc). This may be seen as inefficient, nevertheless, thanks to strings interning, only address of strings are compared in Python version, not strings as a whole. So strings in Python can be seen as possible replacement for LISP symbols.
 
 ### 16.7.1 Even simpler toy decompiler
 
@@ -1531,7 +1547,7 @@ Knowledge of LISP makes you understand all these things naturally, without signi
 
 So when MOV instruction copies value from one register to another, we just copy string. When arithmetical instruction occurred, we do string concatenation:
 
-```
+```c
 std::string registers[TOTAL];
 
 ...
@@ -1539,13 +1555,13 @@ std::string registers[TOTAL];
 // all 3 arguments are strings
 switch (ins, op1, op2)
 {
-     ...
+    ...
     case ADD:    registers[op1]="(" + registers[op1] + "+ " + registers[op2] + ")";
                  break;
-     ...
+    ...
     case MUL:    registers[op1]="(" + registers[op1] + "/ " + registers[op2] + ")";
                  break;
-     ...
+    ...
 }
 ```
 
@@ -1573,9 +1589,9 @@ The gap between toy decompiler and a commercial decompiler like Hex-Rays is stil
 
 There are several interesting open-source attempts to build decompiler. Both source code and theses are interesting study.
 
-- decomp by Jim Reuter[^11].
-- DCC by Cristina Cifuentes[^12]. It is interesting that this decompiler supports only one type (int). Maybe this is a reason why DCC decompiler produces source code with .B extension? Read more about B typeless language (C predecessor): <https://yurichev.com/blog/typeless/>.
-- Boomerang by Mike Van Emmerik, Trent Waddington et al[^13].
+- *decomp* by Jim Reuter[^11].
+- *DCC* by Cristina Cifuentes[^12]. It is interesting that this decompiler supports only one type (*int*). Maybe this is a reason why DCC decompiler produces source code with *.B* extension? Read more about B typeless language (C predecessor): <https://yurichev.com/blog/typeless/>.
+- *Boomerang* by Mike Van Emmerik, Trent Waddington et al[^13].
 
 As I’ve mentioned, LISP knowledge can help to understand this all much easier. Here is well-known micro-interpreter of LISP by Peter Norvig, also written in Python: <https://web.archive.org/web/20161116133448/http://www.norvig.com/lispy.html>, <https://web.archive.org/web/20160305172301/http://norvig.com/lispy2.html>.
 
@@ -1595,8 +1611,6 @@ Keep in mind—this decompiler is still at toy level, and it was tested only on 
 
 [^1]: Object-oriented programming
 [^2]: Abstract syntax tree
-[^3]: Taken from <https://docs.oracle.com/javase/specs/jvms/se6/html/Compiling.doc.html>
-[^4]: <http://www.hackersdelight.org/aha/aha.pdf>
 [^5]: <https://smt.st/current_tree/toy_decompiler/files/C>
 [^6]: Racket is Scheme (which is, in turn, LISP dialect) dialect. <https://smt.st/current_tree/toy_decompiler/files/Racket>
 [^7]: This regular expression string hasn’t been properly escaped, for the reason of easier readability and understanding.

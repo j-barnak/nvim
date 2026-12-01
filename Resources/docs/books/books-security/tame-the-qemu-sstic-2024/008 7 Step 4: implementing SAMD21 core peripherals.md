@@ -14,9 +14,9 @@ We are going to implement these controllers as part of our SAMD21 *MCU* in `hw/a
 
 We don’t need to implement the complete behavior of *SYSCTRL* as most of the startup code included in most firmwares only read registers and don’t really *interact* with the peripheral. If we configure the registers with the correct values in memory and allow the application to read and write into them, everything will work as expected.
 
-First, we declare the system controller registers offsets in a header file, based on the datasheet, in `include/hw/arm/samd21_mcu.h` (listing 28). We then add an array to hold the values of the system controller peripheral in our `SAMD21State` structure (listing 29) and initialize them in *samd21_realize()* with the defaults values except for the ready bits that we want to force, as the system is supposed to be fully initialized (listing 30).
+First, we declare the system controller registers offsets in a header file, based on the datasheet, in `include/hw/arm/samd21_mcu.h` (listing [28](#listing-28)). We then add an array to hold the values of the system controller peripheral in our `SAMD21State` structure (listing [29](#listing-29)) and initialize them in *samd21_realize()* with the defaults values except for the ready bits that we want to force, as the system is supposed to be fully initialized (listing [30](#listing-30)).
 
-Eventually, we tell QEMU to call some special callbacks on every read or write operation performed on the SAMD21 system controller’s memory-mapped registers by defining a `MemoryRegionOps` structure as shown in listing 31. This structure references two callback functions: *sysctrl_read()* that controls any read operation performed on the memory region and *sysctrl_write()* that handles any write operation performed on any MMIO register. Since we don’t need to fully emulate the *SYSCTRL* peripheral, we simply have to keep track of the registers value (listing 32). Eventually, we update our *samd21_realize()* function to initialize our SYSCTRL peripheral memory and its associated read/write handlers (listing 33).
+Eventually, we tell QEMU to call some special callbacks on every read or write operation performed on the SAMD21 system controller’s memory-mapped registers by defining a `MemoryRegionOps` structure as shown in listing [31](#listing-31). This structure references two callback functions: *sysctrl_read()* that controls any read operation performed on the memory region and *sysctrl_write()* that handles any write operation performed on any MMIO register. Since we don’t need to fully emulate the *SYSCTRL* peripheral, we simply have to keep track of the registers value (listing [32](#listing-32)). Eventually, we update our *samd21_realize()* function to initialize our SYSCTRL peripheral memory and its associated read/write handlers (listing [33](#listing-33)).
 
 ```c
 /* Define SYSCTRL registers offsets. */
@@ -159,7 +159,7 @@ static const MemoryRegionOps clock_ops = {
 
 Adding the SAMD21 generic clock controller is very similar to what we did with the system controller, as most of the application bootstrap code only performs only read operations. The implementation follows the same scheme: we first define the registers offsets, create a structure in our microcontroller state structure to store the registers in memory and tell QEMU to map every read-/write operation to this structure.
 
-We define a new `MemoryRegionOps` structure for this peripheral (listing 34), and define the corresponding memory region in our *samd21_init()* function (listing 35).
+We define a new `MemoryRegionOps` structure for this peripheral (listing [34](#listing-34)), and define the corresponding memory region in our *samd21_init()* function (listing [35](#listing-35)).
 
 ```c
 /*
@@ -192,12 +192,11 @@ SAMD21_IOMEM_SIZE);
 
 ## 7.3 Power manager
 
-SAMD21’s power manager initialization is handled very easily by the official application bootstrap code, as shown in the disassembled code extracted from a test firmware we built with Microchip’s *MPLabX* integrated development environment (fig. 7).
+SAMD21’s power manager initialization is handled very easily by the official application bootstrap code, as shown in the disassembled code extracted from a test firmware we built with Microchip’s *MPLabX* integrated development environment (fig. [7](#fig-7)).
 
-Defining a memory region at the expected base address initialized with zeroes is strictly enough to get the application code started. We do not need any read/write memory handlers to handle this peripheral, so we use it as an excuse to add a wide memory region to handle any unimplemented peripherals (listing 36). We use QEMU *create_unimplemented_device()* function to create a default memory region starting at address `SAMD21_IOMEM_BASE` (0x40000000) with a size of `SAMD21_IOMEM_SIZE` (0x02010000).
+Defining a memory region at the expected base address initialized with zeroes is strictly enough to get the application code started. We do not need any read/write memory handlers to handle this peripheral, so we use it as an excuse to add a wide memory region to handle any unimplemented peripherals (listing [36](#listing-36)). We use QEMU *create_unimplemented_device()* function to create a default memory region starting at address `SAMD21_IOMEM_BASE` (0x40000000) with a size of `SAMD21_IOMEM_SIZE` (0x02010000).
 
 ![Fig. 7](media/tame-the-qemu-sstic-2024-p038-79-93.png)
-
 *Fig. 7.* *Microchip MPLabX* bootstrap code for SAMD21 Power Manager controller
 
 The previously implemented *GCLK* core peripheral could also have been supported by this default memory region, but we may need to react to some read or write operations in the future if we want or need to support multiple clock sources (but for now our simple solution is enough to do the job).
@@ -205,5 +204,4 @@ The previously implemented *GCLK* core peripheral could also have been supported
 We now have implemented our core peripherals. Fig **??** shows our progression in our journey to support this SAMD21 MCU.
 
 ![Fig. 8](media/tame-the-qemu-sstic-2024-p039-227-147.png)
-
 *Fig. 8.* SAMD21 MCU overview, core peripherals done

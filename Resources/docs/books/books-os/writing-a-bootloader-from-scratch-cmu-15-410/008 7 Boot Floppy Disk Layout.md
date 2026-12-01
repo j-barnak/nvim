@@ -21,7 +21,7 @@ Your bootloader may assume that all boot floppies are 1.44 MB double-sided disks
 
 Here is a helpful illustration of the layout (there are also unused cylinders at the end (center) of the disk that are not represented):
 
-![Figure](media/writing-a-bootloader-from-scratch-cmu-15-410-p014-418-57.png)
+![Figure](media/writing-a-bootloader-from-scratch-cmu-15-410-p014-415-57.png)
 
 Due to this layout, the maximum size of boot0 is 512 bytes. The maximum size of boot1 is 8.5 kB, and the maximum size of the kernel is 576 kB. boot0 should load the entirety of the maximum amount of boot1, and boot1 should preload the entirety of the maximum amount of the kernel. If your boot1 is (< 8.5 kB) or if your kernel is (< 576 kB) some garbage sectors will also be loaded, but this simplifies boot0 and boot1 dramatically.
 

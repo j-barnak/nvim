@@ -4,17 +4,15 @@
 
 Suppose, you are making a rotary encoder. This is a device that can signal its angle in some form, like:
 
-![Figure 7.1: Rotary encoder](media/sat-smt-by-example-p206-362-206.jpg)
-
-*Figure 7.1: Rotary encoder*
+![Figure 7.1](media/sat-smt-by-example-p206-362-206.jpg)
+*Figure 7.1:* Rotary encoder
 
 ( The image has been taken from Wikipedia: <https://en.wikipedia.org/wiki/Gray_code> ) Click on [bigger image](https://smt.st/current_tree/gray_code/SMT/Gray_code_rotary_encoder_13-track_opened.jpg).
 
 This is a rotary (shaft) encoder: <https://en.wikipedia.org/wiki/Rotary_encoder>.
 
-![Figure 7.2: Cropped and photoshopped version](media/sat-smt-by-example-p207-192-120.png)
-
-*Figure 7.2: Cropped and photoshopped version*
+![Figure 7.2](media/sat-smt-by-example-p207-192-120.png)
+*Figure 7.2:* Cropped and photoshopped version
 
 ( Source: <http://homepages.dordt.edu/~ddeboer//S10/304/c_at_d/304S10_RC_TRK.HTM> ) Click on [bigger one](https://smt.st/current_tree/gray_code/SMT/Rotary_Encoder_track_detail.jpg).
 
@@ -92,9 +90,8 @@ stat (bit number: count of changes):  {0: 4, 1: 4, 2: 4,
 
 ### 7.1.1 Duke Nukem 3D from 1990s
 
-![Figure 7.3: Duke Nukem 3D](media/sat-smt-by-example-p209-380-120.jpg)
-
-*Figure 7.3: Duke Nukem 3D*
+![Figure 7.3](media/sat-smt-by-example-p209-380-120.jpg)
+*Figure 7.3:* Duke Nukem 3D
 
 Another application of Gray code:
 
@@ -148,9 +145,9 @@ Obviously, using our solution, you can minimize all movements in this ancient vi
 
 ## 7.2 Gray code in MaxSAT
 
-This is remake of gray code generator for Z3 (7.1).
+This is remake of gray code generator for Z3 ([7.1](#section-7.1)).
 
-Here is also ch[] table, but we add soft clauses for it here. The goal is to make as many False’s in ch[] table, as possible.
+Here is also *ch[]* table, but we add soft clauses for it here. The goal is to make as many *False*’s in *ch[]* table, as possible.
 
 <https://smt.st/current_tree/gray_code/MaxSAT/gray_MaxSAT.py> So it does, for 5-bit Gray code:
 
@@ -172,12 +169,12 @@ code table:
 * **
 *  *
 *
-*    *
+*   *
 * * *
 * *
   *
   * *
-     *
+    *
 
    *
    **
@@ -234,13 +231,13 @@ code table:
  **
   *
 
-      *
+     *
    * *
  * * *
- *    *
+ *   *
  *
  *  *
-     *
+    *
    **
  * **
  * ***
@@ -253,13 +250,13 @@ code table:
 **  *
 **
 *
-*     *
+*    *
 *  * *
 ** * *
-**    *
+**   *
 **  **
  *  **
-     **
+    **
 stat (bit number: number of changes):
 {5: 10, 3: 14, 4: 8, 0: 10, 2: 6, 1: 16}
 ```
@@ -268,7 +265,7 @@ stat (bit number: number of changes):
 
 - Martin Gardner – Knotted Doughnuts and Other Mathematical Entertainments, page 22.
 - Donald Knuth – TAOCP, pre-fascile 2a[^1].
-- Jörg Arndt – Matters Computational[^2], 1.16, Gray code and parity.
+- Jörg Arndt – Matters Computational[^2], 1.16, *Gray code and parity*.
 
 [^1]: <https://yurichev.com/mirrors/Donald%20Knuth/TAOCP%202a%207.2.1.1/fasc2a.pdf>
 [^2]: <https://www.jjj.de/fxt/fxtbook.pdf>

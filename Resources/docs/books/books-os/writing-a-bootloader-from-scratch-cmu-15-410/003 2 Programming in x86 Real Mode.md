@@ -18,7 +18,7 @@ While 32-bit register & immediate operands are allowed in real mode, 32-bit memo
 
 The 8086 processor was designed to support a 20-bit (1 MB, 1 megabyte) address space. Since the 8086 consists of only 16-bit registers, all memory accesses support only 16-bit operands. Thus, real mode uses segmentation in order to address the entire 20-bit address space.
 
-Segmentation in real mode is quite unlike segmentation is protected mode. In real mode, the segment registers contain a segment base address that is shifted left by 4 bits and added to a 16-bit offset to form a 20-bit linear (and physical) address. This is perhaps best explained by example:
+Segmentation in real mode is quite unlike segmentation is protected mode. In real mode, the segment registers contain a segment base address that is shifted left by 4 bits and *added to* a 16-bit offset to form a 20-bit linear (and physical) address. This is perhaps best explained by example:
 
 ```
 movw    $0x1234, %ax
@@ -67,5 +67,5 @@ Bootloader & kernel physical memory map.
 
 In protected mode, interrupts are identified by interrupt gate & task gate entries in an Interrupt Descriptor Table (IDT). In real mode, an Interrupt Vector Table (IVT) is used instead of the IDT. The IVT serves the same purpose as the IDT, but it uses a different format. As you will not be writing interrupt handlers for this project (they are already installed by the BIOS) it is not necessary to know the details of the IVT. However, you should be aware that the table is located at address 0x0 in memory. Thus, the first 1.25 kB of memory should be considered as reserved and not used by your bootloader.
 
-[^1]: Actually, the first 64 kB of high memory is also addressable in real mode due to real mode’s odd segmentation mechanism. This fact lead to an incompatibility with the original IBM PC which resulted in the A20 gate hack (see Section 6.6).
+[^1]: Actually, the first 64 kB of high memory is also addressable in real mode due to real mode’s odd segmentation mechanism. This fact lead to an incompatibility with the original IBM PC which resulted in the A20 gate hack (see Section [6.6](007%206%20Bootloader%3A%20Details.md#section-6.6)).
 [^2]: “640k ought to be enough for anybody”—Bill Gates, 1981.

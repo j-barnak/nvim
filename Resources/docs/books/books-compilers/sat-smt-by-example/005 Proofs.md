@@ -1,6 +1,6 @@
 # Proofs
 
-SAT/SMT solvers can’t prove correctness of something, or if the model behaves as the author wanted.
+SAT/SMT solvers can’t prove *correctness* of something, or if the model behaves as the author wanted.
 
 However, it can prove equivalence of two expressions or models.
 
@@ -8,11 +8,11 @@ However, it can prove equivalence of two expressions or models.
 
 (The test was first published in my blog at April 2015: <http://blog.yurichev.com/node/86>).
 
-There is a “A Hacker’s Assistant” program[^1] (Aha!) written by Henry Warren, who is also the author of the great “Hacker’s Delight” book.
+There is a “A Hacker’s Assistant” program[^1] (*Aha!*) written by Henry Warren, who is also the author of the great “Hacker’s Delight” book.
 
-The Aha! program is essentially superoptimizer[^2], which blindly brute-force a list of some generic RISC CPU instructions to achieve shortest possible (and jumpless or branch-free) CPU code sequence for desired operation. For example, Aha! can find jumpless version of abs() function easily.
+The *Aha!* program is essentially *superoptimizer*[^2], which blindly brute-force a list of some generic RISC CPU instructions to achieve shortest possible (and jumpless or branch-free) CPU code sequence for desired operation. For example, *Aha!* can find jumpless version of abs() function easily.
 
-Compiler developers use superoptimization to find shortest possible (and/or jumpless) code, but I tried to do otherwise—to find longest code for some primitive operation. I tried Aha! to find equivalent of basic XOR operation without usage of the actual XOR instruction, and the most bizarre example Aha! gave is:
+Compiler developers use superoptimization to find shortest possible (and/or jumpless) code, but I tried to do otherwise—to find longest code for some primitive operation. I tried *Aha!* to find equivalent of basic XOR operation without usage of the actual XOR instruction, and the most bizarre example *Aha!* gave is:
 
 ```
 Found a 4-operation program:
@@ -23,11 +23,11 @@ Found a 4-operation program:
    Expr: (((y & x)*-2) + (y + x))
 ```
 
-And it’s hard to say, why/where we can use it, maybe for obfuscation, I’m not sure. I would call this suboptimization (as opposed to superoptimization). Or maybe superdeoptimization.
+And it’s hard to say, why/where we can use it, maybe for obfuscation, I’m not sure. I would call this *suboptimization* (as opposed to *superoptimization*). Or maybe *superdeoptimization*.
 
-But my another question was also, is it possible to prove that this is correct formula at all? The Aha! checking some input/output values against XOR operation, but of course, not all the possible values. It is 32-bit code, so it may take very long time to try all possible 32-bit inputs to test it.
+But my another question was also, is it possible to prove that this is correct formula at all? The *Aha!* checking some input/output values against XOR operation, but of course, not all the possible values. It is 32-bit code, so it may take very long time to try all possible 32-bit inputs to test it.
 
-We can try Z3 theorem prover for the job. It’s called prover, after all. So I wrote this:
+We can try Z3 theorem prover for the job. It’s called *prover*, after all. So I wrote this:
 
 ```python
 #!/usr/bin/python
@@ -42,7 +42,7 @@ s.add(((y & x)*0xFFFFFFFE) + (y + x)!=output)
 print s.check()
 ```
 
-In plain English language, this means “are there any case for x and y where x⊕y doesn’t equals to ((y&x)∗−2)+(y +x)?” …and Z3 prints “unsat”, meaning, it can’t find any counterexample to the equation. So this Aha! result is proved to be working just like XOR operation.
+In plain English language, this means “are there any case for x and y where x⊕y doesn’t equals to ((y&x)∗−2)+(y +x)?” …and Z3 prints “unsat”, meaning, it can’t find any counterexample to the equation. So this *Aha!* result is proved to be working just like XOR operation.
 
 Oh, I also tried to extend the formula to 64 bit:
 
@@ -74,7 +74,7 @@ s.add(((y & x)*0xFFFFFFFFFFFFFFFE) + (y + x)!=output)
 print s.check()
 ```
 
-Now it says “unsat”, so the formula given by Aha! works for 64-bit code as well.
+Now it says “unsat”, so the formula given by *Aha!* works for 64-bit code as well.
 
 ## 4.1.1 In SMT-LIB form
 
@@ -100,13 +100,13 @@ Here is how to define it in SMT-LIB way:
 (declare-const y (_ BitVec 64))
 (assert
     (not
-         (=
+        (=
             (bvsub
                 (bvadd x y)
                 (bvshl (bvand x y) (_ bv1 64)))
             (bvxor x y)
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
@@ -124,10 +124,10 @@ Z3 supports universal quantifier `exists`, which is true if at least one set of 
             (bvsub
                 (bvadd x y)
                 (bvshl (bvand x y) (_ bv1 64))
-              )
+            )
             (bvxor x y)
-         ))
-     )
+        ))
+    )
 )
 (check-sat)
 ```
@@ -143,14 +143,14 @@ Z3 also supports universal quantifier `forall`, which is true if the equation is
 (declare-const y (_ BitVec 64))
 (assert
     (forall ((x (_ BitVec 64)) (y (_ BitVec 64)))
-         (=
+        (=
             (bvsub
                 (bvadd x y)
                 (bvshl (bvand x y) (_ bv1 64))
-              )
+            )
             (bvxor x y)
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
@@ -161,7 +161,7 @@ Mathematically speaking: ∀n∈N (x ⊕ y = (x + y − ((x&y) << 1)))[^3]
 
 ## 4.1.3 How the expression works
 
-First of all, binary addition can be viewed as binary XORing with carrying (2.3.2). Here is an example: let’s add 2 (10b) and 2 (10b). XORing these two values resulting 0, but there is a carry generated during addition of two second bits. That carry bit is propagated further and settles at the place of the 3rd bit: 100b. 4 (100b) is hence a final result of addition.
+First of all, binary addition can be viewed as binary XORing with carrying ([2.3.2](003%20Basics.md#section-2.3.2)). Here is an example: let’s add 2 (10b) and 2 (10b). XORing these two values resulting 0, but there is a carry generated during addition of two second bits. That carry bit is propagated further and settles at the place of the 3rd bit: 100b. 4 (100b) is hence a final result of addition.
 
 If the carry bits are not generated during addition, the addition operation is merely XORing. For example, let’s add 1 (1b) and 2 (10b). 1 + 2 equals to 3, but 1 ⊕ 2 is also 3.
 
@@ -239,7 +239,7 @@ But the whole thing can be rewritten: x ⊕ y = x + y − (x&y) << 1. And subtra
 def BV_NEG(self, x):
     # invert all bits
     tmp=self.BV_NOT(x)
-     # add 1
+    # add 1
     one=self.alloc_BV(len(tmp))
 self.fix_BV(one,n_to_BV(1, len(tmp)))
 return self.adder(tmp, one)[0]
@@ -288,11 +288,11 @@ The source code: <https://smt.st/current_tree/proofs/XOR_SAT/XOR_SAT.py>.
 
 ## 4.3 Dietz’s formula
 
-One of the impressive examples of Aha! work is finding of Dietz’s formula[^4], which is the code of computing average number of two numbers without overflow (which is important if you want to find average number of numbers like 0xFFFFFF00 and so on, using 32-bit registers).
+One of the impressive examples of *Aha!* work is finding of Dietz’s formula[^4], which is the code of computing average number of two numbers without overflow (which is important if you want to find average number of numbers like 0xFFFFFF00 and so on, using 32-bit registers).
 
 Taking this in input:
 
-```
+```c
 int userfun(int x, int y) {     // To find Dietz's formula for
                                  // the floor-average of two
                                 // unsigned integers.
@@ -305,7 +305,7 @@ int userfun(int x, int y) {     // To find Dietz's formula for
 }
 ```
 
-…the Aha! gives this:
+…the *Aha!* gives this:
 
 ```
 Found a 4-operation program:
@@ -329,19 +329,19 @@ One important thing is that we can’t operate on 64-bit values on right side, b
 (declare-const y (_ BitVec 64))
 (assert
     (forall ((x (_ BitVec 64)) (y (_ BitVec 64)))
-         (=
+        (=
             ((_ zero_extend 1)
                 (bvadd
                         (bvand x y)
                         (bvlshr (bvxor x y) (_ bv1 64))
-                  )
-              )
+                )
+            )
             (bvlshr
                 (bvadd ((_ zero_extend 1) x) ((_zero_extend 1) y))
                 (_ bv1 65)
-              )
-         )
-     )
+            )
+        )
+    )
 )
 (check-sat)
 ```
@@ -360,26 +360,26 @@ As in previous example about XOR equivalent, `(not (= ... ))` and `exists` can a
 
 This is well-known XOR swap algorithm (which don’t use additional variable). How it works?
 
-```
- 1  #!/usr/bin/env python3
- 2
- 3  from z3 import *
- 4
- 5  init_X, init_Y=BitVecs('init_X init_Y', 32)
- 6
- 7  X, Y=init_X, init_Y
- 8
- 9  X=X^Y
-10  Y=Y^X
-11  X=X^Y
-12
-13  print ("X=", X)
-14  print ("Y=", Y)
-15
-16  s=Solver()
-17
-18  s.add(init_X^init_Y != X^Y)
-19  print (s.check())
+```python
+#!/usr/bin/env python3
+
+from z3 import *
+
+init_X, init_Y=BitVecs('init_X init_Y', 32)
+
+X, Y=init_X, init_Y
+
+X=X^Y
+Y=Y^X
+X=X^Y
+
+print ("X=", X)
+print ("Y=", Y)
+
+s=Solver()
+
+s.add(init_X^init_Y != X^Y)
+print (s.check())
 ```
 
 Now we see a final states of X/Y variables:
@@ -390,14 +390,16 @@ Y= init_Y ^ init_X ^ init_Y
 unsat
 ```
 
-Z3 gave ”unsat”, meaning, it can’t find any counterexample to the last equation (line 18). Hence, the equation is correct and so is the whole algorithm. However, these expressions are simple enough to simplify them, using Z3’s simplify facility:
+Z3 gave ”unsat”, meaning, it can’t find any counterexample to the last equation (line 18). Hence, the equation is correct and so is the whole algorithm.
 
-```
-1  #!/usr/bin/env python3
-2
-3  from z3 import *
-4
-5  init_X, init_Y=BitVecs('init_X init_Y', 32)
+However, these expressions are simple enough to simplify them, using Z3’s simplify facility:
+
+```python
+#!/usr/bin/env python3
+
+from z3 import *
+
+init_X, init_Y=BitVecs('init_X init_Y', 32)
  7  X, Y=init_X, init_Y
  8
  9  X=X^Y
@@ -539,7 +541,7 @@ print (simplify(x < y + x + 2))
 print (simplify(And(x + 1 >= 3, x**2 + x**2 + y**2 + 2>= 5)))
 ```
 
-*Listing 4.1: The result*
+*Listing 4.1:* The result
 
 ```
 3 + 3*x + y
@@ -557,7 +559,7 @@ I’ve added to my RE4B book about Wolfram Mathematica capabilities to minimize 
 
 Today I stumbled upon this Hex-Rays output:
 
-```
+```c
 if ( ( x != 7 || y!=0 ) && (x < 6 || x > 7) )
 {
          ...
@@ -566,9 +568,9 @@ if ( ( x != 7 || y!=0 ) && (x < 6 || x > 7) )
 
 Both Mathematica and Z3 (using “simplify” command) can’t make it shorter, but I’ve got that gut feeling there is something redundant.
 
-Let’s take a look at the right part of the expression. If x must be less than 6 OR greater than 7, then it can hold any value except 6 AND 7, right? So I can rewrite this manually:
+Let’s take a look at the right part of the expression. If x must be less than 6 *OR* greater than 7, then it can hold any value except 6 *AND* 7, right? So I can rewrite this manually:
 
-```
+```c
 if ( ( x != 7 || y!=0 ) && x != 6 && x != 7) )
 {
          ...
@@ -617,16 +619,16 @@ Yes, using both Mathematica and Z3 is overkill, and this is basic boolean algebr
 
 This is quite popular function. Unfortunately, such a hackish code is error-prone, an unnoticed typo can easily creep in.
 
-```
+```c
 #define __constant_bitrev32(x)    \
-({                                     \
-    u32 _x = x;                   \
+({                                 \
+    u32 _x = x;                    \
     _x = (_x >> 16) | (_x << 16); \
     _x = ((_x & (u32)0xFF00FF00UL) >> 8) | ((_x & (u32)0x00FF00FFUL) << 8); \
     _x = ((_x & (u32)0xF0F0F0F0UL) >> 4) | ((_x & (u32)0x0F0F0F0FUL) << 4); \
     _x = ((_x & (u32)0xCCCCCCCCUL) >> 2) | ((_x & (u32)0x33333333UL) << 2); \
     _x = ((_x & (u32)0xAAAAAAAAUL) >> 1) | ((_x & (u32)0x55555555UL) << 1); \
-    _x;                                                         \
+    _x;                                                            \
 })
 ```
 
@@ -729,7 +731,7 @@ def bitrev64_unoptimized(x):
     return (bitrev32(x & 0xffffffff) << 32) | bitrev32(x >>
 ```
 
- `32)`
+ `32`)
 
 ```python
 s=MK85(verbose=0)
@@ -773,9 +775,8 @@ Its popularity is probably related to the fact they can be parallelized easily. 
 
 There is small 4-input 5-comparator sorting network I took from the <https://bertdobbelaere.github.io/sorting_networks.html> website:
 
-![Figure 4.1: Small 4-input sorting network](media/sat-smt-by-example-p119-613-240.png)
-
-*Figure 4.1: Small 4-input sorting network*
+![Figure 4.1](media/sat-smt-by-example-p119-613-240.png)
+*Figure 4.1:* Small 4-input sorting network
 
 This is combinatorial circuit, each connection is a comparator+swapper, it swaps if one of input values is bigger and passes output to the next level.
 
@@ -901,13 +902,12 @@ However, bruteforce is easy too: finding all permutations of [1,2,3,4] range is 
 
 Now something serious, from the same source:
 
-![Figure 4.2: 32-input sorting network, 185 comparators](media/sat-smt-by-example-p122-383-120.png)
-
-*Figure 4.2: 32-input sorting network, 185 comparators*
+![Figure 4.2](media/sat-smt-by-example-p122-383-120.png)
+*Figure 4.2:* 32-input sorting network, 185 comparators
 
 <https://smt.st/current_tree/proofs/sorting_network/32.py> Proving it takes 20m on Intel(R) Core(TM) i7-2760QM CPU @ 2.40GHz Bruteforce is infeasible, 32! ≈ 2.63 ⋅ 10^35.
 
-Another example in this book related to sorting networks: cracking minesweeper with it (3.10.5).
+Another example in this book related to sorting networks: cracking minesweeper with it ([3.10.5](004%20Equations.md#section-3.10.5)).
 
 ## 4.9 ITE example
 
@@ -964,7 +964,7 @@ Prove that branchless abs() function from the Henry Warren 2ed, ”2-4 Absolute 
 (assert (= result1 (ite (bvslt x #x00000000) (bvneg x) x
 ```
 
- `)))`
+ `)`))
 
 ```lisp
 ; from Henry Warren book.
@@ -1010,23 +1010,23 @@ Prove that branchless abs() function from the Henry Warren 2ed, ”2-4 Absolute 
 ; y ^ ((x ^ y) & -(x < y)); // min(x, y)
 (assert (= min2
     (bvxor
-         y
+        y
         (bvand
             (bvxor x y)
             (bvneg (ite (bvult x y) #x00000001 #x00000000))
-         )
-     )
+        )
+    )
 ))
 
 ; x ^ ((x ^ y) & -(x < y)); // max(x, y)
 (assert (= max2
     (bvxor
-         x
+        x
         (bvand
             (bvxor x y)
             (bvneg (ite (bvult x y) #x00000001 #x00000000))
-         )
-     )
+        )
+    )
 ))
 
 ; find any set of variables
@@ -1062,23 +1062,23 @@ Prove that branchless abs() function from the Henry Warren 2ed, ”2-4 Absolute 
 ; y ^ ((x ^ y) & -(x < y)); // min(x, y)
 (assert (= min2
     (bvxor
-         y
+        y
         (bvand
             (bvxor x y)
             (bvneg (ite (bvslt x y) #x00000001 #x00000000))
-         )
-     )
+        )
+    )
 ))
 
 ; x ^ ((x ^ y) & -(x < y)); // max(x, y)
 (assert (= max2
     (bvxor
-         x
+        x
         (bvand
             (bvxor x y)
             (bvneg (ite (bvslt x y) #x00000001 #x00000000))
-         )
-     )
+        )
+    )
 ))
 
 ; find any set of variables
@@ -1096,7 +1096,7 @@ Prove that branchless abs() function from the Henry Warren 2ed, ”2-4 Absolute 
 
 ... which is:
 
-```
+```c
 #define haszero(v) (((v) - 0x01010101UL) & ∼(v) & 0x80808080UL)
 ```
 
@@ -1121,7 +1121,7 @@ The expression returns zero if there are no zero bytes in 32-bit word, or nonzer
 (declare-fun HasZeroByte () Bool)
 
 (assert (= HasZeroByte
-     (or
+    (or
         (= (bvand v #xff000000) #x00000000)
         (= (bvand v #x00ff0000) #x00000000)
         (= (bvand v #x0000ff00) #x00000000)
@@ -1163,7 +1163,7 @@ Prove that `((x+0x80000000) >>u n) - (0x80000000 >>u n)` works like arithmetical
     (bvsub
         (bvlshr (bvadd x #x80000000) n)
         (bvlshr #x80000000 n)
-     )
+    )
 ))
 
 (assert (distinct result1 result2))
@@ -1178,12 +1178,17 @@ I’ve found couple problems in [James L. Hein – Discrete Structures, Logic, a
 
 Find numbers x and y such that floor(x + y) != floor(x) + floor(y) and ceiling(x + y) != ceiling(x) + ceiling(y).
 
-I can emulate real numbers using fixed point arithmetic over bitvectors. In a 16-bit variable, high 8-bit part will be integer part and low 8-bit part is fractional part. This is also called Q8.8[^8].
+I can emulate real numbers using fixed point arithmetic over bitvectors. In a 16-bit variable, high 8-bit part will be integer part and low 8-bit part is fractional part. This is also called Q8.8 ^8.
 
-floor() function is simple — just zero fractional part (low 8 bits). ceiling() function — if something is present in fractional part (low 8 bits), increment high 8 bits.
+floor() function is simple — just zero fractional part (low 8 bits). ceiling() function — if *something* is present in fractional part (low 8 bits), increment high 8 bits.
 
 ```python
 #!/usr/bin/env python3
+```
+
+^8<https://en.wikipedia.org/wiki/Fixed-point_arithmetic> Let’s check this in Wolfram Mathematica: The second problem: The next problem (unsat for all).
+
+```python
 from z3 import *
 
 # Find numbers x and y such that
@@ -1212,7 +1217,7 @@ print ("x=0x%04x or %f" % (_x, float(_x)/0x100))
 print ("y=0x%04x or %f" % (_y, float(_y)/0x100))
 ```
 
-*Listing 4.2: Output*
+*Listing 4.2:* Output
 
 ```
 sat
@@ -1220,9 +1225,7 @@ x=0x03e0 or 3.875000
 y=0x3f20 or 63.125000
 ```
 
-Let’s check this in Wolfram Mathematica:
-
-*Listing 4.3: Output of Wolfram Mathematica*
+*Listing 4.3:* Output of Wolfram Mathematica
 
 ```
 In[]:= x = 3.875;
@@ -1235,8 +1238,6 @@ Out[]= {67, 66}
 In[]:= {Ceiling[x + y], Ceiling[x] + Ceiling[y]}
 Out[]= {67, 68}
 ```
-
-The second problem:
 
 ```python
 #!/usr/bin/env python3
@@ -1268,21 +1269,19 @@ _x=m[x].as_long()
 print ("x=0x%04x or %f" % (_x, float(_x)/0x100))
 ```
 
-*Listing 4.4: Output for (a)*
+*Listing 4.4:* Output for (a)
 
 ```
 sat
 x=0x4000 or 64.000000
 ```
 
-*Listing 4.5: Output for (b)*
+*Listing 4.5:* Output for (b)
 
 ```
 sat
 x=0x0000 or 0.000000
 ```
-
-The next problem (unsat for all).
 
 IFF[^9] is just ”==” in Z3, so to find counterexample (if any), we just use ”!=”.
 
@@ -1365,7 +1364,7 @@ print (s.check())
 
 ... while reading the “Beautiful Code” book, the 5th chapter (“... Lessons from Designing XML Verifiers”) by Elliotte Rusty Harold, I’ve found this piece of code (it’s like isdigit() for Unicode):
 
-```
+```c
 bool isXMLDigit(unsigned int c)
 {
     if (c >= 0x0030 && c <= 0x0039) return true; // ASCII
@@ -1395,7 +1394,7 @@ bool isXMLDigit(unsigned int c)
 
 ... which was then optimized by the author:
 
-```
+```c
 bool isXMLDigit_optimized(unsigned int c)
 {
     if (c < 0x0030) return false; if (c <= 0x0039) return true;
@@ -1434,7 +1433,7 @@ void check(unsigned int c)
 };
 ```
 
-And asking CBMC to find such an input so that assert() would stop:
+And asking CBMC to find such an input so that *assert()* would stop:
 
 ```console
 $ cbmc --trace --function check isXMLdigit.c
@@ -1486,7 +1485,7 @@ But I also wanted to know if I can convert all this into propositional logic for
 
 I would add two types of boolean variables. ”c”-variables for conditions. ”p”- variables are like ”points”. Each ”point” is true if execution flow reaches this point for the corresponding input.
 
-```
+```c
 bool isXMLDigit(unsigned int c)
 {
 /*p1.1*/ if (/*c1*/ c>=0x0030 && c<=0x0039) /*p1.2*/ return true;/*p1.3*/
@@ -1531,7 +1530,7 @@ Here is how I model this using SMT-LIB 2.0 LISPy language:
 f1_p10_2 f1_p11_2 f1_p12_2 f1_p13_2 f1_p14_2 f1_p15_2)))
 ```
 
-Yes, Z3Py could be used, but I chose not to contaminate it by Python syntax yet, to get a clearer representation of propositional logic equation.
+Yes, Z3Py could be used, but I chose not to *contaminate* it by Python syntax yet, to get a clearer representation of propositional logic equation.
 
 The optimized version of the function is a bit more complex:
 
@@ -1582,10 +1581,9 @@ You see, you can enumerate all 16-bit inputs effortlessly. Yes, but this is a si
 
 [^1]: <http://www.hackersdelight.org/>
 [^2]: <http://en.wikipedia.org/wiki/Superoptimization>
-[^3]: ∀ means equation must be true for all possible values, which are chosen from natural numbers (N).
+[^3]: ∀ means *equation must be true for all possible values*, which are chosen from natural numbers (N).
 [^4]: <http://aggregate.org/MAGIC/#Average%20of%20Integers>
 [^5]: For those who interesting how it works, its mechanics is closely related to the weird XOR alternative we just saw. That’s why I placed these two pieces of text one after another.
 [^6]: <https://reference.wolfram.com/language/ref/BooleanMinimize.html>
 [^7]: <https://beginners.re/>: Ctrl-f: “Hex-Rays”
-[^8]: <https://en.wikipedia.org/wiki/Fixed-point_arithmetic>
 [^9]: If and only if: ⇐⇒

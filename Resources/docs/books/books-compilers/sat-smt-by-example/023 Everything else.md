@@ -4,7 +4,7 @@
 
 It’s a bit frustrating to get a depressing ’UNSAT’ message from a SAT solver, and nothing else. What can you do for diagnostics? What can you do to fix your SAT instance? What can you do to unclog your (overconstrained) instance?
 
-In some other place of this book, I used UNSAT core generation in Z3 to get a list of conflicting cells in spreadsheet 3.11.2. Here I’ll see what can be done for a SAT instance.
+In some other place of this book, I used UNSAT core generation in Z3 to get a list of conflicting cells in spreadsheet [3.11.2](004%20Equations.md#section-3.11.2). Here I’ll see what can be done for a SAT instance.
 
 I’ll use this problem from D.Knuth’s TAOCP 7.1.1[^1]:
 
@@ -85,16 +85,16 @@ This is a list of clauses. If all of them are removed from your instances, it wi
 ```
 -2 -7 0 # 2     -u -z
 2 7 0    # 4      u z
--670 #5  -yz
-1-50 #6  t-x
+-6 7 0  # 5      -y z
+1 -5 0  # 6      t -x
 -1 -7 0 # 9     -t -z
 -3 6 0  # 10    -v y
 -2 3 0  # 15    -u v
 ```
 
-These are indeed clauses with variables that are in the vicious cycle[^3] according to D.Knuth.
+These are indeed clauses with variables that are in the vicious cycle^3 according to D.Knuth.
 
-Note that the MUS is not the smallest possible (sub)set, but just a set that you can use for diagnostics. Minimal in MUS means that is cannot be reduced in its form. However, smallest MUSes are still possible to exist, but PicoMUS isn’t guaranteed to find a smallest MUS.
+Note that the MUS is not the smallest possible (sub)set, but just a set that you can use for diagnostics. *Minimal* in MUS means that is cannot be reduced in its form. However, smallest MUSes are still possible to exist, but PicoMUS isn’t guaranteed to find a smallest MUS.
 
 Now there is another tool in Picosat: PicoMCS, that extracts MCS[^4]. What can it say?
 
@@ -110,7 +110,7 @@ v 8 4 0
 v 9 0
 ```
 
-Each line in list is a list of clauses. If a list of clauses is removed from your instances, it transforms from UNSAT to SAT. Indeed, 10th clause is an element of vicious cycle. And so is 15th, etc. But 14th clause is not. But removing it from the instance will solve the problem. Also, if 8th and 4th clauses are both to be removed from the instance, it will be SAT, but not one-by-one.
+Each line in list is a list of clauses. If a list of clauses is removed from your instances, it transforms from UNSAT to SAT. Indeed, 10th clause is an element of *vicious cycle*. And so is 15th, etc. But 14th clause is not. But removing it from the instance will solve the problem. Also, if 8th and 4th clauses are both to be removed from the instance, it will be SAT, but not one-by-one.
 
 Why not always using PicoMCS instead of PicoMUS? It’s way slower. And in practice, you can be satisfied with larger MUS.
 
@@ -132,6 +132,11 @@ p wcnf 7 16 1000
 1 -3 6 0
 1 3 -4 0
 1 3 -6 0
+```
+
+^3<https://en.wikipedia.org/wiki/Virtuous_circle_and_vicious_circle>
+
+```
 1 -4 -6 0
 1 2 5 0
 1 -2 3 0
@@ -149,31 +154,31 @@ Let’s see, which clauses gets satisfied with this assignment? I manually added
 
 ```
 p wcnf 7 16 1000
-1 -1 -4 0       # -t -w         OK
+1 -1 -4 0       # -t -w          OK
 1 -2 -7 0       # -u -z         UNSAT
-12-60 #uy OK
-1270#uzOK
-1 -6 7 0        # -y z          OK
-1 1 -5 0        # t -x          OK
-1170#tzOK
-1 -5 7 0        # -x z          OK
-1 -1 -7 0       # -t -z         OK
-1 -3 6 0        # -v y          OK
-1 3 -4 0        # v -w          OK
-1 3 -6 0        # v -y          OK
-1 -4 -6 0       # -w -y         OK
-1250#yxOK
-1 -2 3 0        # -u v          OK
-1 -3 -5 0       # -v -x         OK
+1 2 -6 0         # u y             OK
+1 2 7 0          # u z             OK
+1 -6 7 0        # -y z           OK
+1 1 -5 0        # t -x           OK
+1 1 7 0          # t z             OK
+1 -5 7 0        # -x z           OK
+1 -1 -7 0       # -t -z          OK
+1 -3 6 0        # -v y           OK
+1 3 -4 0        # v -w           OK
+1 3 -6 0        # v -y           OK
+1 -4 -6 0       # -w -y          OK
+1 2 5 0          # y x             OK
+1 -2 3 0        # -u v           OK
+1 -3 -5 0       # -v -x          OK
 ```
 
-The only 2nd clause is to be removed to break the vicious cycle.
+The only 2nd clause is to be removed to break the *vicious cycle*.
 
 Again, MaxSAT solvers are way slower than MUS extractors. So they cannot be always used in practice.
 
 ### 22.1.1 MUSer2
 
-This is a tool[^5] acting as a front-end MUS extractor on top of a SAT-solver like MiniSat, PicoSat, Glucose, UBCSAT, etc. Unlike PicoMUS, it produces a CNF file for our example, but it contains 8 clauses as well:
+This is a tool^5 acting as a front-end MUS extractor on top of a SAT-solver like MiniSat, PicoSat, Glucose, UBCSAT, etc. Unlike PicoMUS, it produces a CNF file for our example, but it contains 8 clauses as well:
 
 ```
 c 0 unknown clauses, 8 necessary clauses.
@@ -184,17 +189,22 @@ p cnf 7 8
 1 -5 0
 -1 -7 0
 -3 6 0
+```
+
+^5<https://github.com/meelgroup/muser>
+
+```
 2 5 0
 -2 3 0
 ```
 
 ## 22.2 SAT solver on top of regex matcher
 
-A SAT problem is an NP-problem, while regex matching is not. However, a quite popular regex backreferences extension extends regex matching to a (hard) NP-problem. Backreferences usually denoted as `\1`, `\2`, etc.
+A SAT problem is an NP-problem, while regex matching is not. However, a quite popular regex *backreferences* extension extends regex matching to a (hard) NP-problem. Backreferences usually denoted as `\1`, `\2`, etc.
 
-Perhaps, the most practical use of backreferences I’ve heard is HTML tag matching[^6]
+Perhaps, the most practical use of backreferences I’ve heard is HTML tag matching^6
 
-*Listing 22.1: This regex isn’t escaped properly*
+*Listing 22.1:* This regex isn’t escaped properly
 
 ```
 <(.*)> ... </\1>
@@ -202,11 +212,11 @@ Perhaps, the most practical use of backreferences I’ve heard is HTML tag match
 
 To match successfully, the second group must coincide with the first, like `<b>test</b>`, but not `<a>test</b>`. Another practical usage I’ve heard: match `"string"` or `'string'`, but not `"string'`.
 
-Also, you can find two longest repeating substrings in an input string[^7]. √_ Some other uses are very arcane: divide input number by 2[^8], detecting
+Also, you can find two longest repeating substrings in an input string ^7. √_ Some other uses are very arcane: divide input number by 2^8, detecting
 
-factorial number[^9].
+factorial number^9.
 
-This text has been inspired by “Reduction of 3-CNF-SAT to Perl Regular Expression Matching”[^10], please read it first. However the author incorrectly states that only 3SAT problems are solvable. In fact, any SAT instance is solvable, consisting of clauses of arbitrary sizes.
+This text has been inspired by “Reduction of 3-CNF-SAT to Perl Regular Expression Matching”^10, please read it first. However the author incorrectly states that only 3SAT problems are solvable. In fact, any SAT instance is solvable, consisting of clauses of arbitrary sizes.
 
 Also, since my SAT/CNF instances usually has more variables than 9 and I can’t use backreferences like `\1 ... \9`, I use different method (Python):
 
@@ -229,6 +239,15 @@ p cnf 5 11
 -2 -3 0
 -1 -4 0
 -1 -5 0
+```
+
+^6<https://www.regular-expressions.info/backref.html> ^7<https://stackoverflow.com/q/9177647> <https://stackoverflow.com/q/44465284> ^8<https://codegolf.stackexchange.com/questions/198427/shift-right-by-half-a-bit/198428#198428>
+
+^9<https://codegolf.stackexchange.com/questions/121731/is-this-number-a-factorial/178979#178979>
+
+^10<https://perl.plover.com/NPC/NPC-3SAT.html>
+
+```
 -1 -2 0
 -1 -3 0
 -3 -4 0
@@ -236,7 +255,7 @@ p cnf 5 11
 1 2 3 4 5 0
 ```
 
-This is what I call popcnt1: only 1 variable must be true, all the rest are always false.
+This is what I call *popcnt1*: only 1 variable must be true, all the rest are always false.
 
 ```
 % picosat --all popcnt1.cnf
@@ -271,25 +290,25 @@ Take the first part of the pattern:
 ^(?P<a_1>x?)(?P<a_2>x?)(?P<a_3>x?)(?P<a_4>x?)(?P<a_5>x?).*; ...
 ```
 
-Roughly, it means that the group can match `x`, or may not. Let matcher decide on its own. The second part of the pattern are clauses. For the `1 2 3 4 5` clause we have `(?:(?P=a_1)|(?P=a_2)|(?P=a_3)|(?P=a_4)|(?P=a_5)),` there. That means, that the whole group must match `x`, but we don’t tell how: one of 5 subgroups may match, and each subgroup is actually backreference to the first part of pattern. But these terms are all positive. What about negative terms?
+Roughly, it means that the group can match `x`, or may not. Let matcher decide on its own. The second part of the pattern are clauses. For the `1 2 3 4 5` clause we have `(?:(?P=a_1)|(?P=a_2)|(?P=a_3)|(?P=a_4)|(?P=a_5)),` there. That means, that the whole group *must* match `x`, but we don’t tell how: one of 5 subgroups may match, and each subgroup is actually backreference to the first part of pattern. But these terms are all positive. What about negative terms?
 
-For the `-2 -5` clause, we have `(?:(?P=a_2)x|(?P=a_5)x),` there. That means that the whole group must match `x`, and again, we don’t tell how, but both backreferences `a_2` and `a_5` are prohibited, if present simultaneously. It’s OK for `a_2` to match `x`, but then the second part of the union would match. It’s OK for `a_5` to match `x`, and then the first part of the union would match. Also, it’s OK for both `a_2` and `a_5` match nothing: either part of union will match `x` then.
+For the `-2 -5` clause, we have `(?:(?P=a_2)x|(?P=a_5)x),` there. That means that the whole group *must* match `x`, and again, we don’t tell how, but both backreferences `a_2` and `a_5` are prohibited, if present simultaneously. It’s OK for `a_2` to match `x`, but then the second part of the union would match. It’s OK for `a_5` to match `x`, and then the first part of the union would match. Also, it’s OK for both `a_2` and `a_5` match nothing: either part of union will match `x` then.
 
-If regex can’t match, this means the input instance is unsatisfiable. Likewise, I can run my popcnt4 instance, which commands to be 4 of input 8 variables be true:
+If regex can’t match, this means the input instance is unsatisfiable. Likewise, I can run my *popcnt4* instance, which commands to be 4 of input 8 variables be true:
 
-<https://smt.st/current_tree/other/regex_SAT/1.txt> Also, I managed to solve the Fred puzzle8.12 in SAT/CNF form:
+<https://smt.st/current_tree/other/regex_SAT/1.txt> Also, I managed to solve the *Fred puzzle*[8.12](009%20Recreational%20mathematics%20and%20puzzles.md#section-8.12) in SAT/CNF form:
 
 <https://smt.st/current_tree/other/regex_SAT/2.txt> It took 3 minutes on my old CPU clocked at 2GHz.
 
-The files, including the solver in Python 3: <https://smt.st/current_tree/other/regex_SAT/files/>.
+The files, including the *solver* in Python 3: <https://smt.st/current_tree/other/regex_SAT/files/>.
 
-Of course, all this stuff isn’t practical at all. But it demonstrates reduction from one problem (regex matching with backreferences) to another (SAT). Find a better algorithm for any of these problem and this would lead to revolution in computer science.
+Of course, all this stuff isn’t practical at all. But it demonstrates *reduction* from one problem (regex matching with backreferences) to another (SAT). Find a better algorithm for any of these problem and this would lead to revolution in computer science.
 
 A discussion at HN: <https://news.ycombinator.com/item?id=23597573>.
 
 ### 22.2.1 Integer factorization using regex (with backreferences)
 
-gbacon [at HN](https://news.ycombinator.com/item?id=23597573) pointed to [a method of integer factorization using regex](https://cstheory.stackexchange.com/questions/448/regular-expressions-arent). (Unary encoding is ”” for 0, ”1” for 1, ”11” for 2, ”11111” for 5, etc.) I simplified it a bit, because the first part of `^1?$|^(11+?)\1+$` is just a check against an ”1” string (which is prime) and empty string (which is for 0) (`^1?$`), and I removed it for clarity:
+*gbacon* [at HN](https://news.ycombinator.com/item?id=23597573) pointed to [a method of integer factorization using regex](https://cstheory.stackexchange.com/questions/448/regular-expressions-arent). (Unary encoding is ”” for 0, ”1” for 1, ”11” for 2, ”11111” for 5, etc.) I simplified it a bit, because the first part of `^1?$|^(11+?)\1+$` is just a check against an ”1” string (which is prime) and empty string (which is for 0) (`^1?$`), and I removed it for clarity:
 
 ```python
 #!/usr/bin/env python3
@@ -346,7 +365,7 @@ Cached code: <https://archive.is/NEQMr>.
 
 ### 22.2.3 One more usage of backreferences
 
-This time, I searched for good words that can serve as examples for my example about Knuth-Morris-Pratt algorithm 5.3. I wanted a list of words that have repeated prefixes and suffixes.
+This time, I searched for good words that can serve as examples for my example about Knuth-Morris-Pratt algorithm [5.3](006%20Verification.md#section-5.3). I wanted a list of words that have repeated prefixes and suffixes.
 
 I took [a good collection of English words here](https://github.com/dwyl/english-words).
 
@@ -532,8 +551,7 @@ In[]:= g = Graph[{7 -> 1, 7 -> 0, 5 -> 1, 3 -> 0,
 ```
 
 ![Figure 22.1](media/sat-smt-by-example-p580-248-214.png)
-
-*Figure 22.1*
+*Figure 22.* 1
 
 Each arrow shows that an item is needed by an item arrow pointing to, i.e., if “a -> b”, then item “a” must be first processed, because “b” needs it, or “b” depends on “a”.
 
@@ -616,7 +634,7 @@ Yet another demonstration of topological sort: “less than” relation would in
 
 Another demonstration: when you write a textbook, you first put a material not dependent on anything else. At the end, you put the most advanced material, depending on everything placed before.
 
-Another application: in spreadsheet (3.11), you can reorder all cells in such a way, so that the queue will be started with cells not dependent on anything, etc. And then evaluate cells according to that order.
+Another application: in spreadsheet ([3.11](004%20Equations.md#section-3.11)), you can reorder all cells in such a way, so that the queue will be started with cells not dependent on anything, etc. And then evaluate cells according to that order.
 
 Another usage as found in Unix v7 man pages:
 
@@ -708,7 +726,7 @@ Change version of ProgramB to v8 and it will says “unsat”, meaning, there is
 
 Still, there is a work to do: “unsat” message is somewhat useless to end user, some information about conflicting items should be printed.
 
-Here is my another optimization problem example: 14.1.
+Here is my another optimization problem example: [14.1](015%20MaxSAT-MaxSMT.md#section-14.1).
 
 More about using SAT/SMT solvers in package managers: <https://research.swtch.com/version-sat>, <https://cseweb.ucsd.edu/~lerner/papers/opium.pdf>.
 
@@ -718,7 +736,7 @@ Now in the opposite direction: forcing aptitude package manager to solve Sudoku:
 
 Some readers may ask, how to order libraries/programs/packages to be installed? This is simpler problem, which is often solved by topological sorting. The algorithm reorders graph in such a way so that vertices not depended on anything will be on the top of queue. Next, there will be vertices depended on vertices from the previous layer. And so on.
 
-make UNIX utility does this while constructing order of items to be processed. Even more: older make utilities offloaded the job to the external utility tsort, which is included in POSIX standard[^11].
+*make* UNIX utility does this while constructing order of items to be processed. Even more: older *make* utilities offloaded the job to the external utility *tsort*, which is included in POSIX standard^11.
 
 ### 22.5.2 Toy package manager under 200 SLOC on top of SAT solver
 
@@ -755,6 +773,11 @@ How an Ubuntu package is defined?
 Format: 3.0 (quilt)
 Source: katomic
 Binary: katomic
+```
+
+^11<https://pubs.opengroup.org/onlinepubs/9699919799/utilities/tsort.html>
+
+```
 Architecture: any
 Version: 4:20.08.0-1
 ...
@@ -858,7 +881,7 @@ pkg-1-ver-2004 =>
 
 That means that if pkg-1-ver-2004=True, one of pkg-2-... must be also true. However, converse is not required. It’s possible that pkg-2-ver-2002=True, but pkg-1-ver-2004=False.
 
-See the wikipedia page about it[^12].
+See the wikipedia page about it^12.
 
 For a common computer programmer, this can be explained in terms of algol-like programming language:
 
@@ -906,6 +929,11 @@ Let’s take a test data from ’test100’ folder and run it:
 get_first_solution
 initial_pkgs: [0, 1, 5, 10, 50]
 going to run solver
+```
+
+^12<https://en.wikipedia.org/wiki/Material_conditional>
+
+```
 SAT
 first solution:
 0:2018; 1:2020; 2:2019; 3:2019; 4:2020; 5:2015; 6:2016; 7:2020; 8:2014; 10:2015; 11:2018; 12:2019; 13:2020; 14:2012; 15:2020; 16:2017; 17:2019; 18:2020; 19:2018; 21:2020; 22:2000; 23:2001; 28:2001; 29:2020; 34:2020; 35:2014; 36:2015; 50:2014;
@@ -913,7 +941,7 @@ first solution:
 
 The solution is correct, but versions are ’random’ (in allowed limits), not maximized.
 
-*Listing 22.2: The source code*
+*Listing 22.2:* The source code
 
 ```python
 #!/usr/bin/env python3
@@ -1121,7 +1149,7 @@ final solution: 0:2018; 1:2020; 4:2020; 5:2015; 11:2018;
 
 By the way, it’s important to note that the first solution can coincide with the ’best’ solution. But may not.
 
-*Listing 22.3: The source code*
+*Listing 22.3:* The source code
 
 ```python
 #!/usr/bin/env python3
@@ -1318,7 +1346,7 @@ We also keep tabs on clauses added when fixing packages user wants to install an
 
 Now a small example.
 
-*Listing 22.4: vers.json*
+*Listing 22.4:* vers.json
 
 ```
 {
@@ -1328,7 +1356,7 @@ Now a small example.
 }
 ```
 
-*Listing 22.5: deps.json*
+*Listing 22.5:* deps.json
 
 ```
 {
@@ -1350,7 +1378,7 @@ Now a small example.
 }
 ```
 
-*Listing 22.6: conflicts.json*
+*Listing 22.6:* conflicts.json
 
 ```
 [
@@ -1436,7 +1464,7 @@ Unfortunately, PicoMUS is slow and usable only for debugging. It may take minute
 
 On my Intel Core 2 Duo CPU clocked at 2.13GHz:
 
-```
+```bash
 python3 v3.py test200 187  102.24s user 0.15s system 99% cpu 1:43.05 total
 python3 v3.py test500 492  101.44s user 0.17s system 99% cpu 1:41.92 total
 python3 v3.py test1000 980  38.11s user 0.17s system 99% cpu 38.602 total
@@ -1444,7 +1472,7 @@ python3 v3.py test1000 980  38.11s user 0.17s system 99% cpu 38.602 total
 
 It’s unlikely, an end user would wait this long. But my tests are much more complex than real-world cases, such as Ubuntu packages, etc. So it can be usable.
 
-*Listing 22.7: The source code*
+*Listing 22.7:* The source code
 
 ```python
 #!/usr/bin/env python3
@@ -1746,6 +1774,7 @@ def _if_x(x, ind, i):
         return If(x[i] == ind, i, -1)
     return If(x[i] == ind, i, _if_x(x, ind, i+1))
 
+
 def _if_xy(x, y, i):
     if i == len(y) - 1:
         return If(x == y[i], i, -1)
@@ -1770,27 +1799,22 @@ This is classic problem: given 12 polyomino titles, cover mutilated chessboard w
 
 The problem is covered at least in [Donald E. Knuth - Dancing Links](https://arxiv.org/pdf/cs/0011047.pdf), and this Z3 solution has been inspired by it.
 
-Another thing I’ve added: graph coloring (9). You see, my script gives correct solutions, but somewhat unpleasant visually. So I used colored pseudo-graphics. There are 12 tiles, it’s not a problem to assign 12 colors to them. But there is another popular SAT problem: graph coloring.
+Another thing I’ve added: graph coloring ([9](010%20Graph%20coloring.md#graph-coloring)). You see, my script gives correct solutions, but somewhat unpleasant visually. So I used colored pseudo-graphics. There are 12 tiles, it’s not a problem to assign 12 colors to them. But there is another popular SAT problem: graph coloring.
 
-Given a graph, assign a color to each vertex/node, so that colors wouldn’t be equal in adjacent nodes. The problem can be solved easily in SMT: assign variable to each vertex. If two vertices are connected, add a constraint: vertex1_color != vertex2_color. As simple as that. In my case, each polyomino is vertex and if polyomino is adjacent to another polyomino, an edge/link is added between vertices. So I did, and output is now colored.
+Given a graph, assign a color to each vertex/node, so that colors wouldn’t be equal in adjacent nodes. The problem can be solved easily in SMT: assign variable to each vertex. If two vertices are connected, add a constraint: *vertex1_color != vertex2_color*. As simple as that. In my case, each polyomino is vertex and if polyomino is adjacent to another polyomino, an edge/link is added between vertices. So I did, and output is now colored.
 
 But this is planar graph (i.e., a graph which is, if represented in two-dimensional space has no intersected edges/links). And here is a famous four color theorem can be used. The solution of tiled polyominos is in fact like planar graph, or, a map, like a world map. Theorem states that any planar graph (or map) can be colored only 4 colors.
 
-This is true, even more, several tilings can be colors with only 3 colors:
+This is true, even more, several tilings can be colors with only 3 colors: Now the classic: 12 pentominos and ”mutilated” chess board, several solutions:
 
 ![Figure 22.2](media/sat-smt-by-example-p602-121-212.png)
-
-*Figure 22.2*
-
-Now the classic: 12 pentominos and ”mutilated” chess board, several solutions:
+*Figure 22.* 2
 
 ![Figure 22.3](media/sat-smt-by-example-p603-144-207.png)
-
-*Figure 22.3*
+*Figure 22.* 3
 
 ![Figure 22.4](media/sat-smt-by-example-p604-121-208.png)
-
-*Figure 22.4*
+*Figure 22.* 4
 
 The source code: <https://smt.st/current_tree/other/tiling/Z3/tiling.py>.
 
@@ -1800,13 +1824,13 @@ Further reading: <https://en.wikipedia.org/wiki/Exact_cover#Pentomino_tiling>.
 
 This is the same problem, rewritten to be used with SAT solver.
 
-This is different solution: it uses exact cover problem solver which function is in `SAT_lib.py`. (It is better to offload it to library.)
+This is different solution: it uses exact cover problem solver which function is in `SAT_lib.py`. (It is better to *offload* it to library.)
 
-The exact cover problem is also used in another example: “Mutually orthogonal Latin squares: finding via transversals”: 12.3.
+The exact cover problem is also used in another example: “Mutually orthogonal Latin squares: finding via transversals”: [12.3](013%20Latin%20squares.md#section-12.3).
 
 What is also different: now a polyomino can be reused many times. (This is configurable.)
 
-Also, the mutilated chessboard problem[^13] can be proven. Of course, no solution would be produced. But SAT solver can produce a proof. Resulting CNF file is very compact: 346 clauses, 110 variables. (This is an exact cover problem, of course.) If Kissat is used, the proof file size is only 14KiB.
+Also, the *mutilated chessboard problem*[^13] can be proven. Of course, no solution would be produced. But SAT solver can produce a proof. Resulting CNF file is very compact: 346 clauses, 110 variables. (This is an exact cover problem, of course.) If Kissat is used, the proof file size is only 14KiB.
 
 The source code: <https://smt.st/current_tree/other/tiling/SAT/tiling.py>.
 
@@ -1830,23 +1854,20 @@ All parts came in 3 plates:
 
 Now the question: can we put all the parts needed on smaller plates? To save some cardboard material?
 
-I digitized all parts using usual notebook:
+I *digitized* all parts using usual notebook:
 
-![Figure](media/sat-smt-by-example-p607-146-206.jpg)
+![Figure](media/sat-smt-by-example-p607-146-125.jpg)
 
-![Figure](media/sat-smt-by-example-p607-288-125.jpg)
+I don’t know a real size of a square in notebook, probably, 5mm. I would call it *one [square] unit*.
 
-I don’t know a real size of a square in notebook, probably, 5mm. I would call it one [square] unit.
-
-Then I took the same piece of Python code I used before: 22.7.2.
+Then I took the same piece of Python code I used before: [22.7.2](#section-22.7.2).
 
 It was easy: there are just (a big) pack of Boolean variables and AMO1/ALO1 constraints, or, as I called them before, POPCNT1.
 
 Thanks to parallelized Plingeling SAT-solver, I could find a solution for a 43*34 [units] plate in 10 minutes[^14]:
 
-![Figure 22.8: All parts on a single 4334 plate](media/sat-smt-by-example-p607-494-172.png)
-
-*Figure 22.8: All parts on a single 43\*34 plate*
+![Figure 22.8](media/sat-smt-by-example-p607-494-172.png)
+*Figure 22.8:* All parts on a single 43*34 plate
 
 Probably this is smallest plate possible. When I try smaller dimensions, SAT solver stuck. But if you wish, you can decrease dimensions and run it again and again...
 
@@ -1860,17 +1881,15 @@ board=["*"*BOARD_SMALL_WIDTH + " " + "*"*BOARD_SMALL_WIDTH + " " + "*"*BOARD_SMA
 
 Smallest (3) plates I found: 19*27 [units]:
 
-![Figure 22.9: All parts on a three 1927 plates](media/sat-smt-by-example-p608-283-120.png)
-
-*Figure 22.9: All parts on a three 19\*27 plates*
+![Figure 22.9](media/sat-smt-by-example-p608-283-120.png)
+*Figure 22.9:* All parts on a three 19*27 plates
 
 This is slightly better than what was produced by the toy factory (20*30 [units], as measured by my notebook).
 
-Now you can see there are two 2 ⋅ 1 notches at each plate:
+Now you can see there are two 2 ⋅ 1 notches at each *plate*:
 
-![Figure 22.10: Note notches: upper left and bottom left](media/sat-smt-by-example-p609-121-120.jpg)
-
-*Figure 22.10: Note notches: upper left and bottom left*
+![Figure 22.10](media/sat-smt-by-example-p609-121-120.jpg)
+*Figure 22.10:* Note notches: upper left and bottom left
 
 I don’t know why they been cut. Probably for easier stacking at factory? Who knows. Anyway, I think I can add this constraint to my solver. These are 3 initial plates:
 
@@ -1904,17 +1923,16 @@ board=["*****************   *****************   *****************  ",
        "******************* ******************* *******************"]
 ```
 
-![Figure 22.11: All parts on a three 1927 plates with notches](media/sat-smt-by-example-p610-121-120.png)
+![Figure 22.11](media/sat-smt-by-example-p610-121-120.png)
+*Figure 22.11:* All parts on a three 19*27 plates with notches
 
-*Figure 22.11: All parts on a three 19\*27 plates with notches*
-
-Keep in mind, how coarse my units are ( 5mm). You can digitize better if you use a millimeter paper[^15], but such a problem would be more hard for SAT solver, of course.
+Keep in mind, how coarse my *units* are ( 5mm). You can *digitize* better if you use a millimeter paper^15, but such a problem would be more hard for SAT solver, of course.
 
 What I also did: this problem required huge AMO1/ALO1 constraints (several thousands Boolean variables). Naive quadratic encoding can’t manage this, also, CNF instances growing greatly.
 
-I used commander encoding this time. For example, you need to add AMO1/ALO1 constraint to 100 variables. Divide them by 10 parts. Add naive/quadratic AMO1/ALO1 for each of these 10 parts. Add OR for each parts. Then you get 10 OR result. Each OR result is a commander, like, a commander of a squad. Join them together with quadratic AMO1/ALO1 constraint again.
+I used *commander* encoding this time. For example, you need to add AMO1/ALO1 constraint to 100 variables. Divide them by 10 parts. Add naive/quadratic AMO1/ALO1 for each of these 10 parts. Add *OR* for each parts. Then you get 10 *OR result*. Each *OR result* is a *commander*, like, a commander of a squad. Join them together with quadratic AMO1/ALO1 constraint again.
 
-I do this recursively, so it looks like a multi-tiered tree of commanders. Also, changing these constants (5 and 10) influences SAT solver’s performance significantly, probably, tuning is required for each type of task...
+I do this recursively, so it looks like a multi-tiered tree of *commanders*. Also, changing these constants (5 and 10) influences SAT solver’s performance significantly, probably, tuning is required for each type of task...
 
 (The constants defines breadth and depth of a tree.)
 
@@ -1934,6 +1952,11 @@ def AtMost1_commander(self, lst:List[str]) -> str:
             c.append(self.OR_list(part))
         else:
             c.append(self.AtMost1_commander(part))
+```
+
+^15<https://en.wikipedia.org/wiki/Graph_paper>
+
+```python
     self.AtMost1_pairwise(c)
     return self.OR_list(c)
 
@@ -1973,17 +1996,17 @@ The solution for the 3*3 (3 jobs and 3 machines) problem:
 ```
 machines : 0 1 2
 ---------
-t=0 :1..
-t=1 :12.
-t=2 :02.
-t=3 :02.
-t=4 :021
-t=5 :.02
-t=6 :.02
-t=7 :.12
-t=8 :.10
-t=9 :.10
-t= 10    : . 1 .
+t=  0     : 1 . .
+t=  1     : 1 2 .
+t=  2     : 0 2 .
+t=  3     : 0 2 .
+t=  4     : 0 2 1
+t=  5     : . 0 2
+t=  6     : . 0 2
+t=  7     : . 1 2
+t=  8     : . 1 0
+t=  9     : . 1 0
+t= 10     : . 1 .
 ```
 
 It takes 20s on my venerable Intel Xeon E3-1220 3.10GHz to solve 10*10 (10 jobs and 10 machines) problem from <http://support.sas.com/documentation/cdl/en/orcpug/63973/HTML/default/viewer.htm#orcpug_clp_sect048.htm>: <https://smt.st/current_tree/other/job_shop/r2.txt>.
@@ -1992,7 +2015,7 @@ Further work: makespan can be decreased gradually, or maybe binary search can be
 
 ### 22.8.2 MaxSMT version by Chad Brewbaker
 
-*Listing 22.8: Diff*
+*Listing 22.8:* Diff
 
 ```python
 --- job.py  2021-02-09 03:12:08.008504834 +0200
@@ -2056,16 +2079,6 @@ The patch: <https://smt.st/current_tree/other/job_shop/job_fix.patch> Full sourc
 
 [^1]: <http://www.cs.utsa.edu/~wagner/knuth/fasc0b.pdf#page=18&zoom=200,-6,389>
 [^2]: Minimal Unsatisfiable Subformula
-[^3]: <https://en.wikipedia.org/wiki/Virtuous_circle_and_vicious_circle>
 [^4]: Minimal Correction Subset
-[^5]: <https://github.com/meelgroup/muser>
-[^6]: <https://www.regular-expressions.info/backref.html>
-[^7]: <https://stackoverflow.com/q/9177647> <https://stackoverflow.com/q/44465284>
-[^8]: <https://codegolf.stackexchange.com/questions/198427/shift-right-by-half-a-bit/198428#198428>
-[^9]: <https://codegolf.stackexchange.com/questions/121731/is-this-number-a-factorial/178979#178979>
-[^10]: <https://perl.plover.com/NPC/NPC-3SAT.html>
-[^11]: <https://pubs.opengroup.org/onlinepubs/9699919799/utilities/tsort.html>
-[^12]: <https://en.wikipedia.org/wiki/Material_conditional>
 [^13]: <https://en.wikipedia.org/wiki/Mutilated_chessboard_problem>
 [^14]: 4 threads on Intel Xeon CPU E3-1270 v3 @ 3.50GHz
-[^15]: <https://en.wikipedia.org/wiki/Graph_paper>

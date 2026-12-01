@@ -4,7 +4,7 @@
 
 It’s important to know that SMT-solver, like almost any PL, can be used as a generic calculator.
 
-*Listing 3.1: Using Z3Py API*
+*Listing 3.1:* Using Z3Py API
 
 ```python
 #!/usr/bin/env python3
@@ -20,7 +20,7 @@ print (s.check())
 print (s.model())
 ```
 
-*Listing 3.2: The result*
+*Listing 3.2:* The result
 
 ```
 sat
@@ -43,7 +43,7 @@ Or in SMT-LIB 2.0 form:
 (get-model)
 ```
 
-*Listing 3.3: The result*
+*Listing 3.3:* The result
 
 ```lisp
  % z3 -smt2 2.smt
@@ -59,9 +59,9 @@ sat
 )
 ```
 
-Think about it as about electronic circuit – you can build an adder out from full-adders and logic gates. (We will do this soon: 23.3.1.) Then you turn on your circuit and get the result at the adder’s output.
+Think about it as about electronic circuit – you can build an adder out from full-adders and logic gates. (We will do this soon: [23.3.1](024%20Toy-level%20solvers.md#section-23.3.1).) Then you turn on your circuit and get the result at the adder’s output.
 
-Now the inverse calculator. Can we solve the equation like x + 3 = 17?
+Now the *inverse calculator*. Can we solve the equation like x + 3 = 17?
 
 ```lisp
 (declare-fun x () (_ BitVec 16))
@@ -72,7 +72,7 @@ Now the inverse calculator. Can we solve the equation like x + 3 = 17?
 (get-model)
 ```
 
-*Listing 3.4: The result*
+*Listing 3.4:* The result
 
 ```lisp
  % z3 -smt2 3.smt > 3.txt
@@ -88,9 +88,8 @@ sat
 
 ## 3.2 Solving XKCD 287
 
-![Figure 3.1: xkcd #287](media/sat-smt-by-example-p049-157-120.jpg)
-
-*Figure 3.1: xkcd #287*
+![Figure 3.1](media/sat-smt-by-example-p049-157-120.jpg)
+*Figure 3.1:* xkcd #287
 
 ( <https://www.xkcd.com/287/> )
 
@@ -119,7 +118,7 @@ s.add(f<=10)
 s.add(a*215 + b*275 + c*335 + d*355 + e*420 + f*580 ==
 ```
 
- `1505)`
+ `1505`)
 
 ```python
 while s.check():
@@ -140,7 +139,7 @@ There are just 2 solutions:
 
 Wolfram Mathematica can solve the equation as well:
 
-*Listing 3.5: Wolfram Mathematica*
+*Listing 3.5:* Wolfram Mathematica
 
 ```
 In[]:= FindInstance[2.15 a + 2.75 b + 3.35 c + 3.55 d + 4.20 e+ 5.80 f == 15.05 &&
@@ -230,7 +229,7 @@ Unlike integer type used before, this one uses bit vector:
 (assert (bvult f #x0010))
 
 (assert
-     (=
+    (=
         (bvadd
             (bvmul (_ bv215 16) a)
             (bvmul (_ bv275 16) b)
@@ -238,9 +237,9 @@ Unlike integer type used before, this one uses bit vector:
             (bvmul (_ bv355 16) d)
             (bvmul (_ bv420 16) e)
             (bvmul (_ bv580 16) f)
-         )
+        )
         (_ bv1505 16)
-     )
+    )
 )
 
 ;(check-sat)
@@ -286,13 +285,13 @@ Let’s say, you work for a wood workshop. You have a supply of rectangular wood
 
 A workpiece (6*13 inches):
 
-*Figure 3.2: A 6\*13 workpiece*
+*Figure 3.2:* A 6*13 workpiece
 
 You want to produce 800 rectangles of 4\*5 size and 400 rectangles of 2\*3 size:
 
 - (a) Output A (4\*5, we want 800 of these) (b) Output B (2\*3, we want 400 of these)
 
-*Figure 3.3: Rectangles we want*
+*Figure 3.3:* Rectangles we want
 
 To cut a piece as A/B rectangles, you can cut a 6\*13 workpiece in 4 ways. Or, to put it in another way, you can place A/B rectangles on 6\*13 rectangle in 4 ways:
 
@@ -304,7 +303,7 @@ To cut a piece as A/B rectangles, you can cut a 6\*13 workpiece in 4 ways. Or, t
 
 (c) Cut C (Output A: 1, Output B: 9) (d) Cut D (Output A: 0, Output B: 13)
 
-*Figure 3.4: Four ways of cutting the workpiece*
+*Figure 3.4:* Four ways of cutting the workpiece
 
 Now the problem. Which cuts are most efficient? You want to consume as little workpieces as possible.
 
@@ -321,7 +320,7 @@ workpieces_total=Int('workpieces_total')
 cut_A, cut_B, cut_C, cut_D=Ints('cut_A cut_B cut_C cut_D
 ```
 
- `')`
+ `'`)
 
 ```python
 out_A, out_B=Ints('out_A out_B')
@@ -381,8 +380,8 @@ Also, the problem is small enough to be solved by my toy bit-blaster MK85, (than
         (bvmul_no_overflow cut_A (_ bv3 16))
         (bvmul_no_overflow cut_B (_ bv2 16))
         cut_C
-         )
-     )
+        )
+    )
 )
 
 (assert (= out_B (bvadd
@@ -390,8 +389,8 @@ Also, the problem is small enough to be solved by my toy bit-blaster MK85, (than
         (bvmul_no_overflow cut_B (_ bv6 16))
         (bvmul_no_overflow cut_C (_ bv9 16))
         (bvmul_no_overflow cut_D (_ bv13 16))
-         )
-     )
+        )
+    )
 )
 
 (minimize workpieces_total)
@@ -400,7 +399,7 @@ Also, the problem is small enough to be solved by my toy bit-blaster MK85, (than
 (get-model)
 ```
 
-*Listing 3.6: The result*
+*Listing 3.6:* The result
 
 ```lisp
 sat
@@ -415,7 +414,7 @@ sat
 )
 ```
 
-The task I solved I’ve found in Leonid Kantorovich’s book ”The Best Uses of Economic Resources” (1959). And these are 5 pages with the task and solution[^1] (in Russian).
+The task I solved I’ve found in Leonid Kantorovich’s book ”The Best Uses of Economic Resources” (1959). And these are 5 pages with the task and solution ^1 (in Russian).
 
 Leonid Kantorovich was indeed consulting plywood factory in 1939 about optimal use of materials. And this is how linear programming (LP) and ILP[^2] has emerged.
 
@@ -423,14 +422,18 @@ See also: <https://en.wikipedia.org/wiki/Guillotine_cutting#Finding_an_optimal_c
 
 ## 3.4 Puzzle with animals
 
-![Figure 3.5: Found this elsewhere](media/sat-smt-by-example-p056-271-138.jpg)
-
-*Figure 3.5: Found this elsewhere*
+![Figure 3.5](media/sat-smt-by-example-p056-271-138.jpg)
+*Figure 3.5:* Found this elsewhere
 
 This puzzle[^3] can be solved easily, even with my toy MK85 solver:
 
-```lisp
+```
 ; https://www.bhavinionline.com/2014/10/whatsapp-picture-puzzle-find-weight-rabbit-cat-dog/
+```
+
+^1<https://smt.st/current_tree/equations/kantorovich/from_book>
+
+```lisp
 (set-logic QF_BV)
 (set-info :smt-lib-version 2.0)
 
@@ -498,7 +501,7 @@ for i in range(set_len):
 print ""
 ```
 
-*Listing 3.7: The result*
+*Listing 3.7:* The result
 
 ```
 -3 -2 5
@@ -548,7 +551,7 @@ the answer: 4
 
 ## 3.7 Yet another explanation of modulo inverse using SMT-solvers
 
-Untitled collection of math notes[^4]has a part about modulo arithmetics and modulo inverse.
+Untitled collection of math notes^(4)has a part about modulo arithmetics and modulo inverse.
 
 By which constant we must multiply a random number, so that the result would be as if we divided them by 3?
 
@@ -577,6 +580,8 @@ The magic number is:
 sat
 aaaaaaab
 ```
+
+^4<https://xn--mxacd.xn--qxam/math-prog.pdf>
 
 Indeed, this is modulo inverse of 3 modulo 2^32: <https://www.wolframalpha.com/input/?i=PowerMod%5B3,-1,2%5E32%5D>.
 
@@ -630,7 +635,7 @@ However, it wouldn’t work for 10, because there are no modulo inverse of 10 mo
 
 ## 3.8 School-level equation: KLEE
 
-Let’s revisit school-level system of equations from (2.2.2).
+Let’s revisit school-level system of equations from ([2.2.2](003%20Basics.md#section-2.2.2)).
 
 We will force KLEE to find a path, where all the constraints are satisfied: <https://smt.st/current_tree/equations/KLEE_eq/klee_eq1.c>
 
@@ -660,9 +665,9 @@ object 2: uint: 1
 
 This is indeed correct solution to the system of equations.
 
-But 3 tests generated. What are others? Others are partial solutions, which leads to one of return statements. See explanation: 8.2.2.
+But 3 tests generated. What are others? Others are *partial* solutions, which leads to one of *return* statements. See explanation: [8.2.2](009%20Recreational%20mathematics%20and%20puzzles.md#section-8.2.2).
 
-KLEE has intrinsic `klee_assume()` which tells KLEE to cut path if some constraint is not satisfied. So we can rewrite our example in such cleaner way:
+KLEE has *intrinsic* `klee_assume()` which tells KLEE to cut path if some constraint is not satisfied. So we can rewrite our example in such cleaner way:
 
 ```c
 #include <assert.h>
@@ -679,7 +684,7 @@ int main()
 
  `;`
 
-```
+```c
     klee_assume (circle+circle==10);
     klee_assume (circle*square+square==12);
     klee_assume (circle*square-triangle*circle==circle);
@@ -697,6 +702,7 @@ Interestingly, we can dump SMT-LIB 2 file here and see its contents:
 
         --use-query-log=solver:smt2 klee_eq2.bc
 
+
 KLEE: done: total instructions = 11652
 
 KLEE: done: completed paths = 0
@@ -704,6 +710,7 @@ KLEE: done: completed paths = 0
 KLEE: done: partially completed paths = 1
 
 KLEE: done: generated tests = 1
+
 
 ; Query 0 -- Type: InitialValues, Instructions: 11628
 (set-option :produce-models true)
@@ -759,7 +766,7 @@ KLEE: done: generated tests = 1
 
 There are 3 queries, each for each path. I can try them all separately.
 
-*Listing 3.8: First query*
+*Listing 3.8:* First query
 
 ```
  % z3 1.smt2
@@ -770,7 +777,7 @@ sat
 (((select circle (_ bv3 32) ) #x00))
 ```
 
-*Listing 3.9: Second query*
+*Listing 3.9:* Second query
 
 ```
  % z3 2.smt2
@@ -781,7 +788,7 @@ sat
 (((select square (_ bv3 32) ) #x00))
 ```
 
-*Listing 3.10: Third query*
+*Listing 3.10:* Third query
 
 ```
 % z3 3.smt2
@@ -796,7 +803,7 @@ sat
 (((select triangle (_ bv3 32) ) #x00))
 ```
 
-Aha, here the solution in surfacing gradually. First, KLEE determines the correct value for ’circle’, then for ’square’, then for ’triangle’. Each 32-bit variable of integer type is represented by 4-bytes tuple. Maybe there is some reason for this.
+Aha, here the solution in surfacing gradually. First, KLEE determines the correct value for ’circle’, then for ’square’, then for ’triangle’. Each 32-bit variable of *integer* type is represented by 4-bytes tuple. Maybe there is some reason for this.
 
 ## 3.9 School-level equation: CBMC
 
@@ -933,7 +940,7 @@ The core of it is:
 (assert (= |goto_symex::&92;guard#1| (not (= (bvadd |main::1::circle!0@1#1| |main::1::circle!0@1#1|) (_ bv10 32))
 ```
 
- `)))`
+ `)`))
 
 ```lisp
 ; set_to true (equal)
@@ -1021,7 +1028,7 @@ So there are 5 hidden cells. We will check each hidden cell by placing a bomb th
 | R2 | ? | 3 | . |
 | R3 | ? | 1 | . |
 
-Then we will try to solve the following system of equations (RrCc is cell of row r and column c):
+Then we will try to solve the following system of equations (*RrCc* is cell of row r and column c):
 
 - R1C1=1 (because we placed bomb at R1C1)
 - R2C1+R2C2+R2C3+R3C1+R3C2+R3C3=1 (because we have ”1” at R3C2)
@@ -1260,11 +1267,11 @@ The files
 
 ### 3.10.2 Cracking Minesweeper with SAT solver
 
-Simple population count function
+Simple *population count* function
 
-First of all, somehow we need to count neighbour bombs. The counting function is similar to population count function.
+First of all, somehow we need to count neighbour bombs. The counting function is similar to *population count* function.
 
-We can try to make CNF expression using Wolfram Mathematica. This will be a function, returning True if any of 2 bits of 8 inputs bits are True and others are False. First, we make truth table of such function:
+We can try to make CNF expression using Wolfram Mathematica. This will be a function, returning *True* if any of 2 bits of 8 inputs bits are *True* and others are *False*. First, we make truth table of such function:
 
 ```
 In[]:= tbl2 =
@@ -1442,7 +1449,7 @@ SAT
 1 -2 -3 -4 -5 -6 -7 8 0
 ```
 
-The variable name in results lacking minus sign is True. Variable name with minus sign is False. We see there are just two variables are True: 1 and 8. This is indeed correct: MiniSat solver found a condition, for which our function returns True. Zero at the end is just a terminal symbol which means nothing.
+The variable name in results lacking minus sign is *True*. Variable name with minus sign is *False*. We see there are just two variables are *True*: 1 and 8. This is indeed correct: MiniSat solver found a condition, for which our function returns *True*. Zero at the end is just a terminal symbol which means nothing.
 
 We can ask MiniSat for another solution, by adding current solution to the input CNF file, but with all variables negated:
 
@@ -1456,7 +1463,7 @@ We can ask MiniSat for another solution, by adding current solution to the input
 
 In plain English language, this means “give me ANY solution which can satisfy all clauses, but also not equal to the last clause we’ve just added”.
 
-MiniSat, indeed, found another solution, again, with only 2 variables equal to True:
+MiniSat, indeed, found another solution, again, with only 2 variables equal to *True*:
 
 ```
 % minisat -verb=0 tst2.cnf results.txt
@@ -1467,13 +1474,13 @@ SAT
 1 2 -3 -4 -5 -6 -7 -8 0
 ```
 
-By the way, population count function for 8 neighbours (POPCNT8) in CNF form is simplest:
+By the way, *population count* function for 8 neighbours (POPCNT8) in CNF form is simplest:
 
 ```
 a&&b&&c&&d&&e&&f&&g&&h
 ```
 
-Indeed: it’s true if all 8 input bits are True.
+Indeed: it’s true if all 8 input bits are *True*.
 
 The function for 0 neighbours (POPCNT0) is also simple:
 
@@ -1481,7 +1488,7 @@ The function for 0 neighbours (POPCNT0) is also simple:
 !a&&!b&&!c&&!d&&!e&&!f&&!g&&!h
 ```
 
-It means, it will return True, if all input variables are False.
+It means, it will return *True*, if all input variables are *False*.
 
 By the way, POPCNT1 function is also simple:
 
@@ -1494,7 +1501,7 @@ By the way, POPCNT1 function is also simple:
 (!e||!f)&&(!e||!g)&&(!e||!h)&&(!f||!g)&&(!f||!h)&&(!g||!
 ```
 
- `h)`
+ `h`)
 
 There is just enumeration of all possible pairs of 8 variables (a/b, a/c, a/d, etc), which implies: no two bits must be present simultaneously in each possible pair. And there is another clause: “(a||b||c||d||e||f||g||h)”, which implies: at least one bit must be present among 8 variables.
 
@@ -1502,12 +1509,12 @@ And yes, you can ask Mathematica for finding CNF expressions for any other truth
 
 Minesweeper
 
-Now we can use Mathematica to generate all population count functions for 0..8 neighbours.
+Now we can use Mathematica to generate all *population count* functions for 0..8 neighbours.
 
 For 9⋅9 Minesweeper matrix including invisible border, there will be 11⋅11 = 121 variables, mapped to Minesweeper matrix like this:
 
 ```
-1234567891011
+ 1    2   3   4   5   6   7   8   9  10  11
 12   13  14  15  16  17  18  19  20  21  22
 23   24  25  26  27  28  29  30  31  32  33
 34   35  36  37  38  39  40  41  42  43  44
@@ -1518,13 +1525,13 @@ For 9⋅9 Minesweeper matrix including invisible border, there will be 11⋅11 =
 111 112 113 114 115 116 117 118 119 120 121
 ```
 
-Then we write a Python script which stacks all population count functions: each function for each known number of neighbours (digit on Minesweeper field). Each POPCNTx() function takes list of variable numbers and outputs list of clauses to be added to the final CNF file.
+Then we write a Python script which stacks all *population count* functions: each function for each known number of neighbours (digit on Minesweeper field). Each POPCNTx() function takes list of variable numbers and outputs list of clauses to be added to the final CNF file.
 
-As of empty cells, we also add them as clauses, but with minus sign, which means, the variable must be False. Whenever we try to place bomb, we add its variable as clause without minus sign, this means the variable must be True.
+As of empty cells, we also add them as clauses, but with minus sign, which means, the variable must be *False*. Whenever we try to place bomb, we add its variable as clause without minus sign, this means the variable must be *True*.
 
 Then we execute external minisat process. The only thing we need from it is exit code. If an input CNF is `UNSAT`, it returns 20:
 
-We use here the information from the previous solving of Minesweeper: 3.10.1.
+We use here the information from the previous solving of Minesweeper: [3.10.1](#section-3.10.1).
 
 <https://smt.st/current_tree/equations/minesweeper/2_SAT/minesweeper_SAT.py>
 
@@ -1596,27 +1603,23 @@ From Donald Knuth’s TAOCP[^5] Section 7.2.2.2:
 
 ![Figure](media/sat-smt-by-example-p079-163-120.png)
 
-![Figure](media/sat-smt-by-example-p079-321-120.png)
-
 And the solution:
 
 ![Figure](media/sat-smt-by-example-p080-121-120.png)
 
-![Figure](media/sat-smt-by-example-p080-383-120.png)
-
 ### 3.10.5 Cracking Minesweeper with SAT solver and sorting network
 
-The SAT version of this program used Mathematica-generated POPCNT functions: 3.10.2.
+The SAT version of this program used Mathematica-generated POPCNT functions: [3.10.2](#section-3.10.2).
 
 Now what if I locked on a desert island again, with no Internet and Wolfram Mathematica?
 
 Here is another way of solving it using SAT solver. The main problem is to count bits around a cell.
 
-Here (4.8) I described sorting networks shortly.
+Here ([4.8](005%20Proofs.md#section-4.8)) I described sorting networks shortly.
 
 They can be used for sorting boolean values. 01101 will become 00111, 10001 -> 00011, etc. We will count bits using sorting network.
 
-My implementation is a simplest bubble sort and not the one the most optimized I described earlier. It’s created recursively, as shown in Wikipedia[^6].
+My implementation is a simplest *bubble sort* and not the one the most optimized I described earlier. It’s created recursively, as shown in Wikipedia^6.
 
 ![Figure](media/sat-smt-by-example-p081-146-190.png)
 
@@ -1640,6 +1643,11 @@ And here is all functions creating sorting network in my SAT_lib Python library:
 
 ```python
 def sort_unit(self, a, b):
+```
+
+^6<https://en.wikipedia.org/wiki/Sorting_network>
+
+```
     return self.OR_list([a,b]), self.AND(a,b)
 
 def sorting_network(self, lst:List[int]) -> List[int]:
@@ -1654,11 +1662,11 @@ def sorting_network(self, lst:List[int]) -> List[int]:
 
 ( <https://smt.st/current_tree/libs/SAT_lib.py> )
 
-Now if you will look closely on the output of sorting network, it looks like a thermometer, isn’t it? This is indeed unary coding, or thermometer code, where 1 is encoded as 1, 2 as 11... 4 as 1111, etc. Who need such a wasteful code? For 9 inputs/outputs, we can afford it so far.
+Now if you will look closely on the output of sorting network, it looks like a thermometer, isn’t it? This is indeed *unary coding*, or *thermometer code*, where 1 is encoded as 1, 2 as 11... 4 as 1111, etc. Who need such a wasteful code? For 9 inputs/outputs, we can afford it so far.
 
 In other words, sorting network is a device counting input bits and giving output in unary coding.
 
-Also, we don’t need to add 9 constraints for each variable. Only two will suffice, one False and one True, because we are only interesting in the level of a thermometer.
+Also, we don’t need to add 9 constraints for each variable. Only two will suffice, one False and one True, because we are only interesting in the *level* of a thermometer.
 
 ```python
 def POPCNT(self, n:int, vars:List[str]):
@@ -1791,9 +1799,9 @@ As it turns out, though overkill, this can be solved using MK85 with little effo
 
 <https://smt.st/current_tree/equations/spreadsheet/spreadsheet_MK85.py>
 
-All we do is just creating pack of variables for each cell, named A0, B1, etc, of integer type. All of them are stored in cells[] dictionary. Key is a string. Then we parse all the strings from cells, and add to list of constraints A0=123 (in case of number in cell) or A0=B1+C2 (in case of expression in cell). There is a slight preparation: string like A0+B2 becomes cells[”A0”]+cells[”B2”].
+All we do is just creating pack of variables for each cell, named A0, B1, etc, of integer type. All of them are stored in *cells[]* dictionary. Key is a string. Then we parse all the strings from cells, and add to list of constraints *A0=123* (in case of number in cell) or *A0=B1+C2* (in case of expression in cell). There is a slight preparation: string like *A0+B2* becomes *cells[”A0”]+cells[”B2”]*.
 
-Then the string is evaluated using Python eval() method, which is highly dangerous[^9]: imagine if end-user could add a string to cell other than expression? Nevertheless, it serves our purposes well, because this is a simplest way to pass a string with expression into MK85.
+Then the string is evaluated using Python *eval()* method, which is highly dangerous[^9]: imagine if end-user could add a string to cell other than expression? Nevertheless, it serves our purposes well, because this is a simplest way to pass a string with expression into MK85.
 
 ### 3.11.1 Z3
 
@@ -1815,7 +1823,7 @@ Two first cells of the last row (C0 and C1) are linked to each other. Our progra
 
 Our question now is: which variables ”spoiling” the whole spreadsheet and ”to be dropped” to get everything solvable?
 
-We can fetch unsat core, i.e., list of variables which Z3 finds conflicting.
+We can fetch *unsat core*, i.e., list of variables which Z3 finds conflicting.
 
 ```
 ...
@@ -1826,7 +1834,7 @@ s.set(unsat_core=True)
         s.assert_and_track(e, coord_to_name(cur_R, cur_C
 ```
 
- `))`
+ `)`)
 
 ```
 ...
@@ -1838,7 +1846,7 @@ else:
 
 ( <https://smt.st/current_tree/equations/spreadsheet/spreadsheet_Z3_2.py> )
 
-We must explicitly turn on unsat core support and use assert_and_track() instead of add() method, because this feature slows down the whole process, and is turned off by default. That works:
+We must explicitly turn on unsat core support and use *assert_and_track()* instead of *add()* method, because this feature slows down the whole process, and is turned off by default. That works:
 
 ```
  % python 2.py test_circular
@@ -1846,7 +1854,7 @@ unsat
 [C0, C1]
 ```
 
-Perhaps, these variables could be removed from the 2D array, marked as unresolved and the whole spreadsheet could be recalculated again.
+Perhaps, these variables could be removed from the 2D array, marked as *unresolved* and the whole spreadsheet could be recalculated again.
 
 ... but. Needless to say, that this is a circular dependency, but not a problem (`C1+123` and `C0-123`):
 
@@ -1872,15 +1880,13 @@ sat
 
 Funny, but Microsoft Excel can’t handle such circular (but correct) dependencies:
 
-![Figure 3.6: Microsoft Excel](media/sat-smt-by-example-p086-156-172.jpg)
-
-*Figure 3.6: Microsoft Excel*
+![Figure 3.6](media/sat-smt-by-example-p086-156-172.jpg)
+*Figure 3.6:* Microsoft Excel
 
 What about LibreOffice Calc?
 
-![Figure 3.7: LibreOffice Calc](media/sat-smt-by-example-p086-361-172.jpg)
-
-*Figure 3.7: LibreOffice Calc*
+![Figure 3.7](media/sat-smt-by-example-p086-361-172.jpg)
+*Figure 3.7:* LibreOffice Calc
 
 Error 522 is[^10]: “Circular reference”, “Formula refers directly or indirectly to itself and the Iterations option is not set under Tools - Options - LibreOffice Calc - Calculate.”.
 
@@ -1888,11 +1894,10 @@ OK, I set this option on (to 0) and got Error 523:
 
 “The calculation procedure does not converge”, “Function missed a targeted value, or iterative references do not reach the minimum change within the maximum number of steps set.”
 
-Setting Iterations option to 1 seems to solve that problem:
+Setting *Iterations* option to 1 seems to solve that problem:
 
-![Figure 3.8: LibreOffice Calc](media/sat-smt-by-example-p087-121-172.jpg)
-
-*Figure 3.8: LibreOffice Calc*
+![Figure 3.8](media/sat-smt-by-example-p087-121-172.jpg)
+*Figure 3.8:* LibreOffice Calc
 
 ### 3.11.3 Stress test
 
@@ -1900,9 +1905,8 @@ How to generate a large random spreadsheet? What we can do. First, create random
 
 ^11Directed acyclic graph
 
-![Figure 3.9: Random DAG](media/sat-smt-by-example-p088-121-120.jpg)
-
-*Figure 3.9: Random DAG*
+![Figure 3.9](media/sat-smt-by-example-p088-121-120.jpg)
+*Figure 3.9:* Random DAG
 
 Arrows will represent information flow. So a vertex (node) which has no incoming arrows to it (indegree=0), can be set to a random number. Then we use topological sort to find dependencies between vertices. Then we assign spreadsheet cell names to each vertex. Then we generate random expression with random operations/numbers/cells to each cell, with the use of information from topological sorted graph.
 
@@ -1948,7 +1952,7 @@ Out[28]= /home/dennis/1.txt
 In[29]:= Grid[t,Frame->All,Alignment->Left]
 ```
 
-Here is an output from Grid[]:
+Here is an output from *Grid[]*:
 
 ![Figure](media/sat-smt-by-example-p089-254-138.png)
 
@@ -1970,9 +1974,8 @@ Black Box was inspired by the work of Godfrey Hounsfield who was awarded the 197
 
 Many of readers probably have seen CT scan device in dental clinics, like:
 
-![Figure 3.10: From the https://endocare.ca/ website](media/sat-smt-by-example-p090-121-172.jpg)
-
-*Figure 3.10: From the <https://endocare.ca/> website*
+![Figure 3.10](media/sat-smt-by-example-p090-121-172.jpg)
+*Figure 3.10:* From the <https://endocare.ca/> website
 
 Video: <https://youtu.be/0eoYdtAmr8s?t=114>. It rotates around your head and then returns to initial position. One half of device has something emitting (so far, no matter what is this: X-ray or MRI), another half has an array of detectors.
 
@@ -1981,56 +1984,56 @@ Here is we can simulate a simple tomograph. An “i” character is rotating and
 ```
 WIDTH= 11 HEIGHT= 11
 angleπ=(/4)*0
-     **       2
-     **       2
-              0
+    **      2
+    **      2
+             0
    ***      3
-     **       2
-     **       2
-     **       2
-     **       2
-     **       2
+    **      2
+    **      2
+    **      2
+    **      2
+    **      2
    ****     4
-              0
+             0
 [2, 2, 0, 3, 2, 2, 2, 2, 2, 4, 0] ,
 angleπ=(/4)*1
-              0
-              0
-  *          1
+             0
+             0
+  *         1
  **          2
-     *        1
-     **       2
-      **      2
+    *       1
+    **      2
+     **     2
      ****   4
-        *     1
-       *      1
-              0
+       *    1
+      *     1
+             0
 [0, 0, 1, 2, 1, 2, 2, 4, 1, 1, 0] ,
 angleπ=(/4)*2
-              0
-              0
-              0
-              0
+             0
+             0
+             0
+             0
           *  1
 ** *******  9
 ** *******  9
-   *      *  2
-              0
-              0
-              0
+   *     *  2
+             0
+             0
+             0
 [0, 0, 0, 0, 1, 9, 9, 2, 0, 0, 0] ,
 angleπ=(/4)*3
-              0
-              0
-        *     1
-        **    2
-       ** *  3
+             0
+             0
+       *    1
+       **   2
+      ** *  3
      ***    3
-     **       2
-              0
+    **      2
+             0
   **         2
    *         1
-              0
+             0
 [0, 0, 1, 2, 3, 3, 2, 0, 2, 1, 0] ,
 ```
 
@@ -2108,7 +2111,7 @@ ANGLES=len(vectors)
 for a in range(ANGLES):
     angle=a*(math.pi/ANGLES)
     rows=rotate(cells, angle)
-     r=0
+    r=0
     for row in rows:
         # sum of row must be equal to the corresponding element of vector:
         s.add(Sum(*row)==vectors[a][r])
@@ -2132,15 +2135,15 @@ That works:
 ```
 % python solve.py
 sat
-     **
-     **
+    **
+    **
 
    ***
-     **
-     **
-     **
-     **
-     **
+    **
+    **
+    **
+    **
+    **
    ****
 ```
 
@@ -2149,37 +2152,37 @@ In other words, all SMT-solver does here is solving a system of equations. So, 4
 ```
 WIDTH= 11 HEIGHT= 11
 angleπ=(/3)*0
-     **       2
-     **       2
-              0
+    **      2
+    **      2
+             0
    ***      3
-     **       2
-     **       2
-     **       2
-     **       2
-     **       2
+    **      2
+    **      2
+    **      2
+    **      2
+    **      2
    ****     4
-              0
+             0
 [2, 2, 0, 3, 2, 2, 2, 2, 2, 4, 0] ,
 angleπ=(/3)*1
-              0
-              0
-              0
+             0
+             0
+             0
  **          2
  **          2
    ***      3
      ****   4
-        **    2
-        *     1
-              0
-              0
+       **   2
+       *    1
+             0
+             0
 [0, 0, 0, 2, 2, 3, 4, 2, 1, 0, 0] ,
 angleπ=(/3)*2
-              0
-              0
-              0
-        **    2
-        **    2
+             0
+             0
+             0
+       **   2
+       **   2
      *****  5
      **       2
  **          2
@@ -2195,14 +2198,14 @@ No, it’s not enough:
 % time python solve3.py
 sat
  *  *
-     **
+    **
 
-      * **
+     * **
    **
    *  *
-     **
-      *    *
-*    *
+    **
+     *   *
+*   *
    ****
 ```
 
@@ -2276,7 +2279,7 @@ How many different ways can £2 be made using any number of coins?
 
 ( [Problem Euler 31 — Coin sums](http://projecteuler.net/problem=31) )
 
-Using Z3 for solving this is overkill, and also slow, but nevertheless, it works, showing all possible solutions as well. The piece of code for blocking already found solution and search for next, and thus, counting all solutions, was taken from Stack Overflow answer[^12]. This is also called “model counting”. Constraints like “a>=0” must be present, because Z3 solver will find solutions with negative numbers.
+Using Z3 for solving this is overkill, and also slow, but nevertheless, it works, showing all possible solutions as well. The piece of code for blocking already found solution and search for next, and thus, counting all solutions, was taken from Stack Overflow answer ^12. This is also called “model counting”. Constraints like “a>=0” must be present, because Z3 solver will find solutions with negative numbers.
 
 ```python
 #!/usr/bin/python3
@@ -2318,6 +2321,17 @@ Works very slow, and this is what it produces:
 [f = 0, b = 1, a = 153, d = 0, g = 0, h = 0, c = 1, e = 2]
 ...
 [f = 0, b = 31, a = 33, d = 2, g = 0, h = 0, c = 17, e = 0]
+```
+
+^12<http://stackoverflow.com/questions/11867611/z3py-checking-all-solutions-for-equation>,
+
+```
+another        question:                http://stackoverflow.com/questions/13395391/
+```
+
+<http://stackoverflow.com/questions/13395391/z3-finding-all-satisfying-models>
+
+```
 [f = 0, b = 30, a = 35, d = 2, g = 0, h = 0, c = 17, e = 0]
 [f = 0, b = 5, a = 50, d = 2, g = 0, h = 0, c = 24, e = 0]
 ```
@@ -2328,9 +2342,8 @@ Works very slow, and this is what it produces:
 
 Page 53 from the fasc1a.ps, or: <http://www.cs.utsa.edu/~wagner/knuth/fasc1a.pdf>
 
-![Figure 3.11: Page 53](media/sat-smt-by-example-p097-263-120.png)
-
-*Figure 3.11: Page 53*
+![Figure 3.11](media/sat-smt-by-example-p097-263-120.png)
+*Figure 3.11:* Page 53
 
 Soltuion:
 
@@ -2347,7 +2360,7 @@ x, y=BitVecs('x y', 4)
 s.add(ForAll(x, ForAll(y,  ((x+a)^b)-a == ((x-a)^b)+a  )
 ```
 
- `))`
+ `)`)
 
 ```python
 # enumerate all possible solutions:
@@ -2399,9 +2412,9 @@ results total= 128
 
 ## 3.16 Generating de Bruijn sequences using SMT solver
 
-(Untitled collection of math notes[^13]has a part about de Bruijn sequences.)
+(Untitled collection of math notes^(13)has a part about de Bruijn sequences.)
 
-The following piece of quite esoteric code calculates number of leading zero bits[^14]:
+The following piece of quite esoteric code calculates number of leading zero bits ^14:
 
 ```c
 int v[64]=
@@ -2417,6 +2430,11 @@ int LZCNT(uint32_t x)
     x |= x >> 4;
     x |= x >> 8;
     x |= x >> 16;
+```
+
+^13<https://xn--mxacd.xn--qxam/math-prog.pdf> ^14<https://en.wikipedia.org/wiki/Find_first_set>
+
+```c
     x *= 0x4badf0d;
     return v[x >> 26];
 }
@@ -2424,7 +2442,7 @@ int LZCNT(uint32_t x)
 
 (This is usually done using simpler algorithm, but it will contain conditional jumps, which is bad for CPUs starting at RISC. There are no conditional jumps in this algorithm.)
 
-The magic number used here is called de Bruijn sequence, and I once used bruteforce to find it (one of the results was 0x4badf0d, which is used here). But what if we need magic number for 64-bit values? Bruteforce is not an option here.
+The magic number used here is called *de Bruijn sequence*, and I once used bruteforce to find it (one of the results was *0x4badf0d*, which is used here). But what if we need magic number for 64-bit values? Bruteforce is not an option here.
 
 If you already read about these sequences in my blog or in other sources, you can see that the 32-bit magic number is a number consisting of 5-bit overlapping chunks, and all chunks must be unique, i.e., must not be repeating.
 
@@ -2432,7 +2450,7 @@ For 64-bit magic number, these are 6-bit overlapping chunks.
 
 To find the magic number, one can find a Hamiltonian path of a de Bruijn graph. But I’ve found that Z3 is also can do this, though, overkill, but this is more illustrative.
 
-*Listing 3.11: Z3Py program*
+*Listing 3.11:* Z3Py program
 
 ```python
 #!/usr/bin/python3
@@ -2465,9 +2483,9 @@ for i in range(64):
 
 We just enumerate all overlapping 6-bit chunks and tell Z3 that they must be unique (see `Distinct`).
 
-*Listing 3.12: The output*
+*Listing 3.12:* The output
 
-Overlapping chunks are clearly visible. So the magic number is 0x79c52dd0991abf60. Let’s check:
+Overlapping chunks are clearly visible. So the magic number is *0x79c52dd0991abf60*. Let’s check:
 
 ```c
 #include <stdint.h>
@@ -2502,10 +2520,10 @@ int main()
 
     // test
     for (int i=0; i<64; i++)
-     {
+    {
         printf ("input=0x%llx, result=%d\n", 1ULL<<i, bitpos (1ULL<<i));
         assert(bitpos(1ULL<<i)==i);
-     };
+    };
     assert(tzcnt (0xFFFF0000)==16);
     assert(tzcnt (0xFFFF0010)==4);
 };
@@ -2515,7 +2533,7 @@ That works!
 
 The problem is easy enough to be tackled MK85, although, it’s not as fast as Z3, of course: [src](https://smt.st/current_tree/equations/de_bruijn_SMT/64_MK85.py), [output](https://smt.st/current_tree/equations/de_bruijn_SMT/64_MK85.txt).
 
-## **3.17 Solving the** xy = 19487171 equation
+## 3.17 Solving the xy = 19487171 equation
 
 Find x,y for xy = 19487171. The correct result x=11, y=7. It’s like <http://reference.wolfram.com/language/ref/Surd.html>.
 
@@ -2545,7 +2563,7 @@ The non-standard function `bvmul_no_overflow` is used here. it behaves like bvmu
 (get-model)
 ```
 
-*Listing 3.13: The solution*
+*Listing 3.13:* The solution
 
 ```lisp
 (model
@@ -2565,17 +2583,11 @@ If a merchant buys 138 yards of cloth, some of which is black and some blue, for
 
 ( Anton Chekhov - The Tutor[^15]. )
 
-[^1]: <https://smt.st/current_tree/equations/kantorovich/from_book>
 [^2]: Integer Linear Programming
 [^3]: <https://www.bhavinionline.com/2014/10/whatsapp-picture-puzzle-find-weight-rabbit-cat-dog/>
-[^4]: <https://xn--mxacd.xn--qxam/math-prog.pdf>
 [^5]: The Art Of Computer Programming (Donald Knuth’s book)
-[^6]: <https://en.wikipedia.org/wiki/Sorting_network>
 [^7]: <https://www.claymath.org/sites/default/files/minesweeper.pdf>
 [^8]: The blog post in Russian: <http://thesz.livejournal.com/280784.html>
 [^9]: [Stack Overflow](http://stackoverflow.com/questions/1832940/is-using-eval-in-python-a-bad-practice)
 [^10]: <https://help.libreoffice.org/6.4/en-GB/text/scalc/05/02140000.html>
-[^12]: <http://stackoverflow.com/questions/11867611/z3py-checking-all-solutions-for-equation>, another question: <http://stackoverflow.com/questions/13395391/z3-finding-all-satisfying-models>
-[^13]: <https://xn--mxacd.xn--qxam/math-prog.pdf>
-[^14]: <https://en.wikipedia.org/wiki/Find_first_set>
 [^15]: [English translation](https://www.ibiblio.org/eldritch/ac/tutor.htm), [Russian original](https://ilibrary.ru/text/1103/p.1/index.html)

@@ -15,7 +15,7 @@ The following program header information is specific to UNIX System V Release 4.
 
 Some entries describe process segments; others give supplementary information and do not contribute to the process image. Segment entries may appear in any order, except as explicitly noted below. Defined type values follow; other values are reserved for future use.
 
-*Figure 2-1. Segment Types, `p_type`*
+*Figure 2-1.* Segment Types, `p_type`
 
 ```
           Name                Value
@@ -45,7 +45,7 @@ PT_LOAD    Thearrayelementspecifiesaloadablesegment,describedbyp_filesz and
 
 ### Base Address
 
-The virtual addresses in the program headers might not represent the actual virtual addresses of the program's memory image. Executable files typically contain absolute code. To let the process execute correctly, the segments must reside at the virtual addresses used to build the executable file. On the other hand, shared object segments typically contain position-independent code. This lets a segment's virtual address change from one process to another, without invalidating execution behavior. Though the system chooses virtual addresses for individual processes, it maintains the segments’ relative positions. Because position-independent code uses relative addressing between segments, the difference between virtual addresses in memory must match the difference between virtual addresses in the file. The difference between the virtual address of any segment in memory and the corresponding virtual address in the file is thus a single constant value for any one executable or shared object in a given process. This difference is the base address. One use of the base address is to relocate the memory image of the program during dynamic linking.
+The virtual addresses in the program headers might not represent the actual virtual addresses of the program's memory image. Executable files typically contain absolute code. To let the process execute correctly, the segments must reside at the virtual addresses used to build the executable file. On the other hand, shared object segments typically contain position-independent code. This lets a segment's virtual address change from one process to another, without invalidating execution behavior. Though the system chooses virtual addresses for individual processes, it maintains the segments’ *relative positions*. Because position-independent code uses relative addressing between segments, the difference between virtual addresses in memory must match the difference between virtual addresses in the file. The difference between the virtual address of any segment in memory and the corresponding virtual address in the file is thus a single constant value for any one executable or shared object in a given process. This difference is the *base address*. One use of the base address is to relocate the memory image of the program during dynamic linking.
 
 An executable or shared object file's base address is calculated during execution from three values: the virtual memory load address, the maximum page size, and the lowest virtual address of a program's loadable segment. To compute the base address, one determines the memory address associated with the lowest `p_vaddr` value for a `PT_LOAD` segment. This address is truncated to the nearest multiple of the maximum page size. The corresponding `p_vaddr` value itself is also truncated to the nearest multiple of the maximum page size. The base address is the difference between the truncated memory address and the truncated `p_vaddr` value.
 
@@ -53,7 +53,7 @@ Segment Permissions
 
 A program to be loaded by the system must have at least one loadable segment (although this is not required by the file format). When the system creates loadable segments' memory images, it gives access permissions as specified in the `p_flags` member.
 
-*Figure 2-2. Segment Flag Bits, `p_flags`*
+*Figure 2-2.* Segment Flag Bits, `p_flags`
 
 | Name Value |  | Meaning |
 |---|---|---|
@@ -66,7 +66,7 @@ All bits included in the `PF_MASKPROC` mask are reserved for processor-specific 
 
 If a permission bit is 0, that type of access is denied. Actual memory permissions depend on the memory management unit, which may vary from one system to another. Although all flag combinations are valid, the system may grant more access than requested. In no case, however, will a segment have write permission unless it is specified explicitly. The following table shows both the exact flag interpretation and the allowable flag interpretation. TIS-conforming systems may provide either.
 
-*Figure 2-3. Segment Permissions*
+*Figure 2-3.* Segment Permissions
 
 | Flag Value |  | Exact | Allowable |
 |---|---|---|---|
@@ -87,7 +87,7 @@ An object file segment comprises one or more sections, though this fact is trans
 
 Text segments contain read-only instructions and data, typically including the following sections. Other sections may also reside in loadable segments; these examples are not meant to give complete and exclusive segment contents.
 
-*Figure 2-4. Text Segment*
+*Figure 2-4.* Text Segment
 
 ```
   .text
@@ -101,7 +101,7 @@ Text segments contain read-only instructions and data, typically including the f
 
 Data segments contain writable data and instructions, typically including the following sections.
 
-*Figure 2-5. Data Segment*
+*Figure 2-5.* Data Segment
 
 ```
   .data
@@ -129,7 +129,7 @@ The interpreter receives control in one of two ways. First, it may receive a fil
 
 When building an executable file that uses dynamic linking, the link editor adds a program header element of type `PT_INTERP` to an executable file, telling the system to invoke the dynamic linker as the program interpreter.
 
-NOTE. The locations of the system provided dynamic linkers are processor—specific.
+*NOTE. The locations of the system provided dynamic linkers are processor—specific.*
 
 The executable file and the dynamic linker cooperate to create the process image for the program, which entails the following actions:
 
@@ -163,9 +163,9 @@ Otherwise, `LD_BIND_NOW` either does not occur in the environment or has a null 
 
 If an object file participates in dynamic linking, its program header table will have an element of type `PT_DYNAMIC`. This "segment" contains the `.dynamic` section. A special symbol, `_DYNAMIC`, labels the section, which contains an array of the following structures.
 
-*Figure 2-6. Dynamic Structure*
+*Figure 2-6.* Dynamic Structure
 
-```
+```c
 typedef struct {
           Elf32_Sword   d_tag;
           union {
@@ -181,11 +181,11 @@ For each object with this type, `d_tag` controls the interpretation of `d_un`.
 |  |  |
 |---|---|
 | `d_val` | These `Elf32_Word` objects represent integer values with various interpretations. |
-| `d_ptr` | These `Elf32_Addr` objects represent program virtual addresses. As mentioned previously, a file's virtual addresses might not match the memory virtual addresses during execution. When interpreting addresses contained in the dynamic structure, the dynamic linker computes actual addresses, based on the original file value and the memory base address. For consistency, files do not contain relocation entries to "correct" addresses in the dynamic structure. |
+| `d_ptr` | These `Elf32_Addr` objects represent program virtual addresses. As mentioned previously, a file's virtual addresses might not match the memory virtual addresses during execution. When interpreting addresses contained in the dynamic structure, the dynamic linker computes actual addresses, based on the original file value and the memory base address. For consistency, files do *not* contain relocation entries to "correct" addresses in the dynamic structure. |
 
 The following table summarizes the tag requirements for executable and shared object files. If a tag is marked "mandatory," then the dynamic linking array for a TIS ELF conforming file must have an entry of that type. Likewise, "optional" means an entry for the tag may appear but is not required.
 
-*Figure 2-7. Dynamic Array Tags, `d_tag`*
+*Figure 2-7.* Dynamic Array Tags, `d_tag`
 
 |  |  |  |  |  |  |
 |---|---|---|---|---|---|
@@ -332,7 +332,7 @@ When the link editor processes an archive library, it extracts library members a
 
 When the dynamic linker creates the memory segments for an object file, the dependencies (recorded in `DT_NEEDED` entries of the dynamic structure) tell what shared objects are needed to supply the program's services. By repeatedly connecting referenced shared objects and their dependencies, the dynamic linker builds a complete process image. When resolving symbolic references, the dynamic linker examines the symbol tables with a breadth-first search. That is, it first looks at the symbol table of the executable program itself, then at the symbol tables of the `DT_NEEDED` entries (in order), then at the second level `DT_NEEDED` entries, and so on. Shared object files must be readable by the process; other permissions are not required.
 
-NOTE. Even when a shared object is referenced multiple times in the dependency list, the dynamic linker will connect the object only once to the process.
+*NOTE. Even when a shared object is referenced multiple times in the dependency list, the dynamic linker will connect the object only once to the process.*
 
 Names in the dependency list are copies either of the `DT_SONAME` strings or the path names of the shared objects used to build the object file. For example, if the link editor builds an executable file using one shared object with a `DT_SONAME` entry of `lib1` and another shared object library with the path name `/usr/lib/lib2`, the executable file will contain `lib1` and `/usr/lib/lib2` in its dependency list.
 
@@ -348,7 +348,7 @@ All `LD_LIBRARY_PATH` directories are searched after those from `DT_RPATH`. Alth
 
 - Finally, if the other two groups of directories fail to locate the desired library, the dynamic linker searches `/usr/lib`.
 
-NOTE. For security, the dynamic linker ignores environmental search specifications (such as `LD_LIBRARY_PATH`) for set-user and set-group ID programs. It does, however, search `DT_RPATH` directories and `/usr/lib`. The same restriction may be applied to processes that have more then minimal privileges on systems with installed extended security systems.
+*NOTE. For security, the dynamic linker ignores environmental search specifications (such as* `LD_LIBRARY_PATH`)* for set-user and set-group ID programs. It does, however, search* `DT_RPATH` *directories and* `/usr/lib`.* The same restriction may be applied to processes that have more then minimal privileges on systems with installed extended security systems.*
 
 ### Global Offset Table
 
@@ -362,7 +362,7 @@ Similar to how the global offset table redirects position-independent address ca
 
 A hash table of `Elf32_Word` objects supports symbol table access. Labels appear below to help explain the hash table organization, but they are not part of the specification.
 
-*Figure 2-8. Symbol Hash Table*
+*Figure 2-8.* Symbol Hash Table
 
 ```
 nbucket
@@ -377,7 +377,7 @@ chain[nchain-1]
 
 The bucket array contains `nbucket` entries, and the chain array contains `nchain` entries; indexes start at 0. Both `bucket` and `chain` hold symbol table indexes. Chain table entries parallel the symbol table. The number of symbol table entries should equal `nchain`; so symbol table indexes also select chain table entries. A hashing function (shown below) accepts a symbol name and returns a value that may be used to computea `bucket` index. Consequently, if the hashing function returns the value `x` for some name, `bucket`[`x%nbucket`] gives an index, `y`, into both the symbol table and the chain table. If the symbol table entry is not the one desired, `chain`[`y`] gives the next symbol table entry with the same hash value. One can follow the chain links until either the selected symbol table entry holds the desired name or the chain entry contains the value `STN_UNDEF`.
 
-*Figure 2-9. Hashing Function*
+*Figure 2-9.* Hashing Function
 
 ```c
 unsigned long
@@ -385,12 +385,12 @@ elf_hash(const unsigned char *name)
 {
           unsigned long h = 0, g;
           while (*name)
-            {
+          {
                   h = (h << 4) + *name++;
                   if (g = h & 0xf0000000)
                          h ^= g >> 24;
                   h &= ~g;
-            }
+          }
           return h;
 }
 ```
@@ -401,20 +401,20 @@ After the dynamic linker has built the process image and performed the relocatio
 
 Before the initialization code for any object A is called, the initialization code for any other objects that object A depends on are called. For these purposes, an object A depends on another object B, if B appears in A’s list of needed objects (recorded in the DT_NEEDED entries of the dynamic structure). The order of initialization for circular dependencies is undefined. The initialization of objects occurs by recursing through the needed entries of each object. The initialization code for an object is invoked after the needed entries for that object have been processed. The order of processing among the entries of a particular list of needed objects is unspecified
 
-NOTE. Each processor supplement may optionally further restrict the algorithm used to determine the order of initialization. Any such restriction, however, may not conflict with the rules described by this specification.
+*NOTE. Each processor supplement may optionally further restrict the algorithm used to determine the order of initialization. Any such restriction, however, may not conflict with the rules described by this specification.*
 
 The following example illustrates two of the possible correct orderings which can be generated for the example NEEDED lists. In this example the a.out is dependent on b, d, and e. b is dependent on d and f, while d is dependent on e and g. From this information, a dependency graph can be drawn. The above algorithm on initialization will then allow the following specified initialization orderings among others.
 
 .
 
-*Figure 2-10. Initialization Ordering Example*
+*Figure 2-10.* Initialization Ordering Example
 
-![Figure 2-10. Initialization Ordering Example](media/elf-specification-p086-141-156.png)
+![Figure 2-10](media/elf-specification-p086-140-156.png)
 
 Similarly, shared objects may have termination functions, which are executed with the `atexit`(BA_OS) mechanism after the base process begins its termination sequence. The order in which the dynamic linker calls termination functions is the exact reverse order of their corresponding initialization functions. If a shared object has a termination function, but no initialization function, the termination function will execute in the order it would have as if the shared object's initialization function was present. The dynamic linker ensures that it will not execute any initialization or termination functions more than once.
 
 Shared objects designate their initialization and termination functions through the `DT_INIT` and `DT_FINI` entries in the dynamic structure, described in "Dynamic Section'' above. Typically, the code for these functions resides in the `.init` and `.fini` sections, mentioned in "Sections" of Chapter 1.
 
-NOTE. Although the `atexit`(BA_OS) termination processing normally will be done, it is not guaranteed to have executed upon process death. In particular, the process will not execute the termination processing if it calls `_exit` [see exit (BA_OS)] or if the process dies because it received a signal that it neither caught nor ignored.
+*NOTE. Although the* `atexit`(*BA_OS) termination processing normally will be done, it is not guaranteed to have executed upon process death. In particular, the process will not execute the termination processing if it calls* `_exit` *[see exit (BA_OS)] or if the process dies because it received a signal that it neither caught nor ignored.*
 
 The dynamic linker is not responsible for calling the executable file's `.init` section or registering the executable file's `.fini` section with `atexit`(BA_OS). Termination functions specified by users via the `atexit`(BA_OS) mechanism must be executed before any termination functions of shared objects.

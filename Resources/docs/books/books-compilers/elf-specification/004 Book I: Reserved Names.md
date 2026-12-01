@@ -10,7 +10,7 @@ RESERVED NAMES A-1
 
 Various sections hold program and control information. Sections in the list below are specified in Book I and Book III.
 
-*Figure A-1. Special Sections*
+*Figure A-1.* Special Sections
 
 Name
 
@@ -49,7 +49,7 @@ A-2 Book I: ELF (Executable and Linking Format)
 _DYNAMIC
 ```
 
-*Figure A-2. Dynamic Array Tags, `d_tag`*
+*Figure A-2.* Dynamic Array Tags, `d_tag`
 
 Name
 

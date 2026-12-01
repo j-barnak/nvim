@@ -63,7 +63,7 @@ sat
         ((_ zero_extend 16) box1pop)
         (bvmul ((_ zero_extend 16) box3pop) #x00000003)
         (bvmul ((_ zero_extend 16) box5pop) #x00000005)
-     )))
+    )))
 
 (assert (=
     ((_ zero_extend 16) cost_total)
@@ -71,7 +71,7 @@ sat
         ((_ zero_extend 16) box1pop)
         (bvmul ((_ zero_extend 16) box3pop) #x00000002)
         (bvmul ((_ zero_extend 16) box5pop) #x00000003)
-     )))
+    )))
 
 (assert (= cost_total #x0008))
 
@@ -95,7 +95,7 @@ sat
 
 In the era of audio cassettes (1980s, 1990s), many music lovers recorded their own mix tapes with tracks/songs they like. Each side of audio cassette was 30 or 45 minutes. The problem was to make such an order of songs, so that a minimal irritating ”silent” track at the end of each side would left. Surely, you wanted to use the space as efficiently, as possible.
 
-This is classic bin packing problem: all bins (or cassettes) are equally sized. Now let’s advance this problem further: bins can be different. You may want to backup your files to all sorts of storages you have: DVD-RWs, USB-sticks, remote hosts, cloud storage accounts, etc. This is a Multiple Knapsack Problem – you’ve got several knapsacks with different sizes.
+This is classic *bin packing problem*: all bins (or cassettes) are equally sized. Now let’s advance this problem further: bins can be different. You may want to backup your files to all sorts of storages you have: DVD-RWs, USB-sticks, remote hosts, cloud storage accounts, etc. This is a *Multiple Knapsack Problem* – you’ve got several knapsacks with different sizes.
 
 <https://smt.st/current_tree/knapsack/backup/backup.py> Choose any solution you like:
 
@@ -271,9 +271,9 @@ VM10 12    1300
 
 The problem: use as small number of servers, as possible. Fit VMs into them in the most efficient way, so that the free RAM/storage would be minimal.
 
-This is like knapsack problem. But the classic knapsack problem is about only one dimension (weight or size). We’ve two dimensions here: RAM and storage. This is called multidimensional knapsack problem.
+This is like knapsack problem. But the classic knapsack problem is about only one dimension (weight or size). We’ve two dimensions here: RAM and storage. This is called *multidimensional knapsack problem*.
 
-Another problem we will solve here is a bin packing problem. <https://smt.st/current_tree/knapsack/VM_packing/VM_pack.py> The result:
+Another problem we will solve here is a *bin packing problem*. <https://smt.st/current_tree/knapsack/VM_packing/VM_pack.py> The result:
 
 <https://smt.st/current_tree/knapsack/VM_packing/result.txt> Choose any solution you like...
 

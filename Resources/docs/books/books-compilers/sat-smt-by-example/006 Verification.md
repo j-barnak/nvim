@@ -14,11 +14,11 @@ void allocate_data_for_some_chunks(int num)
 
     void* chunks=malloc(num*sizeof(CHUNK));
 
-     ...
+    ...
 };
 ```
 
-Seems innocent? However, if a (remote) attacker can put a negative value into num, no exception is to be thrown, and `malloc()` will crash on too big input value, because `malloc()` takes unsigned `size_t` on input. unsigned int should be used instead of int for num, but many programmers use int as a generic type for everything.
+Seems innocent? However, if a (remote) attacker can put a negative value into num, no exception is to be thrown, and `malloc()` will crash on too big input value, because `malloc()` takes unsigned `size_t` on input. *unsigned int* should be used instead of *int* for num, but many programmers use *int* as a generic type for everything.
 
 ### 5.1.1 Signed addition
 
@@ -32,7 +32,7 @@ In other words, you want your expression to be evaluated on both ALUs correctly,
 
 And now we can ask Z3 SMT solver to find such an a/b inputs, for which the final comparison will fail.
 
-Needless to say, the default operations (+, -, comparisons, etc) in Z3’s Python API are signed, you can see this here[^2].
+Needless to say, the default operations (+, -, comparisons, etc) in Z3’s Python API are signed, you can see this here^2.
 
 Also, we can find the lower bound, or minimal possible inputs, using `minimize()`:
 
@@ -71,6 +71,11 @@ def toSigned32(n):
     return n | (-(n & 0x80000000))
 
 def toSigned64(n):
+```
+
+^2<https://github.com/Z3Prover/z3/blob/master/src/api/python/z3/z3.py>
+
+```python
     n = n & 0xffffffffffffffff
     return n | (-(n & 0x8000000000000000))
 
@@ -91,6 +96,7 @@ print ("a64=0x%x or %d" % (_a64, toSigned64(_a64)))
 print ("b64=0x%x or %d" % (_b64, toSigned64(_b64)))
 print ("out64=0x%x or %d" % (_out64, toSigned64(_out64)))
 
+
 a32=0x1 or 1
 b32=0x7fffffff or 2147483647
 out32=0x80000000 or -2147483648
@@ -102,9 +108,9 @@ out64=0x80000000 or 2147483648
 
 Right, `1+0x7fffffff = 0x80000000`. But the `0x80000000` value is negative already, because MSB[^3] is 1. However, add this on 64-bit ALU and the result will fit in 64-bit register.
 
-How would we fix this problem? We can devise a special function with wrapped addition:
+How would we fix this problem? We can devise a special function with *wrapped* addition:
 
-```
+```c
 /* Returns: a + b */
 
 /* Effects: aborts if a + b overflows */
@@ -114,15 +120,15 @@ __addvsi3(si_int a, si_int b)
 {
     si_int s = (su_int) a + (su_int) b;
     if (b >= 0)
-     {
+    {
         if (s < a)
             compilerrt_abort();
-     }
+    }
     else
-     {
+    {
         if (s >= a)
             compilerrt_abort();
-     }
+    }
     return s;
 }
 ```
@@ -135,7 +141,7 @@ Now I can simulate this function using Z3Py. I’m telling it: “find a solutio
 s.add(Not(If(b32>=0, a32+b32<a32, a32+b32>a32)))
 ```
 
-And it gives unsat, meaning, there is no counterexample, so the expression can be evaluated safely on both ALUs.
+And it gives *unsat*, meaning, there is no counterexample, so the expression can be evaluated safely on both ALUs.
 
 But is there a bug in my statement? Let’s check. Find inputs for which this piece of LLVM code will call `compilerrt_abort()`:
 
@@ -177,7 +183,7 @@ def func(a,b):
     return ((a^b)>>1) + (a&b)
 ```
 
-( Its internal workings is described here: 4.3 ) Z3 gives unsat for this function, because it can’t find counterexample.
+( Its internal workings is described here: [4.3](005%20Proofs.md#section-4.3) ) Z3 gives *unsat* for this function, because it can’t find counterexample.
 
 ### 5.1.3 Allocate memory for some chunks
 
@@ -286,7 +292,7 @@ out64=0x80000000 or 2147483648
 
 This is an artifact of two’s complement system. This is `INT_MIN`, and `-INT_MIN == INT_MIN`. It can lead to nasty bugs, and classic one is a naive implementations of `itoa()` or `printf()`.
 
-Take a look at this implementation of `itoa()` function from [Brian W. Kernighan, Dennis M. Ritchie, The C Programming Language, 2ed, (1988)]:
+Take a look at this implementation of `itoa()` function from [Brian W. Kernighan, Dennis M. Ritchie, *The C Programming Language*, 2ed, (1988)]:
 
 ```c
 void itoa(int n, char s[])
@@ -294,7 +300,7 @@ void itoa(int n, char s[])
     int i, sign;
     if ((sign = n) < 0) /* record sign */
         n = -n; /* make n positive */
-     i = 0;
+    i = 0;
     do { /* generate digits in reverse order */
         s[i++] = n % 10 + '0'; /* get next digit */
     } while ((n /= 10) > 0); /* delete it */
@@ -307,15 +313,15 @@ void itoa(int n, char s[])
 
 ( The full source code: <https://smt.st/current_tree/verif/int_over/itoa_KR.c> )
 
-From [Brian W. Kernighan, Dennis M. Ritchie, The C Programming Language, 2ed, (1988)]:
+From [Brian W. Kernighan, Dennis M. Ritchie, *The C Programming Language*, 2ed, (1988)]:
 
-Exercise 3-4. In a two’s complement number representation, our version of itoa does not handle the largest negative number, that is, the value of n equal to −(2^(wordsize-1)). Explain why not. Modify it to print that value correctly, regardless of the machine on which it runs.
+Exercise 3-4. In a two’s complement number representation, our version of *itoa* does not handle the largest negative number, that is, the value of *n* equal to −(2^(wordsize-1)). Explain why not. Modify it to print that value correctly, regardless of the machine on which it runs.
 
 The correct answer is: the function cannot process largest negative number (`INT_MIN` or 0x80000000 or -2147483648) correctly.
 
 So, suppose, you print a signed value. And you write something like:
 
-```
+```c
 if (input<0)
 {
     input=-input;
@@ -328,7 +334,7 @@ if (input<0)
 
 If a `INT_MIN` value (`0x80000000`) is passed, minus sign is printed, but the `input` variable still contain negative value. An additional check for `INT_MIN` is to be added to fix this.
 
-This is also called undefined behaviour in C/C++. The problem is that C language itself is old enough to be a witness of old iron – computers which could represent signed numbers in other ways than two’s complement representation: <ttps://en.wikipedia.org/wiki/Signed_number_representations>.
+This is also called *undefined behaviour* in C/C++. The problem is that C language itself is old enough to be a witness of *old iron* – computers which could represent signed numbers in other ways than two’s complement representation: <ttps://en.wikipedia.org/wiki/Signed_number_representations>.
 
 For this reason, C standard doesn’t guarantee that −1 will be `0xffffffff` (all bits set) on 32-bit registers, because the standard can’t guarantee you will run on a hardware with two’s complement representation of signed numbers.
 
@@ -336,7 +342,7 @@ However, almost all hardware you can currently use and buy uses two’s compleme
 
 More about the `abs()` problem:
 
-```
+```c
 This can become a security issue. I have seen one instance in the vasprintf
 implementation of libiberty, which is part of gcc, binutils and some other GNU
 software. vasprintf walks over the format string and tries to estimate how much
@@ -345,10 +351,10 @@ there is a construct %.*s or %*s, which means that the actual value should be
 taken from the stack.  The libiberty code did it like this:
 
           if (*p == '*')
-              {
+            {
               ++p;
               total_width += abs (va_arg (ap, int));
-              }
+            }
 
 This is actually two issues in one. The first issue is that total_width can
 overflow. The second issue is the one that is interesting in this context: abs
@@ -382,7 +388,7 @@ If you want to catch overflows on unsigned variables, use unsigned Z3 operations
 
 - [Understanding Integer Overflow in C/C++](https://www.cs.utah.edu/~regehr/papers/tosem15.pdf).
 - [Modular Bug-finding for Integer Overflows in the Large: Sound, Efficient, Bit-precise Static Analysis](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/z3prefix.pdf).
-- blexim – Basic Integer Overflows[^5]
+- blexim – Basic Integer Overflows^5
 - [C32SAT](http://fmv.jku.at/c32sat/).
 
 ## 5.2 Formal verification of population count functions using CBMC
@@ -391,9 +397,9 @@ This time we’ll prove equivalence of several 64-bit functions, a case when bru
 
 The population count function is the function that counts number of 1 bits in the input word, AKA Hamming weight.
 
-Many of them I’ve copypasted from the Wikipedia article[^6] about this function and from the chessprogramming.org website[^7].
+Many of them I’ve copypasted from the Wikipedia article^6 about this function and from the chessprogramming.org website^7.
 
-See also John Regehr’s blog post[^8] about it.
+See also John Regehr’s blog post^8 about it.
 
 These hackish functions are very arcane, hard to understand and therefore are highly prone to (unnoticed) typos.
 
@@ -421,6 +427,11 @@ int popcount64b(uint64_t x)
 {
     x -= (x >> 1) & m1;
     x = (x & m2) + ((x >> 2) & m2);
+```
+
+^5<http://phrack.org/issues/60/10.html> ^6<https://en.wikipedia.org/wiki/Hamming_weight> ^7<https://www.chessprogramming.org/Population_Count> ^8<https://blog.regehr.org/archives/1667>
+
+```c
     x = (x + (x >> 4)) & m4;
     x += x >>  8;
     x += x >> 16;
@@ -462,7 +473,7 @@ int popcount64_table(uint64_t x)
 
     rt=rt+tbl[(x>>(0*4))&0xf];
     rt=rt+tbl[(x>>(1*4))&0xf];
-     ...
+    ...
     rt=rt+tbl[(x>>(14*4))&0xf];
     rt=rt+tbl[(x>>(15*4))&0xf];
 
@@ -477,7 +488,7 @@ int popcount64_table2(uint64_t x)
         3, 4, 3, 4, 4, 5, 1, 2, 2, 3, 2, 3, 3,
         4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4,
         3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6,
-         ...
+        ...
         2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4,
         5, 5, 6, 3, 4, 4, 5, 4, 5, 5, 6, 4, 5,
         5, 6, 5, 6, 6, 7, 3, 4, 4, 5, 4, 5, 5,
@@ -488,7 +499,7 @@ int popcount64_table2(uint64_t x)
 
     rt=rt+tbl[(x>>(0*8))&0xff];
     rt=rt+tbl[(x>>(1*8))&0xff];
-     ...
+    ...
     rt=rt+tbl[(x>>(6*8))&0xff];
     rt=rt+tbl[(x>>(7*8))&0xff];
 
@@ -575,11 +586,12 @@ int popcount64d_my(uint64_t x)
 
     for (count=0; count<64 && x; count++)
 
-         x &= x - 1;
+                 x   & =   x   -   1 ;
 
     return count;
 
 }
+
 
 CBMC version 5.10 (cbmc-5.10) 64-bit x86_64 linux
 Parsing 1.c
@@ -618,7 +630,7 @@ int popcount64d_unrolled(uint64_t x)
     if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &=x-1; count++;};
     if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &=x-1; count++;};
 
-     ...
+    ...
 
     if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &=x-1; count++;};
     if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &= x-1; count++;};if (x) {x &=x-1; count++;};
@@ -917,7 +929,7 @@ Here I am encoding popcount64a() function and also its “naive” counterpart i
        (bvand (bvlshr naive_x (_ bv0 64)) (_ bv1 64))
        (bvand (bvlshr naive_x (_ bv1 64)) (_ bv1 64))
 
-        ...
+       ...
 
        (bvand (bvlshr naive_x (_ bv62 64)) (_ bv1 64))
        (bvand (bvlshr naive_x (_ bv63 64)) (_ bv1 64))
@@ -957,7 +969,7 @@ Kernighan’s unrolled function a bit tougher:
     (ite (= kern_x56 c0) c0 c1) (ite (= kern_x57 c0) c0 c1) (ite (= kern_x58 c0) c0 c1) (ite (= kern_x59 c0) c0
 ```
 
- `c1) (ite (= kern_x60 c0) c0 c1) (ite (= kern_x61 c0) c0 c1) (ite (= kern_x62 c0) c0 c1) (ite (= kern_x63 c0) c0` ⤦  `c1)`
+ `c1) (ite (= kern_x60 c0) c0 c1) (ite (= kern_x61 c0) c0 c1) (ite (= kern_x62 c0) c0 c1) (ite (= kern_x63 c0) c0` ⤦  `c1`)
 
 ```lisp
 )))
@@ -1000,7 +1012,7 @@ Now what about array encoding?
 (bvadd
        (select tbl (bvand (bvlshr tbl_x (_ bv0 64)) (_ bv15 64)))
        (select tbl (bvand (bvlshr tbl_x (_ bv4 64)) (_ bv15 64)))
-        ...
+       ...
        (select tbl (bvand (bvlshr tbl_x (_ bv56 64)) (_ bv15 64)))
        (select tbl (bvand (bvlshr tbl_x (_ bv60 64)) (_ bv15 64)))
 )))
@@ -1068,7 +1080,7 @@ assert f(0) is 0, f(1) is 1 ... f(15) is (4)
 (bvadd
        (f (bvand (bvlshr f_x (_ bv0 64)) (_ bv15 64)))
        (f (bvand (bvlshr f_x (_ bv4 64)) (_ bv15 64)))
-        ...
+       ...
        (f (bvand (bvlshr f_x (_ bv56 64)) (_ bv15 64)))
        (f (bvand (bvlshr f_x (_ bv60 64)) (_ bv15 64)))
 )))
@@ -1098,10 +1110,10 @@ unsigned search_ok_1 (char *s, unsigned len)
     if (len<2)
         return len; // not found
     for (unsigned i=0; i<len-1; i++)
-     {
+    {
         if (s[i]=='o' && s[i+1]=='k')
             return i; // found
-     };
+    };
     return len; // not found
 };
 ```
@@ -1117,7 +1129,7 @@ unsigned search_ok_2 (char *s, unsigned len)
         return len; // not found
     bool seen_o=false;
     for (unsigned i=0; i<len; i++)
-     {
+    {
         char ch=s[i]; // this is single read operation
         if (ch=='o')
             seen_o=true;
@@ -1125,7 +1137,7 @@ unsigned search_ok_2 (char *s, unsigned len)
             return i-1;   // found
         else
             seen_o=false; // reset
-     };
+    };
     return len; // not found
 };
 ```
@@ -1143,7 +1155,7 @@ unsigned search_eel (char *s, unsigned len)
         return len; // not found
     unsigned seen=0;
     for (unsigned i=0; i<len; i++)
-     {
+    {
         char ch=s[i]; // this is single read operation
         if (seen==0 && ch=='e')
             seen=1;
@@ -1153,7 +1165,7 @@ unsigned search_eel (char *s, unsigned len)
             return i-2; // found
         else
             seen=0;     // reset
-     }
+    }
     return len; // not found
 };
 ```
@@ -1168,10 +1180,10 @@ unsigned search_eel_brute (char *s, unsigned len)
     if (len<3)
         return len; // not found
     for (unsigned i=0; i<len-2; i++)
-     {
+    {
         if (s[i]=='e' && s[i+1]=='e' && s[i+2]=='l')
             return i;
-     };
+    };
     return len; // not found
 };
 
@@ -1202,7 +1214,7 @@ State 21 file kmp_eel2.c line 41 function check thread 0
 
 It failed for the string ”eeel”. After some thinking, we can find a problem. If a third character isn’t ’l’, but ’e’, we are in the middle of a long string of ’e’ characters. So if seen==2 and the input character isn’t ’l’, but ’e’, we shouldn’t advance the ’seen’ variable:
 
-```
+```c
 ...
 if (seen==0 && ch=='e')
         seen=1;
@@ -1235,14 +1247,14 @@ unsigned search_cocos_brute (char *s, unsigned len)
     if (len<5)
         return len;  // not found
     for (unsigned i=0; i<len-4; i++)
-     {
+    {
         if (s[i]=='c' &&
                 s[i+1]=='o' &&
                 s[i+2]=='c' &&
                 s[i+3]=='o' &&
                 s[i+4]=='s')
             return i; // found
-     };
+    };
     return len;      // not found
 };
 
@@ -1252,7 +1264,7 @@ unsigned search_cocos_naive (char *s, unsigned len)
         return len;  // not found
     unsigned seen=0;
     for (unsigned i=0; i<len; i++)
-     {
+    {
         char ch=s[i]; // this is single read operation
         if (seen==0 && ch=='c')
             seen=1;
@@ -1266,7 +1278,7 @@ unsigned search_cocos_naive (char *s, unsigned len)
             return i-4;  // found
         else
             seen=0;      // reset
-     }
+    }
     return len;      // not found
 };
 
@@ -1300,7 +1312,7 @@ State 21 file kmp_cocos.c line 47 function check thread
   s={ 'c', 'c', 'o', 'c', 'o', 's' } ({ 01100011, 01100011, 01101111, 01100011, 01101111, 01110011
 ```
 
- `})`
+ `}`)
 
 ```
 ...
@@ -1310,7 +1322,7 @@ A test failed for the ”ccocos” string.
 
 Here is the fix: if the first ’c’ is repeating, we shouldn’t advance the ’seen’ variable:
 
-```
+```c
 if (seen==0 && ch=='c')
         seen=1;
 else if (seen==1 && ch=='o')
@@ -1359,7 +1371,7 @@ That is, ”cococos”.
 
 And this is my fix:
 
-```
+```c
 ...
 else if (seen==4 && ch=='s')
     return i-4;  // found
@@ -1369,16 +1381,16 @@ else if (seen==4 && ch!='s')
     // (current state of ch='X')
     // but 'X' could be 'c' if the input string is 'cococos'
     if (ch=='c')
-     {
+    {
         // if the string is 'cococos',
         // we can say that we have already seen the 'coc' part of it:
         seen=3;
-     }
+    }
     else
-     {
+    {
         // 'X' is not 'c', so reset
         seen=0;
-     };
+    };
 }
 else
     seen=0;      // reset
@@ -1412,7 +1424,7 @@ State 21 file kmp_cocos.c line 96 function check thread
 
 It fails with ”coccocos”. We have to add another check for the repeating second ’c’ character.
 
-```
+```c
 ...
 else if (seen==3 && ch=='o')
         seen=4;
@@ -1437,55 +1449,55 @@ unsigned search_cocos_fixed (char *s, unsigned len)
         return len;  // not found
     unsigned seen=0;
     for (unsigned i=0; i<len; i++)
-     {
+    {
         char ch=s[i]; // this is single read operation
         if (seen==0 && ch=='c')
              seen=1;
         else if (seen==1 && ch=='o')
              seen=2;
         else if (seen==1 && ch!='o')
-         {
+        {
             // we can be here if the input is 'ccocos'
             if (ch=='c')
                 seen=1;
              else
                 seen=0;
-         }
+        }
         else if (seen==2 && ch=='c')
              seen=3;
         else if (seen==3 && ch=='o')
              seen=4;
         else if (seen==3 && ch!='o')
-         {
+        {
             // if input='coccocos'
             if (ch=='c')
                 seen=1;
              else
                 seen=0; // reset
-         }
+        }
         else if (seen==4 && ch=='s')
             return i-4;  // found
         else if (seen==4 && ch!='s')
-         {
+        {
             // the input string is 'cocoX' where X is not 's'
             // (current state of ch='X')
             // but 'X' could be 'c' if the input string is 'cococos'
             if (ch=='c')
-              {
+            {
                 // if the string is 'cococos',
                 // we can say that we have already seen the 'coc' part
 ```
 
-```
+```c
                     of it:
             seen=3;
-         }
+        }
         else
-         {
+        {
             // 'X' is not 'c', so reset
             seen=0;
-         };
-     }
+        };
+    }
     else
         seen=0;      // reset
 }
@@ -1503,7 +1515,7 @@ All the files used
 
 But what about bruteforce?
 
-Naive way of testing would be feeding all possible 15-character strings, that is: 256^15 test strings. But you can probably use only characters that are present in a substring: ’c’, ’o’, ’s’ for ’cocos’, plus a character acting as everything else, say, ’_’. That would result in 4^15 = 1, 073, 741, 824 test strings. Yes, it’s possible.
+Naive way of testing would be feeding all possible 15-character strings, that is: 256^15 test strings. But you can probably use only characters that are present in a substring: ’c’, ’o’, ’s’ for ’cocos’, plus a character acting as *everything else*, say, ’_’. That would result in 4^15 = 1, 073, 741, 824 test strings. Yes, it’s possible.
 
 ### 5.3.2 The DFA version
 
@@ -1520,7 +1532,7 @@ def KMP(pat):
     # https://stackoverflow.com/q/2397141
     dfa=[[0]*m for r in range(R)]
     dfa[ord(pat[0])][0]=1
-     x=0
+    x=0
     for j in range(1, m):
         for c in range(R):
             dfa[c][j] = dfa[c][x] # Copy mismatch cases.
@@ -1565,7 +1577,7 @@ def search(dfa, txt):
     m=len(dfa[0]) # len of pattern
     n=len(txt)
     j=0 # FA state
-     i=0
+    i=0
     while i<n and j<m:
         j = dfa[ord(txt[i])][j]
         i=i+1
@@ -1600,13 +1612,13 @@ def search_eel(txt):
     while i<n and j<m:
         ch=txt[i]
         if j==0 and ch=='e':
-              j=1
+            j=1
         elif j==1 and ch=='e':
-              j=2
+            j=2
         elif j==2 and ch=='e':
-              j=2
+            j=2
         elif j==2 and ch=='l':
-              j=3
+            j=3
         else:
             j=0 # reset
         i=i+1
@@ -1615,11 +1627,11 @@ def search_eel(txt):
     return n         # not found
 ```
 
-Do you see any similarities with the C code from the previous part 5.3.1? Yes, what we actually did, was FA, and the ’seen’ variable was used as a marker of current state. Here we use the ’j’ variable instead, but it’s almost the same! We reinvented DFA.
+Do you see any similarities with the C code from the previous part [5.3.1](#section-5.3.1)? Yes, what we actually did, was FA, and the ’seen’ variable was used as a marker of current state. Here we use the ’j’ variable instead, but it’s almost the same! We reinvented DFA.
 
-The KMP algorithm creates a DFA for each substring to be searched. This is preprocessing.
+The KMP algorithm creates a DFA for each substring to be searched. This is *preprocessing*.
 
-The DFA is then executes on the input string, in the very same fashion like regular expression matcher. (For a DFA used instead of RE[^12] matcher, see also another example in this book: 6.2. And also: 15.3.2.)
+The DFA is then executes on the input string, in the very same fashion like regular expression matcher. (For a DFA used instead of RE[^12] matcher, see also another example in this book: [6.2](007%20Regular%20expressions.md#section-6.2). And also: [15.3.2](016%20Synthesis.md#section-15.3.2).)
 
 All the files used
 
@@ -1627,7 +1639,7 @@ All the files used
 
 ### 5.3.3 The DFA-less version
 
-DFAs generated by the KMP algorithms are sparse and have regularities we can observe easily. One popular optimization is not using DFA, but rather a small ”partial match” table:
+DFAs generated by the KMP algorithms are *sparse* and have regularities we can observe easily. One popular optimization is not using DFA, but rather a small ”partial match” table:
 
 ```c
 // Knuth-Morris-Pratt algorithm
@@ -1645,11 +1657,11 @@ char *kmp_search(char *haystack, size_t haystack_size, char *needle, size_t need
     T = (int*) malloc((needle_size+1) * sizeof(int));
     T[0] = -1;
     for (i=0; i<needle_size; i++)
-     {
+    {
         T[i+1] = T[i] + 1;
         while (T[i+1] > 0 && needle[i] != needle[T[i+1]-1])
             T[i+1] = T[T[i+1]-1] + 1;
-     }
+    }
 
     printf ("restarts table:\n");
     for (i=0; i<needle_size+1; i++)
@@ -1657,27 +1669,27 @@ char *kmp_search(char *haystack, size_t haystack_size, char *needle, size_t need
 
     /* Perform the search */
     for (i=j=0; i<haystack_size; )
-     {
+    {
         if (j>=0)
             print_compare (haystack, i, needle, j);
         if (j < 0 || haystack[i] == needle[j])
-         {
+        {
             ++i, ++j;
             if (j == needle_size)
-              {
+            {
                 result = haystack+i-j;
                 break;
-              }
-         }
+            }
+        }
         else
-         {
+        {
             j = T[j];
             if (j==-1)
                 printf ("Restarting needle at the beginning\n");
              else
                 print_state_needle(needle, j);
-         };
-     }
+        };
+    }
     free(T);
     return result;
 }
@@ -1692,43 +1704,43 @@ T[1]=0
 T[2]=1
 T[3]=0
 going to compare: eex eel
-                     eel
+                   eel
+                   ^
+going to compare: eex eel
+                   eel
                     ^
 going to compare: eex eel
-                     eel
-                      ^
+                   eel
+                     ^
+Restarting needle at: eel
+                        ^
+going to compare: eex eel
+                    eel
+                     ^
+Restarting needle at: eel
+                       ^
 going to compare: eex eel
                      eel
-                       ^
-Restarting needle at: eel
-                          ^
+                     ^
+Restarting needle at the beginning
 going to compare: eex eel
                       eel
-                       ^
-Restarting needle at: eel
-                         ^
+                      ^
+Restarting needle at the beginning
 going to compare: eex eel
                        eel
                        ^
-Restarting needle at the beginning
 going to compare: eex eel
-                        eel
+                       eel
                         ^
-Restarting needle at the beginning
 going to compare: eex eel
-                         eel
+                       eel
                          ^
-going to compare: eex eel
-                         eel
-                          ^
-going to compare: eex eel
-                         eel
-                           ^
 ```
 
 The T[] table is small, which is good for cache memory. But please note: a character is to be loaded twice in case of restart. But this is fine, it’s cached anyway at that moment.
 
-Now the interesting thing: if the ’partial match’ table is empty (all zeroes), the search function can be implemented naively, like I tried in the first part 5.3.1.
+Now the interesting thing: if the ’partial match’ table is empty (all zeroes), the search function can be implemented naively, like I tried in the first part [5.3.1](#section-5.3.1).
 
 These are the cases of words like ’tesa’, ’lee’, ’banana’. But a non-empty table must be constructed for words like ’eel’, ’oops’, ’test’, ’elee’ – these are words where a prefix (1-character minimum) is repeated in the word. But this is not true for ’banana’ – there is no repeating prefix.
 
@@ -1742,7 +1754,7 @@ All the files used
 
 ## 5.4 Boyer-Moore string search algorithm explanation and formal verification using CBMC
 
-Previously I did this with Knuth-Morris-Pratt algorithm: 5.3.
+Previously I did this with Knuth-Morris-Pratt algorithm: [5.3](#section-5.3).
 
 So again, let’s try to reinvent string-search algorithm.
 
@@ -1771,7 +1783,7 @@ This too:
 ```
 HORSE TURTLE CAT
   CAT
-     ^
+    ^
 ```
 
 So if we see a character not in ’CAT’, we can advance 3 characters ahead:
@@ -1779,39 +1791,39 @@ So if we see a character not in ’CAT’, we can advance 3 characters ahead:
 ```
 HORSE TURTLE CAT
    CAT
-      ^
+     ^
 ```
 
 But this will fail too, also, the space (’ ’) character is absent in ’CAT’ too. OK, we advance 3 characters ahead:
 
 ```
 HORSE TURTLE CAT
-       CAT
-         ^
+      CAT
+        ^
 ```
 
 No, ’R’ is not in ’CAT’, advance again 3 characters ahead:
 
 ```
 HORSE TURTLE CAT
-          CAT
-            ^
+         CAT
+           ^
 ```
 
 Failing again... Adding 3 characters:
 
 ```
 HORSE TURTLE CAT
-              CAT
-                ^
+            CAT
+              ^
 ```
 
 This is important. ’A’ != ’T’, but ’A’ is in the ’CAT’ substring, so this time we advance only 1 character ahead, as in naive search algorithm:
 
 ```
 HORSE TURTLE CAT
-               CAT
-                 ^
+             CAT
+               ^
 ```
 
 Here we will compare 3 characters and return success. All this is way faster than naive string search algorithm, and is a strong competitor with Knuth-Morris-Pratt algorithm.
@@ -1826,50 +1838,50 @@ unsigned search_cat_BM_v1 (char *s, unsigned len)
     unsigned read_ops=0;
     unsigned skip; // default skip
     for (unsigned i=0; i<len-2; )
-     {
+    {
         skip=1;
         read_ops++;
         char char3=s[i+2]; // read operation
         if (char3=='t')
-         {
+        {
             read_ops++;
             char char2=s[i+1]; // read operation
             if (char2=='a')
-              {
+            {
                 read_ops++;
                 char char1=s[i]; // read operation
                 if (char1=='c')
-                  {
+                {
 printf ("%s read_ops=%d\n", __FUNCTION__, read_ops
 ```
 
  `);`
 
-```
+```c
                     return i; // found
-                  }
+                }
                 else
-                  {
+                {
                     // 1st character isn't 'c'
                     if ((char1!='c') && (char1!='a') && (char1!='t'))
                          skip=3;
-                  }
-              }
+                }
+            }
             else
-              {
+            {
                 // 2nd character isn't 'a'
                 if ((char2!='c') && (char2!='a') && (char2!='t'))
                     skip=3;
-              }
-         }
+            }
+        }
         else
-         {
+        {
             // 3rd character isn't 't'
             if ((char3!='c') && (char3!='a') && (char3!='t'))
                 skip=3;
-         }
+        }
         i=i+skip;
-     }
+    }
     printf ("%s read_ops=%d\n", __FUNCTION__, read_ops);
     return len; // not found
 };
@@ -1910,15 +1922,15 @@ But... we can also \<i>align\</i> substring so that the first ’C’ character 
 ```
 CACAT
   CAT
-     ^
+    ^
 ```
 
 We add a rule: ”if a mismatched character in string exist in substring, \<i>align\</i> substring so that they would match” or, in other words, ”if ’C’ in string isn’t equal to the last character in ’CAT’ substring, advance by 2 characters”:
 
-```
+```c
 if (char3=='t')
 {
-     ...
+    ...
 }
 else
 {
@@ -1956,7 +1968,7 @@ public BoyerMoore(String pat) {
         right[c] = -1;
     for (int j = 0; j < pat.length(); j++)
             right[pat.charAt(j)] = j;
-     }
+    }
 ...
     public int search(String txt) {
         int m = pat.length();
@@ -1968,10 +1980,10 @@ public BoyerMoore(String pat) {
                 if (pat.charAt(j) != txt.charAt(i+j)) {
                      skip = Math.max(1, j - right[txt.charAt(i+j)]);
                     break;
-                  }
-              }
+                }
+            }
             if (skip == 0) return i;    // found
-         }
+        }
         return n;                        // not found
 ```
 
@@ -1981,9 +1993,9 @@ And what if we search for ’COCOS’ substring? What if characters are repeatin
 
 ### 5.4.3 Formal verification using CBMC
 
-I did that already with my homebrew Knuth-Morris-Pratt algorithm: 5.3.
+I did that already with my homebrew Knuth-Morris-Pratt algorithm: [5.3](#section-5.3).
 
-*Listing 5.1: Increase object-bits and unwind options if not enough*
+*Listing 5.1:* Increase object-bits and unwind options if not enough
 
 ```
 cbmc --object-bits 9 --trace --function check \
@@ -1997,6 +2009,7 @@ cbmc --object-bits 9 --trace --function check \
         -DLEN=10 -DCBMC --unwind 9 \
 
         --unwinding-assertions BM_cat_v2.c
+
 
 CBMC version 5.54.0 (cbmc-5.54.0) 64-bit x86_64 linux
 Parsing BM_cat_v1.c
@@ -2087,7 +2100,7 @@ Now important note.
 
 If you modify these lines so that this conditional expression would compare with other characters...
 
-```
+```c
 ...
 {
     // 1st character isn't 'c'
@@ -2118,13 +2131,8 @@ It coincides with ’delta1’ rule from [the original Boyer-Moore paper](https:
 <https://news.ycombinator.com/item?id=26900640>
 
 [^1]: Arithmetic logic unit
-[^2]: <https://github.com/Z3Prover/z3/blob/master/src/api/python/z3/z3.py>
 [^3]: Most Significant Bit
-[^4]: See: [1](https://ai.googleblog.com/2006/06/extra-extra-read-all-about-it-nearly.html), <https://thebittheories.com/the-curious-case-of-binary-search-the-famous-bug-that-remained-undetected-for-20-years-973e89fc212>, also, see the “Beautiful Code” book (2007), Chapter 7, That Pesky Binary Search.
-[^5]: <http://phrack.org/issues/60/10.html>
-[^6]: <https://en.wikipedia.org/wiki/Hamming_weight>
-[^7]: <https://www.chessprogramming.org/Population_Count>
-[^8]: <https://blog.regehr.org/archives/1667>
+[^4]: See: [1](https://ai.googleblog.com/2006/06/extra-extra-read-all-about-it-nearly.html), <https://thebittheories.com/the-curious-case-of-binary-search-the-famous-bug-that-remained-undetected-for-20-years-973e89fc212>, also, see the “Beautiful Code” book (2007), Chapter 7, *That Pesky Binary Search*.
 [^9]: Uninterpreted Function
 [^10]: For non-English speakers: this is indeed a word. [Some kind of fish](https://en.wikipedia.org/wiki/Eel).
 [^11]: Finite Automaton

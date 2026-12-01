@@ -4,21 +4,26 @@
 
 I once worked on rewriting large piece of code into pure C, and there were a tests, several thousands. Testing process was painfully slow, so I thought if the test suite can be minimized somehow.
 
-(This is also called over-testing or test duplication.) What we can do is to run each test and get code coverage (information about which lines of code was executed and which are not). Then the task is to make such test suite, where coverage is maximum, and number of tests is minimal.
+(This is also called *over-testing* or *test duplication*.) What we can do is to run each test and get code coverage (information about which lines of code was executed and which are not). Then the task is to make such test suite, where coverage is maximum, and number of tests is minimal.
 
-In fact, this is set cover problem (also known as hitting set problem). While simpler algorithms exist (see Wikipedia[^1]), it is also possible to solve with SMT-solver.
+In fact, this is *set cover problem* (also known as *hitting set problem*). While simpler algorithms exist (see Wikipedia^1), it is also possible to solve with SMT-solver.
 
 First, I took LZSS[^2] compression/decompression code[^3] for the example, from Apple sources. Such routines are not easy to test. Here is my version of it: <https://smt.st/current_tree/MaxSxT/min_test_Z3/compression.c>. I’ve added random generation of input data to be compressed. Random generation is dependent of some kind of input seed. Standard `srand()`/`rand()` are not recommended to be used, but for such simple task as ours, it’s OK. I’ll generate[^4] 1000 tests with 0..999 seeds, that would produce random data to be compressed/decompressed/checked.
 
 After the compression/decompression routine has finished its work, GNU gcov utility is executed, which produces result like this:
 
-```
+```c
 ...
  3395: 189:     for (i = 1; i < F; i++) {
  3395: 190:         if ((cmp = key[i] - sp->text_buf[p +i]) != 0)
  2565: 191:             break;
     -: 192:     }
  2565: 193:     if (i > sp->match_length) {
+```
+
+^1<https://en.wikipedia.org/wiki/Set_cover_problem>
+
+```c
  1291: 194:         sp->match_position = p;
  1291: 195:         if ((sp->match_length = i) >= F)
 #####: 196:             break;
@@ -36,7 +41,7 @@ After the compression/decompression routine has finished its work, GNU gcov util
 
 A leftmost number is an execution count for each line. `#####` means the line of code hasn’t been executed at all. The second column is a line number.
 
-Now the Z3Py script, which will parse all these 1000 gcov results and produce minimal hitting set:
+Now the Z3Py script, which will parse all these 1000 gcov results and produce minimal *hitting set*:
 
 ```python
 #!/usr/bin/env python3
@@ -134,13 +139,13 @@ Further reading: <https://en.wikipedia.org/wiki/Set_cover_problem>, <https://en.
 
 ## 14.2 Making smallest possible test suite using OpenWBO
 
-My previous example (14.1) was made up. And now I can do it better.
+My previous example ([14.1](#section-14.1)) was made up. And now I can do it better.
 
 Once upon a time, I wrote my own x86/x64 disassembler. And a code like that is fragile and prone to bugs — any unnoticed typo can ruin a hour or two.
 
 How to test it? Just to be sure, I put as much to tests as possible. I enumerated all possible 2 bytes opcodes, etc. At some point, there were 12531 tests, like:
 
-```
+```c
 ...
 disas_test1(Fuzzy_True, (const byte*)"\xF3\x0F\x58\xF1", 3, "ADDSS XMM6, XMM1");
 disas_test1(Fuzzy_True, (const byte*)"\xF3\x0F\x59\xC0", 3, "MULSS XMM0, XMM0");
@@ -168,7 +173,7 @@ Basically, these are pairs: opcode + disassembled output.
 
 I modified my test code so that a test number can be set in arguments, and then prepended this to each test:
 
-```
+```c
 ...
 if (test_all || line==__LINE__) disas_test1(Fuzzy_True, (const byte*)"\xF3\x0F\x58\xF1", 3, "ADDSS XMM6, XMM1");
 if (test_all || line==__LINE__) disas_test1(Fuzzy_True, (const byte*)"\xF3\x0F\x59\xC0", 3, "MULSS XMM0, XMM0");
@@ -183,13 +188,13 @@ if (test_all || line==__LINE__) disas_test2_2op(Fuzzy_True, (const byte*)"\x00\x
 ...
 ```
 
-Also any disassembler, including mine, has a mega-table or mother-table or master-table that contains all opcodes, flags, instruction names, etc.
+Also any disassembler, including mine, has a *mega-table* or *mother-table* or *master-table* that contains all opcodes, flags, instruction names, etc.
 
 And I added a debugging statement: if a table entry is loaded, its number is being printed. And you’ll see why.
 
 I’m compiling the code so that it will generate GCOV-statistics:
 
-```
+```console
 gcc -fprofile-arcs -ftest-coverage -g \
         -DX86_DISASM_PRINT_INS_TBL_ENTRY \
         x86_disasm_tests.c x86_disas.c x86_register.c
@@ -214,7 +219,7 @@ done
 
 12531 files have been created. Filename consists of number1.number2, where number1 is a test number (or line number in tests.h) and number2 is a table entry loaded during testing. The contents is a typical GCOV’s output:
 
-```
+```c
 ...
         1:  651: if (IS_SET (p->new_flags, F_REG32_IS_LOWEST_PART_OF_1ST_BYTE))
     #####:  652:         mask=0xF8;
@@ -242,7 +247,7 @@ done
 
 This is how many times each line was executed during run. `#####` means never. `1` means one.
 
-Now the goal: to execute all lines at least once, with the help of as few tests as possible. This is how the problem can be stated in plain English language: for the line X, the test Y OR the test Z or the test M must be ran. We generate such (hard) clauses for each lines.
+Now the goal: to execute all lines at least once, with the help of as few tests as possible. This is how the problem can be stated in plain English language: *for the line X, the test Y OR the test Z or the test M must be ran*. We generate such (hard) clauses for each lines.
 
 Also, we say to MaxSAT solver to find such a solution, where as few tests would be True, as possible. And this is my Python program to do so:
 
@@ -304,7 +309,7 @@ for test_n in range(max_test_n):
 
 I run it:
 
-```
+```bash
 python minimize_tests1.py > 1.wcnf
 ```
 
@@ -338,7 +343,7 @@ c line= 521
 
 ”c” is comment. I’m putting line (of code) number here. So for line 768, any tests among 3432 6250 9716 9034 2020 4138 1308 5546 3433 4137 2728 7661 must be present, at least one. For line 375, a (single) test 1126 must be present.
 
-(By the way, it’s quite interesting to see what line of code is triggered by a single test. Surely, they are must be present in minimized test suite.) All test numbers are then enumerated as soft constraints.
+(By the way, it’s quite interesting to see what line of code is triggered by a *single* test. Surely, they are must be present in minimized test suite.) All test numbers are then enumerated as soft constraints.
 
 Now I’m running the Open-WBO MaxSAT solver on the given WCNF file:
 
@@ -378,7 +383,7 @@ for test in content[-1][2:].split(" "):
 
 And we found that to cover (almost) all lines of code in my disassembler, only 11 tests are enough!
 
-```
+```c
 if (test_all || line==__LINE__) disas_test1(Fuzzy_False, (const byte*)"\x64\xA3\x12\x34\x56\x78", 0x100, "FS: MOV[78563412h], EAX");
 if (test_all || line==__LINE__) disas_test1(Fuzzy_False, (const byte*)"\xD9\xEE", 0x123456, "FLDZ");
 if (test_all || line==__LINE__) disas_test1(Fuzzy_False, (const byte*)"\xF0\x66\x0F\xB1\x0B", 0x1234, "LOCKCMPXCHG [EBX], CX");
@@ -393,7 +398,7 @@ if (test_all || line==__LINE__) disas_test1(Fuzzy_True, (const byte*)"\xF2\x0F\x
 
  `);`
 
-```
+```c
 if (test_all || line==__LINE__) disas_test1(Fuzzy_True, (const byte*)"\xF3\x42\x0F\x11\x74\x1D\x98", 3, "MOVSS [RBP+R11-68h], XMM6");
 ```
 
@@ -401,7 +406,7 @@ if (test_all || line==__LINE__) disas_test1(Fuzzy_True, (const byte*)"\xF3\x42\x
 
 At this point, my readers perhaps could stop reading and reuse my ideas for their own code and tests.
 
-But... As I mentioned, a disassembler has a mega-table. And we want to touch each its entry during tests at least once, like each line of code. And this is a second version of my program:
+But... As I mentioned, a disassembler has a *mega-table*. And we want to touch each its entry during tests at least once, like each line of code. And this is a second version of my program:
 
 ```python
 #!/usr/bin/env python3
@@ -469,7 +474,7 @@ for test_n in range(max_test_n):
     print ("1 -"+str(test_n+1)+" 0")
 ```
 
-Now only 301 tests are enough to cover (almost) all lines in my disassembler and to touch (almost) all entries in the mega-table. Much better than 12531.
+Now only 301 tests are enough to cover (almost) all lines in my disassembler and to touch (almost) all entries in the *mega-table*. Much better than 12531.
 
 Also, Open-WBO seems to be a better tool for the job, it works faster than Z3. Or maybe Z3 can be tuned?
 
@@ -481,7 +486,7 @@ Donald Knuth’s TAOCP section 7.2.2.2 has the following exercise.
 
 Find a way to check, if it was soldered correctly, with no wires stuck at ground (always 0) or current (always 1). You can just enumerate all possible inputs (5) and this will be a table of correct inputs/outputs, 32 pairs. But you want to make fault check as fast as possible and minimize test set.
 
-This is almost a problem I’ve been writing before: 14.1.
+This is almost a problem I’ve been writing before: [14.1](#section-14.1).
 
 We want such a test set, so that all gates’ outputs will output 0 and 1, at least once. And the test set should be as small, as possible.
 
@@ -807,7 +812,7 @@ I’ve found this at <http://www.math.harvard.edu/archive/20_spring_05/handouts/
 
 ![Figure](media/sat-smt-by-example-p382-121-120.jpg)
 
-As in my previous examples, Z3 and SMT-solver may be overkill for the task. Simpler algorithm exists for this task (Hungarian algorithm/method)[^7].
+As in my previous examples, Z3 and SMT-solver may be overkill for the task. Simpler algorithm exists for this task (*Hungarian algorithm/method*)[^7].
 
 But again, I use it to demonstrate the problem + as SMT-solvers demonstration.
 
@@ -855,7 +860,7 @@ print (s.check())
 print (s.model())
 ```
 
-In plain English this means choose such columns, so that their sum would be as small as possible.
+In plain English this means *choose such columns, so that their sum would be as small as possible*.
 
 Result is seems to be correct:
 
@@ -929,7 +934,7 @@ The problem can also be stated in SMT-LIB 2.0 format, and solved using MK85:
 (get-model)
 ```
 
-*Listing 14.1: The result*
+*Listing 14.1:* The result
 
 ```lisp
 sat
@@ -946,7 +951,7 @@ sat
 
 ## 14.6 Find maximal clique using MaxSAT solver
 
-Untitled collection of math notes[^8]has a short intro to graph cliques.
+Untitled collection of math notes^(8)has a short intro to graph cliques.
 
 Though not the most efficient method, but very spectacular and instructive. In short: if there is no edge between a pair of vertices, these two vertices cannot be included in the solution simultaneously.
 
@@ -960,6 +965,11 @@ import my_utils, SAT_lib
 import sys, re
 
 VERTICES=50
+```
+
+^8<https://xn--mxacd.xn--qxam/math-prog.pdf>
+
+```python
 s=SAT_lib.SAT_lib(maxsat=True)
 
 f=open(sys.argv[1],"r")
@@ -1011,7 +1021,7 @@ while s.solve():
 
 Run:
 
-```
+```bash
 python3 1.py edges.txt
 ```
 
@@ -1208,7 +1218,8 @@ print ("from_customer_wallet_100=", m[from_customer_wallet_100])
 
 print ("from_customer=", m[from_customer])
 
-sat
+
+s a t
 
 from_cash_register_1= 0
 
@@ -1225,6 +1236,7 @@ from_cash_register_50= 0
 from_cash_register_100= 0
 
 from_cash_register= 20
+
 
 from_customer_wallet_1= 2
 
@@ -1571,8 +1583,10 @@ What about a jar (a can without top (or bottom))?
     (bvadd (bvmul_no_overflow Circumference Height)
            AreaOfBase)))
 
+
 (minimize SurfaceOfJar)
 ...
+
 
 sat
 (model
@@ -1605,35 +1619,35 @@ See also: <https://demonstrations.wolfram.com/MinimizingTheSurfaceAreaOfACylinde
 
 ## 14.10 Choosing between short/long jumps in x86 assembler
 
-As you may know, there are two JMP instructions in x86: short one (EB xx) and long one (E9 xx xx xx xx). The first can encode short offsets: [current_address-127 ... current_address+128], the second can encode 32-bit offset. During assembling (converting assembly code into machine opcodes) you can put long JMPs, and it’s OK. But here is a problem: you may want to make your code as tight as possible and use short JMPs whenever possible. Given the fact that JMPs are inside code itself and affecting code size. What can you do?
+As you may know, there are two JMP instructions in x86: short one (EB xx) and long one (E9 xx xx xx xx). The first can encode *short offsets*: [current_address-127 ... current_address+128], the second can encode 32-bit offset. During assembling (converting assembly code into machine opcodes) you can put *long* JMPs, and it’s OK. But here is a problem: you may want to make your code as tight as possible and use *short* JMPs whenever possible. Given the fact that JMPs are inside code itself and affecting code size. What can you do?
 
 This is an example of some assembly program:
 
 ```python
 label_1:
-          ;
+         ;
          ; block 1      block1_size
-          ;
+         ;
          JMP label_3    JMP_1_size
 label_2:
-          ;
+         ;
          ; block 2      block2_size
-          ;
+         ;
          JMP label_5    JMP_2_size
 label_3:
-          ;
+         ;
          ; block 3      block3_size
-          ;
+         ;
          JMP label_2    JMP_3_size
 label_4:
-          ;
+         ;
          ; block 4      block4_size
-          ;
+         ;
          JMP label_1    JMP_4_size
 label_5:
-          ;
+         ;
          ; block 5      block5_size
-          ;
+         ;
          JMP label_3    JMP_5_size
 
 from z3 import *
@@ -1688,7 +1702,7 @@ print s.check()
 print s.model()
 ```
 
-*Listing 14.2: The result*
+*Listing 14.2:* The result
 
 ```
 sat
@@ -1704,15 +1718,13 @@ sat
  JMP_3_offset = 95]
 ```
 
-I.e., JMP_4 and JMP_5 JMPs must be long ones, others can be short ones. Other simplification I made for the sake of example: short conditional Jcc’s can also be encoded using 2 bytes, long ones using 6 bytes rather than 5 (5 is unconditional JMP).
+I.e., JMP_4 and JMP_5 JMPs must be *long* ones, others can be *short* ones. Other simplification I made for the sake of example: *short* conditional Jcc’s can also be encoded using 2 bytes, *long* ones using 6 bytes rather than 5 (5 is unconditional JMP).
 
 How could you solve it without ILP solver? It’s like a hamburger — you change a JMP from one type to another and the whole hamburger would shrink or stretch, and all addresses would be recalculated, again and again.
 
-[^1]: <https://en.wikipedia.org/wiki/Set_cover_problem>
 [^2]: Lempel–Ziv–Storer–Szymanski
 [^3]: <https://github.com/opensource-apple/kext_tools/blob/master/compression.c>
 [^4]: <https://smt.st/current_tree/MaxSxT/min_test_Z3/gen_gcov_tests.sh>
 [^5]: Weighted Conjunctive normal form
 [^6]: <https://xn--mxacd.xn--qxam/math-prog.pdf>
 [^7]: See also: <https://en.wikipedia.org/wiki/Hungarian_algorithm>.
-[^8]: <https://xn--mxacd.xn--qxam/math-prog.pdf>

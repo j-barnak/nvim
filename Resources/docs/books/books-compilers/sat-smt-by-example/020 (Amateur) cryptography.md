@@ -1,8 +1,8 @@
 # (Amateur) cryptography
 
-## 19.1 Professional cryptography
+## 19.1 *Professional* cryptography
 
-Let’s back to the method we previously used (17.1) to construct expressions using running Python function.
+Let’s back to the method we previously used ([17.1](018%20Symbolic%20execution.md#section-17.1)) to construct expressions using running Python function.
 
 We can try to build expression for the output of XXTEA encryption algorithm:
 
@@ -10,7 +10,7 @@ We can try to build expression for the output of XXTEA encryption algorithm:
 
 Now results for just one round, for each of 4 outputs:
 
-<https://smt.st/current_tree/crypto/1round.txt> Somehow, the size of the expression for each subsequent output is bigger. I hope I haven’t been mistaken? And this is just for 1 round. For 2 rounds, size of all 4 expression is ≈ 970KB. For 3 rounds, this is ≈ 115MB. For 4 rounds, I have not enough RAM on my computer. Expressions exploding exponentially. And there are 19 rounds. You can weigh it.
+<https://smt.st/current_tree/crypto/1round.txt> Somehow, the size of the expression for each subsequent output is bigger. I hope I haven’t been mistaken? And this is just for 1 round. For 2 rounds, size of all 4 expression is ≈ 970KB. For 3 rounds, this is ≈ 115MB. For 4 rounds, I have not enough RAM on my computer. Expressions *exploding* exponentially. And there are 19 rounds. You can weigh it.
 
 Perhaps, you can simplify these expressions: there are a lot of excessive parenthesis, but I’m highly pessimistic, cryptoalgorithms constructed in such a way to not have any spare operations.
 
@@ -18,7 +18,7 @@ In order to crack it, you can use these expressions as system of equation and tr
 
 In other words, theoretically, you can build a system of equation like this: MD5(x) = 12341234..., but expressions are so huge so it’s impossible to solve them. Yes, cryptographers are fully aware of this and one of the goals of the successful cipher is to make expressions as big as possible, using reasonable time and size of algorithm.
 
-Nevertheless, you can find numerous papers about breaking these cryptosystems with reduced number of rounds: when expression isn’t exploded yet, sometimes it’s possible. This cannot be applied in practice, but such an experience has some interesting theoretical uses.
+Nevertheless, you can find numerous papers about breaking these cryptosystems with reduced number of rounds: when expression isn’t *exploded* yet, sometimes it’s possible. This cannot be applied in practice, but such an experience has some interesting theoretical uses.
 
 ### 19.1.1 Attempts to break “serious” crypto
 
@@ -36,7 +36,7 @@ CryptoMiniSat itself exist to support XOR operation, which is ubiquitous in cryp
 
 ## 19.2 Amateur cryptography
 
-(Another term is Low-Complexity Cryptography.)
+(Another term is *Low-Complexity Cryptography*.)
 
 This is what you can find in serial numbers, license keys, executable file packers, CTF[^1], malware, etc. Sometimes even ransomware (but rarely nowadays, in 2017-2021).
 
@@ -44,7 +44,7 @@ Java obfuscators encrypts text strings using very simple algorithms. Amateur cry
 
 Amateur cryptography is usually based not on theory, but on visual complexity: if its creator getting results which are seems chaotic enough, often, one stops to improve it further. This is security based not even on obscurity, but on a chaotic mess. This is also sometimes called “The Fallacy of Complex Manipulation” [see [RFC4086](https://tools.ietf.org/html/rfc4086)].
 
-Devising your own cryptoalgorithm is a very tricky thing to do. This can be compared to devising your own PRNG. Even famous Donald Knuth in 1959 constructed one, and it was visually very complex, but, as it turns out in practice, it has very short cycle of length 3178 [see TAOCP vol.II page 4, (1997).]
+Devising your own cryptoalgorithm is a very tricky thing to do. This can be compared to devising your own PRNG. Even famous Donald Knuth in 1959 constructed one, and it was visually very complex, but, as it turns out in practice, it has very short cycle of length 3178 see [TAOCP vol.II page 4, (1997).]
 
 The very first problem is that making an algorithm which can generate very long expressions is tricky thing itself. A common mistake is to use operations like XOR and rotations/permutations, which can’t help much. Even worse: some people think that XORing a value several times can be better, like: (x⊕1234)⊕ 5678. Obviously, these two XOR operations (or more precisely, any number of it) can be reduced to a single one. Same story about applied operations like addition and subtraction—they all also can be reduced to single one.
 
@@ -71,7 +71,7 @@ uint32_t rotr32b (uint32_t x, uint32_t n)
 void megahash (uint32_t buf[4])
 {
     for (int i=0; i<4; i++)
-     {
+    {
         uint32_t t0=buf[0]^0x12345678^buf[1];
         uint32_t t1=buf[1]^0xabcdef01^buf[2];
         uint32_t t2=buf[2]^0x23456789^buf[3];
@@ -81,7 +81,7 @@ void megahash (uint32_t buf[4])
         buf[1]=rotr32b(t1, 2);
         buf[2]=rotl32b(t2, 3);
         buf[3]=rotr32b(t3, 4);
-     };
+    };
 };
 
 int main()
@@ -105,7 +105,7 @@ Here is how we can make its work harder by making rotations dependent of inputs,
 void megahash (uint32_t buf[4])
 {
     for (int i=0; i<16; i++)
-     {
+    {
         uint32_t t0=buf[0]^0x12345678^buf[1];
         uint32_t t1=buf[1]^0xabcdef01^buf[2];
         uint32_t t2=buf[2]^0x23456789^buf[3];
@@ -115,17 +115,17 @@ void megahash (uint32_t buf[4])
         buf[1]=rotr32b(t1, t2&0x1F);
         buf[2]=rotl32b(t2, t3&0x1F);
         buf[3]=rotr32b(t3, t0&0x1F);
-     };
+    };
 };
 ```
 
-Addition (or modular addition[^2], as cryptographers say) can make things even harder:
+Addition (or *modular addition*[^2], as cryptographers say) can make things even harder:
 
 ```c
 void megahash (uint32_t buf[4])
 {
     for (int i=0; i<4; i++)
-     {
+    {
         uint32_t t0=buf[0]^0x12345678^buf[1];
         uint32_t t1=buf[1]^0xabcdef01^buf[2];
         uint32_t t2=buf[2]^0x23456789^buf[3];
@@ -135,31 +135,31 @@ void megahash (uint32_t buf[4])
         buf[1]=rotr32b(t1, t3&0x1F)+t2;
         buf[2]=rotl32b(t2, t1&0x1F)+t3;
         buf[3]=rotr32b(t3, t2&0x1F)+t4;
-     };
+    };
 };
 ```
 
-Heavy operations for SAT/SMT are shifts/rotates by a variable, division, remainder. Easy operations: shifts/rotates by constant, bit twiddling.
+*Heavy operations* for SAT/SMT are shifts/rotates by a variable, division, remainder. *Easy operations*: shifts/rotates by constant, bit twiddling.
 
 As en exercise, you can try to make a block cipher which KLEE wouldn’t break. This is quite sobering experience.
 
 Another exercise is to make an algorithm that converts a plain text in English or your native language to the block of the same length, but with highest possible entropy. It’s not an easy task. (Data compression is cheating.)
 
-An easy way to test your algorithm: encrypt numbers starting at 0 and feed the resulting ciphertext to diehard test[^4] (like in Counter/CTR encryption mode). These tests are designed to check PRNGs. In other words, these tests shouldn’t find any regularities in a list of random numbers, as well as in a ciphertext.
+An easy way to test your algorithm: encrypt numbers starting at 0 and feed the resulting ciphertext to *diehard test*[^4] (like in Counter/CTR encryption mode). These tests are designed to check PRNGs. In other words, these tests shouldn’t find any regularities in a list of random numbers, as well as in a ciphertext.
 
 Summary: if you deal with amateur cryptography, you can always give KLEE and SMT solver a try. Even more: sometimes you have only decryption function, and if algorithm is simple enough, KLEE or SMT solver can reverse things back.
 
 If a SAT/SMT solver can find a key faster than bruteforce, this is usually a very bad symptom for the algorithm.
 
-One amusing thing to mention: if you try to implement amateur cryptoalgorithm in Verilog/VHDL language to run it on FPGA, maybe in brute-force way, you can find that EDA[^5] tools can optimize many things during synthesis (this is the word they use for “compilation”) and can leave cryptoalgorithm much smaller/simpler than it was. Even if you try to implement DES[^6] algorithm in bare metal with a fixed key, Altera Quartus can optimize first round of DES and make it slightly smaller/faster than others.
+One amusing thing to mention: if you try to implement amateur cryptoalgorithm in Verilog/VHDL language to run it on FPGA, maybe in brute-force way, you can find that EDA[^5] tools can optimize many things during synthesis (this is the word they use for “compilation”) and can leave cryptoalgorithm much smaller/simpler than it was. Even if you try to implement DES[^6] algorithm *in bare metal* with a fixed key, Altera Quartus can optimize first round of DES and make it slightly smaller/faster than others.
 
 ### 19.2.1 Avalanche effect
 
-A significant property of the serious cryptography is: “The two inputs differ by only a single bit, but approximately half the bits are different in the digests.” [cited from Alan A. A. Donovan, Brian W. Kernighan — The Go Programming Language]. This is also known as the avalanche effect in cryptography.
+A significant property of the *serious* cryptography is: “The two inputs differ by only a single bit, but approximately half the bits are different in the digests.” [cited from Alan A. A. Donovan, Brian W. Kernighan — The Go Programming Language]. This is also known as the *avalanche effect* in cryptography.
 
 Let’s see, how two SHA256 hashes will differ if the input strings are differ in one bit?
 
-*Listing 19.1: \*NIX shell*
+*Listing 19.1:* *NIX shell
 
 ```
 % echo hello0 | sha256sum
@@ -169,7 +169,7 @@ aa36f6c221b2295332d8de275e4b9e1fd2383a8ca3f2598022958b82a1f85ce0  -
 8d678c54ff53cac1efd6d62697aeb5a005491cd04b83228fd8411ba9f02b98e7  -
 ```
 
-*Listing 19.2: Wolfram Mathematica*
+*Listing 19.2:* Wolfram Mathematica
 
 ```
 In[]:= a=16^^aa36f6c221b2295332d8de275e4b9e1fd2383a8ca3f2598022958b82a1f85ce0
@@ -263,12 +263,12 @@ int __cdecl sub_832EC0(unsigned int MAC_or_HDD_SN, char*out_str)
 
     v4 = MAC_or_HDD_SN;
     if ( MAC_or_HDD_SN <= 1000000 )
-     {
+    {
         if ( MAC_or_HDD_SN <= 1000 )
             v4 = 1001001 * MAC_or_HDD_SN;
         else
             v4 = 1001 * MAC_or_HDD_SN;
-     }
+    }
     v5 = 112 + v4 % (532123 + 916245078);
     v6 = (signed int)(112 + v4 % (532123 + 916245078)) %1000000;
     v2 = v5 % 1000;
@@ -281,8 +281,8 @@ int __cdecl sub_832EC0(unsigned int MAC_or_HDD_SN, char*out_str)
     sprintf(
             out_str,
             (const char *)L"%03d%03d%03d%03d",
-              v1,
-              v7,
+            v1,
+            v7,
             v8 % 1000,
             (v8 % 1000 + 1000 * (v7 + 1000 * v1)) % 719);
 }
@@ -297,8 +297,8 @@ int main()
 
 ### 19.2.6 Examples of breaking it using SAT/SMT solvers
 
-- Reversing the petya ransomware with constraint solvers (Z3)[^10].
-- Dcoder – kao’s “Toy Project” and Algebraic Cryptanalysis[^11].
+- Reversing the petya ransomware with constraint solvers (Z3) ^10.
+- Dcoder – kao’s “Toy Project” and Algebraic Cryptanalysis ^11.
 
 ### 19.2.7 Case study: a simple hash function
 
@@ -316,6 +316,11 @@ sub_401510      proc near
     mov     rdx, 5D7E0D1F2E0F1F84h
     mov     rax, rcx        ; input
     imul    rax, rdx
+```
+
+^10<https://0xec.blogspot.com/2016/04/reversing-petya-ransomware-with.html> ^11<https://yurichev.com/mirrors/SAT_SMT_crypto/solution.pdf>
+
+```
     mov     rdx, 388D76AEE8CB1500h
     mov     ecx, eax
     and     ecx, 0Fh
@@ -343,7 +348,7 @@ sub_401510      endp
 
 The example was compiled by GCC, so the first argument is passed in ECX. If you don’t have Hex-Rays or Ghidra, or if you don’t trust to it, you can try to reverse this code manually. One method is to represent the CPU registers as local C variables and replace each instruction by a one-line equivalent expression, like:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -379,7 +384,7 @@ Then, we are going to rewrite it gradually, keeping in mind all registers usage.
 
 Here is the first step:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -415,7 +420,7 @@ uint64_t f(uint64_t input)
 
 Next step:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -449,7 +454,7 @@ uint64_t f(uint64_t input)
 
 We can spot the division using multiplication. Indeed, let’s calculate the divider in Wolfram Mathematica:
 
-*Listing 19.3: Wolfram Mathematica*
+*Listing 19.3:* Wolfram Mathematica
 
 ```
 In[1]:=N[2^(64 + 5)/16^^8888888888888889]
@@ -458,7 +463,7 @@ Out[1]:=60.
 
 We get this:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -486,7 +491,7 @@ uint64_t f(uint64_t input)
 
 One more step:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -507,7 +512,7 @@ uint64_t f(uint64_t input)
 
 By simple reducing, we finally see that it’s calculating the remainder, not the quotient:
 
-```
+```c
 uint64_t f(uint64_t input)
 {
     uint64_t rax, rbx, rcx, rdx, r8;
@@ -563,21 +568,21 @@ Still, without any special cryptographic knowledge, we may try to break this alg
 
 Here is the Python source code:
 
-```
- 1  #!/usr/bin/env python3
- 2
- 3  from z3 import *
- 4
- 5  C1=0x5D7E0D1F2E0F1F84
- 6  C2=0x388D76AEE8CB1500
- 7  C3=0xD2E9EE7E83C4285B
- 8
- 9  inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2i3 i4 i5 i6 outp', 64)
-10
-11  s = Solver()
-12  s.add(i1==inp*C1)
-13  s.add(i2==RotateRight (i1, i1 & 0xF))
-14  s.add(i3==i2 ^ C2)
+```python
+#!/usr/bin/env python3
+
+from z3 import *
+
+C1=0x5D7E0D1F2E0F1F84
+C2=0x388D76AEE8CB1500
+C3=0xD2E9EE7E83C4285B
+
+inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2i3 i4 i5 i6 outp', 64)
+
+s = Solver()
+s.add(i1==inp*C1)
+s.add(i2==RotateRight (i1, i1 & 0xF))
+s.add(i3==i2 ^ C2)
 15  s.add(i4==RotateLeft(i3, i3 & 0xF))
 16  s.add(i5==i4 + C3)
 17  s.add(outp==RotateLeft (i5, URem(i5, 60)))
@@ -597,7 +602,7 @@ We see the variable definitions on line 7. These are just 64-bit variables. `i1.
 
 Then we add the so-called constraints on lines 10..15. The last constraint at 17 is the most important one: we are going to try to find an input value for which our algorithm will produce 10816636949158156260.
 
-RotateRight, RotateLeft, URem—are functions from Z3 Python API, not related to Python language.
+*RotateRight, RotateLeft, URem*—are functions from Z3 Python API, not related to Python language.
 
 Then we run it:
 
@@ -619,13 +624,13 @@ outp=0x961C69FF0AEFD7E4
 
 But, as we noticed before, the function we work with is not bijective, so there may be other correct input values. An SMT solver is not capable of producing more than one result, but let’s hack our example slightly, by adding line 21, which implies “look for any other results than this”:
 
-```
-1  #!/usr/bin/env python3
-2
-3  from z3 import *
-4
-5  C1=0x5D7E0D1F2E0F1F84
-6  C2=0x388D76AEE8CB1500
+```python
+#!/usr/bin/env python3
+
+from z3 import *
+
+C1=0x5D7E0D1F2E0F1F84
+C2=0x388D76AEE8CB1500
  7  C3=0xD2E9EE7E83C4285B
  8
  9  inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2i3 i4 i5 i6 outp', 64)
@@ -667,22 +672,22 @@ outp=0x961C69FF0AEFD7E4
 
 This can be automated. Each found result can be added as a constraint and then the next result will be searched for. Here is a slightly more sophisticated example:
 
-```
- 1  #!/usr/bin/env python3
- 2
- 3  from z3 import *
- 4
- 5  C1=0x5D7E0D1F2E0F1F84
- 6  C2=0x388D76AEE8CB1500
- 7  C3=0xD2E9EE7E83C4285B
- 8
- 9  inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2 i3 i4 i5 i6 outp', 64)
-10
-11  s = Solver()
-12  s.add(i1==inp*C1)
-13  s.add(i2==RotateRight (i1, i1 & 0xF))
-14  s.add(i3==i2 ^ C2)
-15  s.add(i4==RotateLeft(i3, i3 & 0xF))
+```python
+#!/usr/bin/env python3
+
+from z3 import *
+
+C1=0x5D7E0D1F2E0F1F84
+C2=0x388D76AEE8CB1500
+C3=0xD2E9EE7E83C4285B
+
+inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2 i3 i4 i5 i6 outp', 64)
+
+s = Solver()
+s.add(i1==inp*C1)
+s.add(i2==RotateRight (i1, i1 & 0xF))
+s.add(i3==i2 ^ C2)
+s.add(i4==RotateLeft(i3, i3 & 0xF))
 16  s.add(i5==i4 + C3)
 17  s.add(outp==RotateLeft (i5, URem(i5, 60)))
 18
@@ -718,12 +723,12 @@ So there are 16 correct input values for `0x92EE577B63E80B73` as a result. The s
 
 Let’s also try to research our algorithm a bit more. Acting on a sadistic whim, let’s find if there are any possible input/output pairs in which the lower 32-bit parts are equal to each other?
 
-Let’s remove the outp constraint and add another, at line 17:
+Let’s remove the *outp* constraint and add another, at line 17:
 
-```
-1  #!/usr/bin/env python3
-2
-3  from z3 import *
+```python
+#!/usr/bin/env python3
+
+from z3 import *
  4
  5  C1=0x5D7E0D1F2E0F1F84
  6  C2=0x388D76AEE8CB1500
@@ -765,18 +770,17 @@ outp=0xC9D3C17A12C00535
 
 Let’s be more sadistic and add another constraint: last 16 bits must be
 
-```
-   0x1234:
+```python
+0x1234:
+#!/usr/bin/env python3
 
-1  #!/usr/bin/env python3
-2
-3  from z3 import *
-4
-5  C1=0x5D7E0D1F2E0F1F84
-6  C2=0x388D76AEE8CB1500
-7  C3=0xD2E9EE7E83C4285B
-8
-9  inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2i3 i4 i5 i6 outp', 64)
+from z3 import *
+
+C1=0x5D7E0D1F2E0F1F84
+C2=0x388D76AEE8CB1500
+C3=0xD2E9EE7E83C4285B
+
+inp, i1, i2, i3, i4, i5, i6, outp = BitVecs('inp i1 i2i3 i4 i5 i6 outp', 64)
 11  s = Solver()
 12  s.add(i1==inp*C1)
 13  s.add(i2==RotateRight (i1, i1 & 0xF))
@@ -848,6 +852,4 @@ There is also a case of 3DES or Triple DES. Several variants are available, and 
 [^7]: <http://beginners.re>
 [^8]: Message authentication code
 [^9]: Elliptic curve cryptography
-[^10]: <https://0xec.blogspot.com/2016/04/reversing-petya-ransomware-with.html>
-[^11]: <https://yurichev.com/mirrors/SAT_SMT_crypto/solution.pdf>
 [^12]: This example was also used by Murphy Berzish in his lecture about SAT and SMT: <http://mirror.csclub.uwaterloo.ca/csclub/mtrberzi-sat-smt-slides.pdf>, <http://mirror.csclub.uwaterloo.ca/csclub/mtrberzi-sat-smt.mp4>

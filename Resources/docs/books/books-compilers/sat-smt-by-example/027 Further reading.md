@@ -15,19 +15,19 @@
 
 ## 26.2 SAT-specific
 
-Instead of epigraph: “There is a 350+ book from 2015 by Donald Knuth in the art of programming series on SAT. So the nerdiness of SAT has highest blessing.”[^9].
+Instead of epigraph: “There is a 350+ book from 2015 by Donald Knuth in the art of programming series on SAT. So the nerdiness of SAT has highest blessing.”^9.
 
-- Donald Knuth – TAOCP 7.2.2.2. Satisfiability[^10]. Since the Postscript file is freely available at Donald Knuth’s website, I converted it to PDF and put it to my website: [Download here](https://yurichev.com/mirrors/Donald%20Knuth/TAOCP%206a%207.2.2.2%20(SAT%29/fasc6a.pdf).
-- Niklas Een, Niklas Sorensson – Translating Pseudo-Boolean Constraints into SAT[^11].
-- Armin Biere – Using High Performance SAT and QBF Solvers[^12].
-- Armin Biere – Tutorial on Model Checking (2008)[^13] – short history of SAT solvers and model checking.
+- Donald Knuth – TAOCP 7.2.2.2. Satisfiability ^10. Since the Postscript file is freely available at Donald Knuth’s website, I converted it to PDF and put it to my website: [Download here](https://yurichev.com/mirrors/Donald%20Knuth/TAOCP%206a%207.2.2.2%20(SAT%29/fasc6a.pdf).
+- Niklas Een, Niklas Sorensson – Translating Pseudo-Boolean Constraints into SAT ^11.
+- Armin Biere – Using High Performance SAT and QBF Solvers^12.
+- Armin Biere – Tutorial on Model Checking (2008)^13 – short history of SAT solvers and model checking.
 - <https://en.wikipedia.org/wiki/Tseytin_transformation>. G. S. Tseitin
-- On the Complexity of Derivation in Propositional Calculus[^14].
+- On the Complexity of Derivation in Propositional Calculus^14.
 - Martin Finke – Equisatisfiable SAT Encodings of Arithmetical Operations
 
 15.
 
-- Satisfiability / Suggested Format (1993)[^16].
+- Satisfiability / Suggested Format (1993) ^16.
 
 ## 26.3 SMT-specific
 
@@ -38,6 +38,8 @@ Instead of epigraph: “There is a 350+ book from 2015 by Donald Knuth in the ar
 - Since 2022, all SMT-related discussion is moved into: <https://smtlib.zulipchat.com/>
 - SMT-LIB standard: <https://smt-lib.org/papers/smt-lib-reference-v2.6-r2017-07-18.pdf>
 - David R. Cok – The SMT-LIBv2 Language and Tools: A Tutorial: <http://smtlib.github.io/jSMTLIB/SMTLIBTutorial.pdf>
+
+^9<https://twitter.com/ArminBiere/status/1288132283443142661> ^10<http://www-cs-faculty.stanford.edu/~knuth/fasc6a.ps.gz> ^11<http://minisat.se/downloads/MiniSat+.pdf> ^12<http://fmv.jku.at/biere/talks/Biere-TPTPA11.pdf> ^13<http://fmv.jku.at/biere/talks/Biere-AB08-talk.pdf> ^14<https://yurichev.com/mirrors/SAT/Tseitin/> ^15<http://www.martin-finke.de/documents/Masterarbeit_bitblast_Finke.pdf> ^16<https://yurichev.com/mirrors/SAT/dimacs-cnf.pdf>
 
 ### 26.3.1 Benchmarks
 
@@ -63,9 +65,9 @@ Some people say these branchless tricks and hacks were only relevant for old RIS
 
 Also, such hacks got their second life to be used in cryptography. Many important primitives should be executed in constant time, to prevent side-channel attacks.
 
-*Listing 26.1: A piece of code from OpenSSH 7.x*
+*Listing 26.1:* A piece of code from OpenSSH 7.x
 
-```
+```c
 /*
  * increment counter 'ctr',
  * the counter is of size 'len' bytes and stored in network-byte-order.
@@ -91,7 +93,7 @@ aesctr_inc(u8 *ctr, u32 len)
                 x = (x | (x >> 2)) & 0x3;
                 x = (x | (x >> 1)) & 0x1;
                  add *= (x^1);
-         }
+        }
 #endif
 }
 ```
@@ -104,10 +106,3 @@ aesctr_inc(u8 *ctr, u32 len)
 [^6]: <http://www.cse.chalmers.se/~laurako/links/ADuctSlides/L10.html>
 [^7]: <http://theory.stanford.edu/~nikolaj/programmingz3.html>
 [^8]: <https://stackoverflow.com/questions/tagged/z3>
-[^9]: <https://twitter.com/ArminBiere/status/1288132283443142661>
-[^10]: <http://www-cs-faculty.stanford.edu/~knuth/fasc6a.ps.gz>
-[^11]: <http://minisat.se/downloads/MiniSat+.pdf>
-[^12]: <http://fmv.jku.at/biere/talks/Biere-TPTPA11.pdf>
-[^13]: <http://fmv.jku.at/biere/talks/Biere-AB08-talk.pdf>
-[^14]: <https://yurichev.com/mirrors/SAT/Tseitin/>
-[^16]: <https://yurichev.com/mirrors/SAT/dimacs-cnf.pdf>

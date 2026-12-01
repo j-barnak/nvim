@@ -4,9 +4,8 @@
 
 Page 41 from fasc0b.ps or <http://www.cs.utsa.edu/~wagner/knuth/fasc0b.pdf>.
 
-![Figure 20.1: Page 41](media/sat-smt-by-example-p538-379-120.png)
-
-*Figure 20.1: Page 41*
+![Figure 20.1](media/sat-smt-by-example-p538-379-120.png)
+*Figure 20.1:* Page 41
 
 For exists/forall/forall:
 
@@ -17,8 +16,8 @@ For exists/forall/forall:
             (or x y)
             (or (not x) z)
             (or y (not z))
-         )))
-     )
+        )))
+    )
 )
 (check-sat)
 ```
@@ -51,20 +50,19 @@ sat
 
 Page 34 from fasc0b.ps or <http://www.cs.utsa.edu/~wagner/knuth/fasc0b.pdf>.
 
-![Figure 20.2: Page 34](media/sat-smt-by-example-p539-445-120.png)
-
-*Figure 20.2: Page 34*
+![Figure 20.2](media/sat-smt-by-example-p539-445-120.png)
+*Figure 20.2:* Page 34
 
 For (a):
 
 ```lisp
 (assert
     (forall ((x Bool) (y Bool) (z Bool))
-         (=
+        (=
             (or (xor x y) z)
             (xor (or x z) (or y z))
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
@@ -74,11 +72,11 @@ For (b):
 ```lisp
 (assert
     (forall ((x Bool) (y Bool) (z Bool) (w Bool))
-         (=
+        (=
             (or (xor w x y) z)
             (xor (or w z) (or x z) (or y z))
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```
@@ -88,11 +86,11 @@ For (c):
 ```lisp
 (assert
     (forall ((x Bool) (y Bool) (z Bool))
-         (=
+        (=
             (or (xor x y) (xor y z))
             (or (xor x z) (xor y z))
-         )
-     )
+        )
+    )
 )
 (check-sat)
 ```

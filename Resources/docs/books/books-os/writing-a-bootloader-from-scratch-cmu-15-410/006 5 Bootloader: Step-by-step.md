@@ -1,13 +1,13 @@
 # 5 Bootloader: Step-by-step
 
-This section presents a step-by-step outline of the bootloader stages and their respective tasks. The details of each task is covered in Section 6.
+This section presents a step-by-step outline of the bootloader stages and their respective tasks. The details of each task is covered in Section [6](007%206%20Bootloader%3A%20Details.md#section-6).
 
 ## 5.1 boot0
 
 boot0 minimally must accomplish the following tasks:
 
 1. Disable interrupts.
-2. Canonicalize %CS:%EIP (see Section 6.1 below).
+2. Canonicalize %CS:%EIP (see Section [6.1](007%206%20Bootloader%3A%20Details.md#section-6.1) below).
 3. Load segment registers (%DS, %ES, %FS, %GS, %SS).
 4. Set the stack pointer.
 5. Enable interrupts.

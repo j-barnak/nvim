@@ -8,7 +8,7 @@ Operating System Specific (UNIX System V Release 4)
 
 This book describes aspects of the ELF format that are specific to application programs designed to run on UNIX System V Release 4 or other operating systems that comply with the System V Interface Definition.
 
-NOTE. For information on references such as BA_OS, refer to the System V Interface Definition, 3rd Edition.
+*NOTE. For information on references such as BA_OS, refer to the System V Interface Definition, 3rd Edition.*
 
 ## Sections
 
@@ -26,7 +26,7 @@ Two members in the section header, `sh_link` and `sh_info`, hold special informa
 
 .
 
-*Figure 1-1. `sh_link` and `sh_info` Interpretation*
+*Figure 1-1.* `sh_link` and `sh_info` Interpretation
 
 ```
 sh_type               sh_link               sh_info
@@ -44,7 +44,7 @@ The following sections hold program and control information used in UNIX System 
 
 The `.init` and `.fini` sections contribute to the process initialization and termination code.
 
-*Figure 1-2. Special Sections*
+*Figure 1-2.* Special Sections
 
 ```
     Name             Type                   Attributes
@@ -77,11 +77,11 @@ st_name      If the value is non-zero, it represents a string table index that g
              Otherwise, the symbol table entry has no name.
 ```
 
-NOTE. External C symbols have the same names in C and object files' symbol tables.
+*NOTE. External C symbols have the same names in C and object files' symbol tables.*
 
 Function symbols (those with type `STT_FUNC`) in shared object files have special significance. When another object file references a function from a shared object, the link editor automatically creates a procedure linkage table entry for the referenced symbol. Shared object symbols with types other than `STT_FUNC` will not be referenced automatically through the procedure linkage table. See "Symbol Table" descriptions in Book I and "Function Addresses'' in the appendix at the end of this book for details.
 
 Global and weak symbols differ in two major ways.
 
 - When the link editor combines several relocatable object files, it does not allow multiple definitions of `STB_GLOBAL` symbols with the same name. On the other hand, if a defined global symbol exists, the appearance of a weak symbol with the same name will not cause an error. The link editor honors the global definition and ignores the weak ones. Similarly, if a common symbol exists (that is, a symbol whose `st_shndx` field holds `SHN_COMMON`), the appearance of a weak symbol with the same name will not cause an error. The link editor honors the common definition and ignores the weak ones.
-- When the link editor searches archive libraries, it extracts archive members that contain definitions of undefined global symbols. The member's definition may be either a global or a weak symbol. The link editor does not extract archive members to resolve undefined weak symbols. Unresolved weak symbols have a zero value.
+- When the link editor searches archive libraries, it extracts archive members that contain definitions of undefined global symbols. The member's definition may be either a global or a weak symbol. The link editor does *not* extract archive members to resolve undefined weak symbols. Unresolved weak symbols have a zero value.

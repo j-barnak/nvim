@@ -41,7 +41,7 @@ object 0: data: b'\x00steven\x00'
 
 This is indeed the correct string, although, not aligned with start and end of buffer.
 
-Now this RE can match only binary strings that are divisible by 3 (15.3.2):
+Now this RE can match only binary strings that are divisible by 3 ([15.3.2](016%20Synthesis.md#section-15.3.2)):
 
 ```c
 #include "klee.h"
@@ -55,9 +55,9 @@ int main(void)
     if (slre_match("^(1(01*0)*1)*$", s, BUF_SIZE-1, NULL
 ```
 
- `, 0, 0)`
+ `, 0, 0`)
 
-```
+```c
             ==BUF_SIZE-1)
         klee_assert(0);
 }
@@ -86,7 +86,7 @@ int main(void)
     if (slre_match("^(1(01*0)*1)*$", s, BUF_SIZE-1, NULL
 ```
 
- `, 0, 0)`
+ `, 0, 0`)
 
 ```
             ==BUF_SIZE-1)
@@ -116,7 +116,7 @@ I’m going to use <https://github.com/katef/libfsm>, a tool that can produce a 
 
 ![Figure](media/sat-smt-by-example-p176-365-120.png)
 
-But we are programmers, not mathematicians. libfsm can also produce a pure C function that will behave as this DFA:
+But we are programmers, not mathematicians. *libfsm* can also produce a pure C function that will behave as this DFA:
 
 ```c
 int
@@ -136,28 +136,28 @@ fsm_main(const char *s)
             switch ((unsigned char) *p) {
             case 'c': state = S1; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S1: /* e.g. "c" */
             switch ((unsigned char) *p) {
             case 'o': state = S2; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S2: /* e.g. "co" */
             switch ((unsigned char) *p) {
             case 'l': state = S3; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S3: /* e.g. "col" */
             switch ((unsigned char) *p) {
             case 'o': state = S4; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S4: /* e.g. "colo" */
@@ -165,14 +165,14 @@ fsm_main(const char *s)
             case 'u': state = S5; break;
             case 'r': state = S6; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S5: /* e.g. "colou" */
             switch ((unsigned char) *p) {
             case 'r': state = S6; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S6: /* e.g. "color" */
@@ -180,26 +180,25 @@ fsm_main(const char *s)
 
         default:
             ; /* unreached */
-         }
-     }
+        }
+    }
 
     /* end states */
     switch (state) {
     case S6: return 0x1; /* "colou?r" */
     default: return -1; /* unexpected EOT */
-     }
+    }
 }
 ```
 
-Now this is important part – this function can be used in place of RE matcher. It will work exactly as it. In fact, it emulates DFA for this RE.
+Now this is important part – this function can be used *in place* of RE matcher. It will work exactly as it. In fact, it emulates DFA for this RE.
 
 It can be used instead of RE matcher in practice, because it works way faster than any RE library. Of course, it has an obvious limitation – it’s hardcoded/hardwired to a single RE.
 
 It’s very easy to implement DFA in hardware:
 
 ![Figure 6.1](media/sat-smt-by-example-p178-206-189.png)
-
-*Figure 6.1*
+*Figure 6.* 1
 
 (The picture has been shamelessly stolen from [this page](https://instrumentationtools.com/topic/finite-state-machine/).) You see, there is only ROM[^1] (as a transition function) and (shift) register. Nothing else. (Please ignore ’outputs’ at ROM.) This can be implemented in FPGA[^2] or ASIC[^3] without any problem. In practice, it can filter a voluminous network traffic for a pattern or RAM[^4]: without using a CPU[^5] or GPU[^6]. So if your FPGA/ASIC is clocked at 1GHz, it can process 10^9 symbols per second, no matter how complex your RE is.
 
@@ -230,63 +229,63 @@ fsm_main(const char *s)
             case 'O': state = S2; break;
             case 'F': state = S3; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S1: /* e.g. "N" */
             switch ((unsigned char) *p) {
             case 'e': state = S12; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S2: /* e.g. "O" */
             switch ((unsigned char) *p) {
             case 'p': state = S10; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S3: /* e.g. "F" */
             switch ((unsigned char) *p) {
             case 'r': state = S4; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S4: /* e.g. "Fr" */
             switch ((unsigned char) *p) {
             case 'e': state = S5; break;
             default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S5: /* e.g. "Fre" */
     switch ((unsigned char) *p) {
     case 'e': state = S6; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S6: /* e.g. "Net" */
     switch ((unsigned char) *p) {
     case 'B': state = S7; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S7: /* e.g. "NetB" */
     switch ((unsigned char) *p) {
     case 'S': state = S8; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S8: /* e.g. "NetBS" */
     switch ((unsigned char) *p) {
     case 'D': state = S9; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S9: /* e.g. "NetBSD" */
@@ -296,43 +295,43 @@ case S10: /* e.g. "Op" */
     switch ((unsigned char) *p) {
     case 'e': state = S11; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S11: /* e.g. "Ope" */
     switch ((unsigned char) *p) {
     case 'n': state = S6; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S12: /* e.g. "Ne" */
     switch ((unsigned char) *p) {
             case 't': state = S6; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         default:
             ; /* unreached */
-         }
-     }
+        }
+    }
 
     /* end states */
     switch (state) {
     case S9: return 0x1; /* "(Net|Open|Free)BSD" */
     default: return -1; /* unexpected EOT */
-     }
+    }
 }
 ```
 
 ### 6.2.3 (s|S)t(even|ephen|eve|evie)
 
-... to be matched with steven/stephen/steve/stevie, but also the first letter can be captial.
+... to be matched with *steven/stephen/steve/stevie*, but also the first letter can be captial.
 
 ![Figure](media/sat-smt-by-example-p181-393-120.png)
 
-This is important: there are two accepting states (in double circles). How it can be handled in C? (States S6 and S8.)
+This is important: there are two *accepting states* (in double circles). How it can be handled in C? (States S6 and S8.)
 
 ```c
 int
@@ -342,7 +341,7 @@ fsm_main(const char *s)
 
     enum {
         S0, S1, S2, S3, S4, S5, S6, S7, S8, S9,
-         S10
+        S10
     } state;
 
     state = S0;
@@ -354,21 +353,21 @@ fsm_main(const char *s)
     case 'S':
     case 's': state = S1; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S1: /* e.g. "s" */
     switch ((unsigned char) *p) {
     case 't': state = S2; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S2: /* e.g. "st" */
     switch ((unsigned char) *p) {
     case 'e': state = S3; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S3: /* e.g. "ste" */
@@ -376,14 +375,14 @@ case S3: /* e.g. "ste" */
     case 'p': state = S4; break;
     case 'v': state = S5; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S4: /* e.g. "step" */
     switch ((unsigned char) *p) {
     case 'h': state = S9; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S5: /* e.g. "stev" */
@@ -391,20 +390,20 @@ case S5: /* e.g. "stev" */
     case 'e': state = S6; break;
     case 'i': state = S7; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S6: /* e.g. "steve" */
     switch ((unsigned char) *p) {
     case 'n': state = S8; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
     case S7: /* e.g. "stevi" */
         switch ((unsigned char) *p) {
         case 'e': state = S8; break;
         default:  return -1; /* leaf */
-         }
+        }
         break;
 
     case S8: /* e.g. "stevie" */
@@ -414,19 +413,19 @@ case S6: /* e.g. "steve" */
         switch ((unsigned char) *p) {
         case 'e': state = S10; break;
         default:  return -1; /* leaf */
-         }
+        }
         break;
 
     case S10: /* e.g. "stephe" */
         switch ((unsigned char) *p) {
         case 'n': state = S8; break;
         default:  return -1; /* leaf */
-         }
+        }
         break;
 
     default:
         ; /* unreached */
-     }
+    }
 }
 
 /* end states */
@@ -436,9 +435,9 @@ case S6: return 0x1; /* "(s|S)t(even|ephen|eve|evie)
 
  `" */case S8: return 0x1; /* "(s|S)t(even|ephen|eve|evie)`⤦  `" */`
 
-```
+```c
     default: return -1; /* unexpected EOT */
-     }
+    }
 }
 ```
 
@@ -448,7 +447,7 @@ case S6: return 0x1; /* "(s|S)t(even|ephen|eve|evie)
 
 ![Figure](media/sat-smt-by-example-p184-121-120.png)
 
-BTW[^8], libfsm can produce a JSON[^9] file with all transitions between all the vertices:
+BTW[^8], *libfsm* can produce a JSON[^9] file with all transitions between all the vertices:
 
 ```
 {
@@ -575,7 +574,7 @@ In NFA, we would just create 12 paths. Alas, this is DFA, so these paths are ove
 
 ### 6.2.6 (1|2|3|4|5|6|7|8|9|10|11|12)
 
-’1’ is also accepting state, but can also lead to ’10’, ’11’ and ’12’:
+’1’ is also *accepting state*, but can also lead to ’10’, ’11’ and ’12’:
 
 ![Figure](media/sat-smt-by-example-p187-121-206.png)
 
@@ -613,7 +612,7 @@ Can accept dates in DD-MM-YYYY or YYYY-MM-DD format, a dash is optional. Now the
 
 ![Figure](media/sat-smt-by-example-p192-119-155.png)
 
-Note: using the standard RE, it’s possible to match only DD-MM-YYYY or DDMMYYYY strings without matching DD-MMYYYY or DDMM-YYYY, but the final DFA would be bulky.
+Note: using the *standard* RE, it’s possible to match only DD-MM-YYYY or DDMMYYYY strings without matching DD-MMYYYY or DDMM-YYYY, but the final DFA would be bulky.
 
 ### 6.2.13 var1␣+var2
 
@@ -649,7 +648,7 @@ Even more practical. A whitespace can surround input string and the equality sig
 
 ### 6.2.16 (0|(1(01*0)*1))
 
-This RE accepts input numbers (in binary form) that are divisible by 3 (15.3.2). [(More about it.)](https://stackoverflow.com/questions/7974655/regex-for-binary-multiple-of-3) See also about DFA accepting a binary substring divisible by prime number: 15.3.2.
+This RE accepts input numbers (in binary form) that are divisible by 3 ([15.3.2](016%20Synthesis.md#section-15.3.2)). [(More about it.)](https://stackoverflow.com/questions/7974655/regex-for-binary-multiple-of-3) See also about DFA accepting a binary substring divisible by prime number: [15.3.2](016%20Synthesis.md#section-15.3.2).
 
 ![Figure](media/sat-smt-by-example-p193-604-206.png)
 
@@ -677,7 +676,7 @@ Of course, the number of leading zeroes doesn’t affect anything.
 
 ### 6.2.17 [␣\t]\*[a-z]+[␣\t]\*=[␣\t]\*[0-9]+[␣\t]
 
-This is the most practically useful example here. It can be used to parse config files in form option=number, but whitespaces are also handled – around input string and around the ’equal’ sign.
+This is the most practically useful example here. It can be used to parse config files in form *option=number*, but whitespaces are also handled – around input string and around the ’equal’ sign.
 
 According to my utility, these are (random) sample input strings that can be accepted by the RE:
 
@@ -698,17 +697,13 @@ string matched: [zzzzzzzzzuu    =5]
 string matched: [zzzzzzzzzwhi=1]
 ```
 
-The DFA is complicated by first sight, but it’s not:
+The DFA is complicated by first sight, but it’s not: **Devising my own parser** Now the fun begins. Can we implement our own parser of such config files without the aid of RE? It turns out, a very good programming exercise.
 
 ![Figure](media/sat-smt-by-example-p195-121-155.png)
 
-Devising my own parser
+The first version. Using CBMC I *compare* my version with the pure C DFA simulator produced by *libfsm*.
 
-Now the fun begins. Can we implement our own parser of such config files without the aid of RE? It turns out, a very good programming exercise.
-
-The first version. Using CBMC I compare my version with the pure C DFA simulator produced by libfsm.
-
-(I did that already with other algorithms: 5.3, 5.4.)
+(I did that already with other algorithms: [5.3](006%20Verification.md#section-5.3), [5.4](006%20Verification.md#section-5.4).)
 
 ```c
 #include <stdio.h>
@@ -726,15 +721,15 @@ int naive(char* s)
         char *tmp=s;
         // read option (a-z)
         for (;;)
-         {
+        {
                 if ((*s>='a') && (*s<='z'))
-                  {
+                {
                          s++;
                         continue;
-                  }
+                }
                  else
                         break;
-         };
+        };
 
         // skip spaces
         while (*s==' ')
@@ -752,15 +747,15 @@ int naive(char* s)
         tmp=s;
         // read option (0-9)
         for (;;)
-         {
+        {
                 if ((*s>='0') && (*s<='9'))
-                  {
+                {
                          s++;
                         continue;
-                  }
+                }
                  else
                         break;
-         };
+        };
 
         // skip spaces
         while (*s==' ')
@@ -791,6 +786,7 @@ int main()
         printf ("%d\n", naive(S));
         printf ("%d\n", fsm_main(S));
 };
+
 
 int
 fsm_main(const char *s)
@@ -836,7 +832,7 @@ fsm_main(const char *s)
     case 'y':
     case 'z': state = S1; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S1: /* e.g. "a" */
@@ -871,7 +867,7 @@ case S1: /* e.g. "a" */
     case '\t':
     case ' ': state = S3; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S2: /* e.g. "a=" */
@@ -889,7 +885,7 @@ case S2: /* e.g. "a=" */
     case '8':
     case '9': state = S4; break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S3: /* e.g. "a\\x09" */
@@ -898,7 +894,7 @@ case S3: /* e.g. "a\\x09" */
     case '\t':
     case ' ': break;
     default:  return -1; /* leaf */
-     }
+    }
     break;
 
 case S4: /* e.g. "a=0" */
@@ -916,7 +912,7 @@ case S4: /* e.g. "a=0" */
             case '\t':
             case ' ': state = S5; break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         case S5: /* e.g. "a=0" */
@@ -924,20 +920,20 @@ case S4: /* e.g. "a=0" */
             case '\t':
             case ' ': break;
             default:  return -1; /* leaf */
-              }
+            }
             break;
 
         default:
             ; /* unreached */
-         }
-     }
+        }
+    }
 
     /* end states */
     switch (state) {
     case S4: return 0x1; /* "[ \t]*[a-z]+[ \t]*=[ \t]*[0-9]+[ \t]*" */
     case S5: return 0x1; /* "[ \t]*[a-z]+[ \t]*=[ \t]*[0-9]+[ \t]*" */
     default: return -1; /* unexpected EOT */
-     }
+    }
 }
 ```
 
@@ -953,23 +949,23 @@ State 17 file 1.c line 63 function check thread 0
 
 Ouch, my naive parser can’t parse the string ” y=” correctly. It has no second part (a number) after the ’equality’ sign. Probably I can fix it like that:
 
-```
+```c
                   else
                          break;
-          };
+         };
 +        // option must be non-empty
 +        if (tmp==s)
-+                return -1;
++                 return -1;
 
          // skip spaces
          while (*s==' ')
 @@ -48,6 +51,9 @@
                   else
                          break;
-          };
+         };
 +        // option must be non-empty
 +        if (tmp==s)
-+                return -1;
++                 return -1;
 
          // skip spaces
          while (*s==' ')
@@ -1045,13 +1041,13 @@ Fixing it:
 -        while ((*s==' ') || (*s=='\t'))
 +        // at this point, only spaces and whitespaces are allowed
 +        while (*s)
-+         {
++        {
 +                if ((*s!=' ') && (*s!='\t'))
-+                  {
++                {
 +                        return -1;
-+                  };
++                };
                  s++;
-+         };
++        };
 
          // all done!
          return 1;
@@ -1102,15 +1098,15 @@ int naive(char* s)
         char *tmp=s;
         // read option (a-z)
         for (;;)
-         {
+        {
                 if ((*s>='a') && (*s<='z'))
-                  {
+                {
                          s++;
                         continue;
-                  }
+                }
                 else
                         break;
-         };
+        };
         // option must be non-empty
         if (tmp==s)
                 return -1;
@@ -1130,28 +1126,28 @@ int naive(char* s)
         tmp=s;
         // read option (0-9)
         for (;;)
-         {
+        {
                 if ((*s>='0') && (*s<='9'))
-                  {
+                {
                          s++;
                         continue;
-                  }
+                }
                 else
                         break;
-         };
+        };
         // option must be non-empty
         if (tmp==s)
                 return -1;
 
         // at this point, only spaces and whitespaces areallowed
         while (*s)
-         {
+        {
                 if ((*s!=' ') && (*s!='\t'))
-                  {
+                {
                         return -1;
-                  };
+                };
                  s++;
-         };
+        };
 
         // all done!
         return 1;
@@ -1183,7 +1179,7 @@ Even harder RE: for CSV[^10] files. For the sake of simplicity, it only accepts 
 
 ![Figure](media/sat-smt-by-example-p205-177-155.png)
 
-It’s like nested or recursive RE. But probably too complicated – a more advanced parser should be used for CSV instead of RE.
+It’s like *nested* or *recursive* RE. But probably too complicated – a more advanced parser should be used for CSV instead of RE.
 
 ### 6.2.19 Syntactic sugar
 
@@ -1193,7 +1189,7 @@ Syntactic sugar is important in practice, but it’s better to focus on fundamen
 
 ### 6.2.20 Homework
 
-All this code is like ”grep”, it doesn’t return groups of parsed line, like MM, DD and YYYY separately. You can try hacking what libfsm produces in pure C to add this feature.
+All this code is like ”grep”, it doesn’t return *groups* of parsed line, like MM, DD and YYYY separately. You can try hacking what libfsm produces in pure C to add this feature.
 
 Further reading: [blog posts about RE by Russ Cox](https://research.swtch.com/) is what I found interesting.
 

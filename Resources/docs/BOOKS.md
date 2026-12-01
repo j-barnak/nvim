@@ -26,13 +26,13 @@ Two kinds of book:
 
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
-| 3 | Writing a Bootloader from Scratch (CMU 15-410) | pdf | `writing-a-bootloader-from-scratch-cmu-15-410` | 13 | keep |
+| 3 | Writing a Bootloader from Scratch (CMU 15-410) | pdf | `writing-a-bootloader-from-scratch-cmu-15-410` | 25 | keep |
 
 ### Compilers (`books-compilers`)
 
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
-| 4 | SAT/SMT by Example (Yurichev) | pdf | `sat-smt-by-example` | 29 | keep |
+| 4 | SAT/SMT by Example (Yurichev) | pdf | `sat-smt-by-example` | 57 | keep |
 
 ### Containers (`books-container`)
 
@@ -61,7 +61,7 @@ Two kinds of book:
 | 10 | Nightmare: Binary Exploitation Course | md | `nightmare-binary-exploitation` | 136 | keep |
 | 11 | Heap Exploitation (Dhaval Kapil) | md | `heap-exploitation-dhaval-kapil` | 22 | keep |
 | 12 | ir0nstone: Binary Exploitation Notes | md | `ir0nstone-binary-exploitation` | 121 | keep |
-| 13 | Tame The QEMU (SSTIC 2024, Cauquil) | pdf | `tame-the-qemu-sstic-2024` | 15 | keep — Tame the (q)emu (Cauquil, SSTIC 2024): adding a custom board/MCU to QEMU and debugging its firmware with gdb; the only end-to-end QOM board walkthrough in the library; added 2026-11-30 |
+| 13 | Tame The QEMU (SSTIC 2024, Cauquil) | pdf | `tame-the-qemu-sstic-2024` | 30 | keep — Tame the (q)emu (Cauquil, SSTIC 2024): adding a custom board/MCU to QEMU and debugging its firmware with gdb; the only end-to-end QOM board walkthrough in the library; added 2026-11-30 |
 
 ### Version Control (`books-vcs`)
 
@@ -82,7 +82,7 @@ Two kinds of book:
 | 7 | SLUB | `slub` | 14 | argp.github.io, blogs.oracle.com, dangokyo.wordpress.com … | keep |
 | 8 | Snapshot Fuzzer | `snapshot-fuzzer` | 13 | doar-e.github.io, h0mbre.github.io | keep |
 | 9 | The Astra Book | `astra` | 7 | 2ourc3.com, lcamtuf.blogspot.com, lcamtuf.coredump.cx … | keep |
-| 10 | Linux Kernel Exploitation Dojo | `kernel-exploitation` | 77 | 0x434b.dev, 0xten.gitbook.io, a13xp0p0v.github.io … | keep |
+| 10 | Linux Kernel Exploitation Dojo | `kernel-exploitation` | 73 | 0x434b.dev, 0xten.gitbook.io, a13xp0p0v.github.io … | keep |
 | 11 | LLVM Tutorial (Kaleidoscope + ORC JIT) | `llvm-tutorial` | 15 | llvm.org | keep |
 | 12 | Web Browser Engineering | `browser-engineering` | 24 | browser.engineering | keep |
 | 13 | LearnOpenGL | `learnopengl` | 72 | learnopengl.com | keep |
@@ -102,7 +102,7 @@ Two kinds of book:
 | 27 | High Performance Browser Networking (Grigorik) | `hpbn` | 18 | hpbn.co | keep |
 | 28 | Cryptopals Crypto Challenges | `cryptopals` | 57 | cryptopals.com | keep |
 | 29 | LazyFoo SDL3 Tutorials | `lazyfoo-sdl3` | 21 | lazyfoo.net | keep |
-| 30 | QEMU Internals (Airbus Seclab) | `qemu-internals` | 15 | airbus-seclab.github.io | keep |
+| 30 | QEMU Internals (Airbus Seclab) | `qemu-internals` | 16 | airbus-seclab.github.io | keep |
 | 31 | JIT (Series) | `jit-series` | 4 | eli.thegreenplace.net, nullprogram.com | keep |
 | 32 | EmuDev (Emulator Development reading list) | `emudev` | 43 | alexaltea.github.io, andrewkelley.me, bheisler.github.io … | keep |
 | 33 | The C10K Problem (Kegel) | `c10k` | 1 | kegel.com | keep |
@@ -114,7 +114,7 @@ Two kinds of book:
 | 39 | Syzkaller Articles (Collabora, xairy, LWN, ...) | `syzkaller-articles` | 9 | collabora.com, lwn.net, slavamoskvin.com … | keep |
 | 40 | Namespaces in operation (LWN, Kerrisk) | `namespaces-lwn` | 9 | lwn.net | keep |
 | 41 | Control groups (LWN, Neil Brown) | `cgroups-lwn` | 7 | lwn.net | keep |
-| 42 | LWN Kernel Index (categorized reference) | `lwn-index` | 5988 | lwn.net | keep |
+| 42 | LWN Kernel Index (categorized reference) | `lwn-index` | 3923 | lwn.net | keep |
 | 43 | The Modern JavaScript Tutorial (javascript.info) | `javascript-info` | 175 | javascript.info | keep |
 | 44 | Testing Handbook (Trail of Bits, appsec.guide) | `testing-handbook` | 70 | appsec.guide | keep |
 | 45 | LibAFL (Articles) | `fuzzing-101-libafl` | 12 | aflplus.plus, andreafioraldi.github.io, atredis.com … | keep |
@@ -134,7 +134,7 @@ Two kinds of book:
 | 59 | Page Cache (Series) | `page-cache` | 10 | biriukov.dev | keep |
 | 60 | Write Your Own Allocators | `write-your-own-allocators` | 9 | danluu.com, dgtlgrove.com, gingerbill.org … | keep |
 | 61 | Exploit Development (Connor McGarr) | `exploit-dev-mcgarr` | 16 | connormcgarr.github.io | keep |
-| 62 | Linux Kernel Security (Index) | `linux-kernel-security` | 1083 | 0x434b.dev, 0xkol.github.io, 0xnull007.github.io … | keep |
+| 62 | Linux Kernel Security (Index) | `linux-kernel-security` | 1088 | 0x434b.dev, 0xkol.github.io, 0xnull007.github.io … | keep |
 | 63 | Unicorn Engine (Articles & Tutorial) | `unicorn-articles` | 4 | blog.quarkslab.com, reverse.put.as, sect.iij.ad.jp … | keep |
 | 64 | Decompilation (decompilation.wiki + papers) | `decompilation-wiki` | 73 | academic.oup.com, arxiv.org, cs.cornell.edu … | keep |
 | 65 | Writing an OS in Rust (Phil Opp) | `writing-an-os-in-rust` | 12 | os.phil-opp.com | keep |

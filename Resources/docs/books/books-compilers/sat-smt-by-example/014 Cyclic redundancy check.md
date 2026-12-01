@@ -1,6 +1,6 @@
 # Cyclic redundancy check
 
-My Untitled collection of math notes[^1]has a yet another explanation of CRC.
+My Untitled collection of math notes^(1)has a yet another explanation of CRC.
 
 ## 13.1 Hacking CRC64 with KLEE
 
@@ -8,9 +8,9 @@ All timings are when KLEE 3.0 running on AMD Ryzen 5 3600.
 
 ### 13.1.1 Buffer alteration case #1
 
-Sometimes, you need to alter a piece of data which is protected by some kind of checksum or CRC[^2], and you can’t change checksum or CRC value, but can alter piece of data so that checksum will remain the same.
+Sometimes, you need to alter a piece of data which is *protected* by some kind of checksum or CRC[^2], and you can’t change checksum or CRC value, but can alter piece of data so that checksum will remain the same.
 
-Let’s pretend, we’ve got a piece of data with “Hello, world!” string at the beginning and “and goodbye” string at the end. We can alter 14 characters at the middle, but for some reason, they must be in a..z limits, but we can put any characters there. CRC64 of the whole block must be `0x12345678abcdef12`.
+Let’s pretend, we’ve got a piece of data with “Hello, world!” string at the beginning and “and goodbye” string at the end. We can alter 14 characters at the middle, but for some reason, they must be in *a..z* limits, but we can put any characters there. CRC64 of the whole block must be `0x12345678abcdef12`.
 
 Let’s see[^3]:
 
@@ -27,15 +27,20 @@ uint64_t crc64(uint64_t crc, unsigned char *buf, int len)
 
     crc = ∼crc;
     while (len--)
-     {
+    {
         crc ^= *buf++;
         for (k = 0; k < 8; k++)
             crc = crc & 1 ? (crc >> 1) ^ 0xC96C5795D7870F42 : crc >> 1;
-     }
+    }
     return ∼crc;
 }
 
 int main()
+```
+
+^1<https://xn--mxacd.xn--qxam/math-prog.pdf>
+
+```c
 {
 #define HEAD_STR "Hello, world!.. "
 #define HEAD_SIZE strlen(HEAD_STR)
@@ -99,7 +104,7 @@ Since our code uses memcmp() standard C/C++ function, we need to add `--libc=ucl
 
 Maybe it’s slow, but definitely faster than bruteforce. Indeed, log226^14 ≈ 65.8 which is close to 64 bits. In other words, one need ≈ 14 latin characters to encode 64 bits. And KLEE + SMT solver needs 64 bits at some place it can alter to make final CRC64 value equal to what we defined.
 
-I tried to reduce length of the middle block to 13 characters: no luck for KLEE then, it has no space enough.
+I tried to reduce length of the *middle block* to 13 characters: no luck for KLEE then, it has no space enough.
 
 ### 13.1.2 Buffer alteration case #2
 
@@ -112,7 +117,7 @@ Hello, world!..
 ... and goodbye
 ```
 
-*Listing 13.1: Diff*
+*Listing 13.1:* Diff
 
 ```c
 --- klee_CRC64.c    2023-12-03 01:50:06.613088412 +0200
@@ -184,29 +189,28 @@ object 0: data: b'Hello, world!.. \r\xc6\x98\x14\x05\xd2X\xef\xc2^\r\x01\x1b\xc9
 
 I’ve always wanted to do so, but everyone knows this is impossible for input buffers larger than 8 bytes. As my experiments show, it’s still possible for tiny input buffers of data, which is constrained in some way.
 
-The CRC64 value of 13-byte “undisciplined” string is known: `0x811265a32d6ac13a`. KLEE can find this 13-byte string, if it knows that each byte of input buffer is in a..z limits:
+The CRC64 value of 13-byte “undisciplined” string is known: `0x811265a32d6ac13a`. KLEE can find this 13-byte string, if it knows that each byte of input buffer is in *a..z* limits:
+
+```c
+...
+
+int main()
+{
+#define BUF_SIZE 13
+    char buf[BUF_SIZE];
+
+    klee_make_symbolic(buf, sizeof buf, "buf");
+
+    for (int i=0; i<BUF_SIZE; i++)
+        klee_assume (buf[i]>='a' && buf[i]<='z');
+
+    klee_assume (crc64 (0, buf, BUF_SIZE)==0x811265a32d6ac13a);
+}
+% clang -emit-llvm -c -g -O0 -Xclang -disable-O0-optnone
+```
 
 ```
- 1  ...
- 2
- 3  int main()
- 4  {
- 5  #define BUF_SIZE 13
- 6      char buf[BUF_SIZE];
- 7
- 8      klee_make_symbolic(buf, sizeof buf, "buf");
- 9
-10      for (int i=0; i<BUF_SIZE; i++)
-11          klee_assume (buf[i]>='a' && buf[i]<='z');
-12
-13      klee_assume (crc64 (0, buf, BUF_SIZE)==0x811265a32d6ac13a);
-14  }
-
-   % clang -emit-llvm -c -g -O0 -Xclang -disable-O0-optnone
-```
-
-```
-       \
+      \
         -I /tmp/klee_src/include/klee/klee_CRC64_undisciplined.c
 ...
 
@@ -233,13 +237,13 @@ object 0: data: b'undisciplined'
 
 Still, it’s no magic: if to remove condition at line 30 (i.e., if to relax constraint), KLEE will produce some other string, which will be still correct for the CRC64 value given.
 
-It works, because 13 Latin characters in a..z limits contain ≈ 61 bits: log226^13 ≈ 61, which is even smaller value than 64. In other words, the final CRC64 value holds enough bits to recover ≈ 61 bits of input.
+It works, because 13 Latin characters in *a..z* limits contain ≈ 61 bits: log226^13 ≈ 61, which is even smaller value than 64. In other words, the final CRC64 value holds enough bits to recover ≈ 61 bits of input.
 
 The input buffer can be even bigger, if each byte of it will be in even tighter constraints (decimal digits, binary digits, etc).
 
 ### 13.1.4 Finding string that results in CRC64(string)==0
 
-I always was wondering, how to find a string so that result of CRC64 operation will be zero. Again, this string is constrained: each character is in a..z range.
+I always was wondering, how to find a string so that result of CRC64 operation will be zero. Again, this string is constrained: each character is in *a..z* range.
 
 ```c
 ...
@@ -266,7 +270,7 @@ So `CRC64("adnwsskbroggni")==0`, cool.
 
 Buf shorter string (13 character) isn’t possible, alas.
 
-Every tool has its limitations, so is KLEE. I couldn’t find such string with characters in 0..9 range.
+Every tool has its limitations, so is KLEE. I couldn’t find such string with characters in *0..9* range.
 
 ## 13.2 Now CBMC
 
@@ -285,11 +289,11 @@ uint64_t crc64(uint64_t crc, unsigned char *buf, int len)
 
     crc = ∼crc;
     while (len--)
-     {
+    {
         crc ^= *buf++;
         for (k = 0; k < 8; k++)
             crc = crc & 1 ? (crc >> 1) ^ 0xC96C5795D7870F42 :crc >> 1;
-     }
+    }
     return ∼crc;
 }
 
@@ -301,19 +305,19 @@ void main()
 
     int i=0;
     for (i=0; i<SIZE; i++)
-     {
+    {
         if (str[i]<'a')
             return;
         if (str[i]>'z')
             return;
-     };
+    };
 
     if (crc64(0, &str[0], SIZE)==0x811265a32d6ac13a)
         assert (0);
 };
 ```
 
-*Listing 13.2: Command to run*
+*Listing 13.2:* Command to run
 
 ```
 % cbmc --trace --function main --z3 CBMC_crc64_find.c
@@ -335,6 +339,7 @@ Violated property:
   assertion 0
   (__CPROVER_bool)0
 
+
 ** 1 of 1 failed (2 iterations)
 VERIFICATION FAILED
 ```
@@ -354,12 +359,12 @@ void main()
 
     int i=0;
     for (i=0; i<SIZE; i++)
-     {
+    {
         if (str[i]<'a')
             return;
         if (str[i]>'z')
             return;
-     };
+    };
     if (crc64(0, &str[0], SIZE)==0)
         assert (0);
 };
@@ -397,10 +402,10 @@ void main()
 
     int i=0;
     for (i=0; i<SIZE; i++)
-     {
+    {
         if (valid_char(str[i])==0)
             return;
-     };
+    };
 
     if (crc64(0, &str[0], SIZE)==0)
         assert (0);
@@ -422,6 +427,7 @@ Violated property:
   assertion 0
   0 != 0
 
+
 ** 1 of 1 failed (2 iterations)
 VERIFICATION FAILED
 ['cbmc', '--trace', '--function', 'main', '--z3', 'CBMC_crc64_find_3.c']
@@ -432,9 +438,9 @@ or:  8m30s
 
 Yes, `CRC64("8493a5648600c495")==0`, and this is very predictable: we just need to find a 64-bit input for CRC64 so that it’s output would be zero. No magic here.
 
-Again, CBMC can’t find a string consisting only of 0..9 characters, like KLEE.
+Again, CBMC can’t find a string consisting only of *0..9* characters, like KLEE.
 
-Thanks to Martin Nyx Brain[^4], for help.
+Thanks to Martin Nyx Brain^4, for help.
 
 ## 13.3 Getting CRC polynomial and other CRC generator parameters
 
@@ -451,6 +457,11 @@ import struct
 # knobs:
 
 # CRC-16 on https://www.lammertbies.nl/comm/info/crc-calculation.html
+```
+
+^4<https://github.com/diffblue/cbmc/issues/5099>
+
+```python
 #width=16
 #samples=["\x01", "\x02"]
 #must_be=[0xC0C1, 0xC181]
@@ -652,6 +663,7 @@ must_be=[0x01B0000000000000]
 
 sample_len=1
 
+
 poly=0xd800000000000000, init=0x0, ReflectIn=True, XORout=0, ReflectOut=True
 poly=0xfe4fffffffffffff, init=0x0, ReflectIn=False, XORout=-1, ReflectOut=True
 poly=0xfffffffffffff27f, init=0x0, ReflectIn=False, XORout=-1, ReflectOut=False
@@ -689,9 +701,7 @@ Further reading I’ve found interesting/helpful:
 
 ## 13.4 In comparison with other hashing algorithms
 
-Things are that easy for some other hashing algorithms like Fletcher checksum, but not for cryptographically secure ones (like MD5, SHA1, etc), they are protected from such simple cryptoanalysis. See also: 19.
+Things are that easy for some other hashing algorithms like *Fletcher checksum*, but not for cryptographically secure ones (like MD5, SHA1, etc), they are protected from such simple cryptoanalysis. See also: [19](020%20%28Amateur%29%20cryptography.md#amateur-cryptography).
 
-[^1]: <https://xn--mxacd.xn--qxam/math-prog.pdf>
 [^2]: Cyclic redundancy check
 [^3]: There are several slightly different CRC64 implementations, the one I use here can also be different from popular ones.
-[^4]: <https://github.com/diffblue/cbmc/issues/5099>

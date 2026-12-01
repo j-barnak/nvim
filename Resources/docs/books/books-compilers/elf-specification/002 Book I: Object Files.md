@@ -4,9 +4,9 @@
 
 This chapter describes the object file format, called ELF (Executable and Linking Format). There are three main types of object files.
 
-- A relocatable file holds code and data suitable for linking with other object files to create an executable or a shared object file.
-- An executable file holds a program suitable for execution.
-- A shared object file holds code and data suitable for linking in two contexts. First, the link editor may process it with other relocatable and shared object files to create another object file. Second, the dynamic linker combines it with an executable file and other shared objects to create a process image.
+- A *relocatable file* holds code and data suitable for linking with other object files to create an executable or a shared object file.
+- An *executable file* holds a program suitable for execution.
+- A *shared object file* holds code and data suitable for linking in two contexts. First, the link editor may process it with other relocatable and shared object files to create another object file. Second, the dynamic linker combines it with an executable file and other shared objects to create a process image.
 
 Created by the assembler and link editor, object files are binary representations of programs intended to execute directly on a processor. Programs that require other abstract machines are excluded.
 
@@ -16,7 +16,7 @@ After the introductory material, this chapter focuses on the file format and how
 
 Object files participate in program linking (building a program) and program execution (running a program). For convenience and efficiency, the object file format provides parallel views of a file's contents, reflecting the differing needs of these activities. Figure 1-1 shows an object file's organization.
 
-*Figure 1-1. Object File Format*
+*Figure 1-1.* Object File Format
 
 | Linking View | Execution View |
 |---|---|
@@ -34,17 +34,17 @@ Section Header Table              Section Header Table
                                         optional
 ```
 
-An ELF header resides at the beginning and holds a "road map'' describing the file's organization. Sections hold the bulk of object file information for the linking view: instructions, data, symbol table, relocation information, and so on. Descriptions of special sections appear later in this section. Chapter 2 also describes segments and the program execution view of the file.
+An *ELF header* resides at the beginning and holds a "road map'' describing the file's organization. *Sections* hold the bulk of object file information for the linking view: instructions, data, symbol table, relocation information, and so on. Descriptions of special sections appear later in this section. Chapter 2 also describes *segments* and the program execution view of the file.
 
-A program header table, if present, tells the system how to create a process image. Files used to build a process image (execute a program) must have a program header table; relocatable files do not need one. A section header table contains information describing the file's sections. Every section has an entry in the table; each entry gives information such as the section name, the section size, and so on. Files used during linking must have a section header table; other object files may or may not have one.
+A *program header table*, if present, tells the system how to create a process image. Files used to build a process image (execute a program) must have a program header table; relocatable files do not need one. A *section header table* contains information describing the file's sections. Every section has an entry in the table; each entry gives information such as the section name, the section size, and so on. Files used during linking must have a section header table; other object files may or may not have one.
 
-NOTE. Although the figure shows the program header table immediately after the ELF header, and the section header table following the sections, actual files may differ. Moreover, sections and segments have no specified order. Only the ELF header has a fixed position in the file.
+*NOTE. Although the figure shows the program header table immediately after the ELF header, and the section header table following the sections, actual files may differ. Moreover, sections and segments have no specified order. Only the ELF header has a fixed position in the file.*
 
 ### Data Representation
 
-As described here, the object file format supports various processors with 8-bit bytes and 32-bit architectures. Nevertheless, it is intended to be extensible to larger (or smaller) architectures. Object files therefore represent some control data with a machine-independent format, making it possible to identify object files and interpret their contents in a common way. Remaining data in an object file use the encoding of the target processor, regardless of the machine on which the file was created.
+As described here, the object file *format* supports various processors with 8-bit bytes and 32-bit architectures. Nevertheless, it is intended to be extensible to larger (or smaller) architectures. Object files therefore represent some control data with a machine-independent format, making it possible to identify object files and interpret their contents in a common way. Remaining data in an object file use the encoding of the target processor, regardless of the machine on which the file was created.
 
-*Figure 1-2. 32-Bit Data Types*
+*Figure 1-2.* 32-Bit Data Types
 
 | Name Size | Alignment |  | Purpose |
 |---|---|---|---|
@@ -67,7 +67,7 @@ This section describes the default ELF character representation and defines the 
 
 These cautions are particularly relevant for multilingual applications.
 
-NOTE. There are naming conventions for ELF constants that have processor ranges specified. Names such as DT_, PT_, for processor specific extensions, incorporate the name of the processor: DT_M32_SPECIAL, for example. However, pre-existing processor extensions not using this convention will be supported.
+*NOTE. There are naming conventions for ELF constants that have processor ranges specified. Names such as DT_, PT_, for processor specific extensions, incorporate the name of the processor: DT_M32_SPECIAL, for example. However, pre-existing processor extensions not using this convention will be supported.*
 
 Pre-existing Extensions
 
@@ -79,7 +79,7 @@ DT_JMP_REL
 
 Some object file control structures can grow, because the ELF header contains their actual sizes. If the object file format changes, a program may encounter control structures that are larger or smaller than expected. Programs might therefore ignore "extra" information. The treatment of "missing" information depends on context and will be specified when and if extensions are defined.
 
-*Figure 1-3. ELF Header*
+*Figure 1-3.* ELF Header
 
 ```c
 #define EI_NIDENT        16
@@ -163,7 +163,7 @@ As mentioned above, ELF provides an object file framework to support multiple pr
 
 The initial bytes of an ELF header (and an object file) correspond to the `e_ident` member.
 
-*Figure 1-4. `e_ident[]` Identification Indexes*
+*Figure 1-4.* `e_ident[]` Identification Indexes
 
 | Name Value |  | Purpose |
 |---|---|---|
@@ -226,15 +226,15 @@ EI_PAD              This value marks the beginning of the unused bytes in e_iden
 
 A file's data encoding specifies how to interpret the basic objects in a file. As described above, class `ELFCLASS32` files use objects that occupy 1, 2, and 4 bytes. Under the defined encodings, objects are represented as shown below. Byte numbers appear in the upper left corners. Encoding `ELFDATA2LSB` specifies 2's complement values, with the least significant byte occupying the lowest address.
 
-*Figure 1-5. Data Encoding `ELFDATA2LSB`*
+*Figure 1-5.* Data Encoding `ELFDATA2LSB`
 
-![Figure 1-5. Data Encoding ELFDATA2LSB](media/elf-specification-p022-196-198.png)
+![Figure 1-5](media/elf-specification-p022-196-198.png)
 
 Encoding `ELFDATA2MSB` specifies 2's complement values, with the most significant byte occupying the lowest address.
 
-*Figure 1-6. Data Encoding `ELFDATA2MSB`*
+*Figure 1-6.* Data Encoding `ELFDATA2MSB`
 
-![Figure 1-6. Data Encoding ELFDATA2MSB](media/elf-specification-p022-456-195.png)
+![Figure 1-6](media/elf-specification-p022-456-195.png)
 
 ## Sections
 
@@ -242,7 +242,7 @@ An object file's section header table lets one locate all the file's sections. T
 
 Some section header table indexes are reserved; an object file will not have sections for these special indexes.
 
-*Figure 1-7. Special Section Indexes*
+*Figure 1-7.* Special Section Indexes
 
 ```
            Name                  Value
@@ -261,7 +261,7 @@ SHN_UNDEF           This value marks an undefined, missing, irrelevant, or other
                     section number SHN_UNDEF is an undefined symbol.
 ```
 
-NOTE. Although index 0 is reserved as the undefined value, the section header table contains an entry for index 0. That is, if the `e_shnum` member of the ELF header says a file has 6 entries in the section header table, they have the indexes 0 through 5. The contents of the initial entry are specified later in this section.
+*NOTE. Although index 0 is reserved as the undefined value, the section header table contains an entry for index 0. That is, if the* `e_shnum` *member of the ELF header says a file has 6 entries in the section header table, they have the indexes 0 through 5. The contents of the initial entry are specified later in this section.*
 
 `SHN_LORESERVE` This value specifies the lower bound of the range of reserved indexes.
 
@@ -275,7 +275,7 @@ SHN_HIPROC
 |---|---|
 | `SHN_ABS` | This value specifies absolute values for the corresponding reference. For example, symbols defined relative to section number `SHN_ABS` have absolute values and are not affected by relocation. |
 | `SHN_COMMON` | Symbols defined relative to this section are common symbols, such as FORTRAN `COMMON` or unallocated C external variables. |
-| `SHN_HIRESERVE` | This value specifies the upper bound of the range of reserved indexes. The system reserves indexes between `SHN_LORESERVE` and `SHN_HIRESERVE`, inclusive; the values do not reference the section header table.That is, the section header table does not contain entries for the reserved indexes. |
+| `SHN_HIRESERVE` | This value specifies the upper bound of the range of reserved indexes. The system reserves indexes between `SHN_LORESERVE` and `SHN_HIRESERVE`, inclusive; the values do not reference the section header table.That is, the section header table does *not* contain entries for the reserved indexes. |
 
 Sections contain all information in an object file, except the ELF header, the program header table, and the section header table. Moreover, object files' sections satisfy several conditions.
 
@@ -286,9 +286,9 @@ Sections contain all information in an object file, except the ELF header, the p
 
 A section header has the following structure.
 
-*Figure 1-8. Section Header*
+*Figure 1-8.* Section Header
 
-```
+```c
 typedef struct {
           Elf32_Word   sh_name;
           Elf32_Word   sh_type;
@@ -318,7 +318,7 @@ typedef struct {
 
 A section header's `sh_type` member specifies the section's semantics.
 
-*Figure 1-9. Section Types, `sh_type`*
+*Figure 1-9.* Section Types, `sh_type`
 
 ```
         Name                  Value
@@ -394,7 +394,7 @@ SHT_HIPROC
 
 Other section type values are reserved. As mentioned before, the section header for index 0 (`SHN_UNDEF`) exists, even though the index marks undefined section references. This entry holds the following.
 
-*Figure 1-10. Section Header Table Entry: Index 0*
+*Figure 1-10.* Section Header Table Entry: Index 0
 
 | Name Value |  |  | Note |
 |---|---|---|---|
@@ -411,7 +411,7 @@ Other section type values are reserved. As mentioned before, the section header 
 
 A section header's `sh_flags` member holds 1-bit flags that describe the section's attributes. Defined values appear below; other values are reserved.
 
-*Figure 1-11. Section Attribute Flags, `sh_flags`*
+*Figure 1-11.* Section Attribute Flags, `sh_flags`
 
 ```
         Name                  Value
@@ -432,7 +432,7 @@ If a flag bit is set in `sh_flags`, the attribute is "on'' for the section. Othe
 
 Two members in the section header, `sh_link` and `sh_info`, hold special information, depending on section type.
 
-*Figure 1-12. `sh_link` and `sh_info` Interpretation*
+*Figure 1-12.* `sh_link` and `sh_info` Interpretation
 
 ```
 sh_type               sh_link               sh_info
@@ -470,7 +470,7 @@ The general method used to resolve references at execution time for a dynamicall
 
 There are also sections that support debugging, such as `.debug` and `.line`, and program control, including`.bss`, `.data`, `.data1`, `.rodata`, and `.rodata1`.
 
-*Figure 1-13. Special Sections*
+*Figure 1-13.* Special Sections
 
 ```
       Name                Type                    Attributes
@@ -539,7 +539,7 @@ A section header's `sh_name` member holds an index into the section header strin
 | 10 | i | a | b | l | e | \0 | a | b | l | e |
 | 20 | \0 | \0 | x | x | \0 |  |  |  |  |  |
 
-*Figure 1-14. String Table Indexes*
+*Figure 1-14.* String Table Indexes
 
 Index String
 
@@ -566,7 +566,7 @@ STN_UNDEF                       0
 
 A symbol table entry has the following format.
 
-*Figure 1-15. Symbol Table Entry*
+*Figure 1-15.* Symbol Table Entry
 
 ```c
 typedef struct {
@@ -586,7 +586,7 @@ typedef struct {
 | `st_size` | Many symbols have associated sizes. For example, a data object's size is the number of bytes contained in the object. This member holds 0 if the symbol has no size or an unknown size. |
 | `st_info` | This member specifies the symbol's type and binding attributes. A list of the values and meanings appears below. The following code shows how to manipulate the values. |
 
-```
+```c
 #define ELF32_ST_BIND(i)   ((i)>>4)
 #define ELF32_ST_TYPE(i)   ((i)&0xf)
 #define ELF32_ST_INFO(b,t) (((b)<<4)+((t)&0xf))
@@ -599,7 +599,7 @@ typedef struct {
 
 A symbol's binding determines the linkage visibility and behavior.
 
-*Figure 1-16. Symbol Binding, `ELF32_ST_BIND`*
+*Figure 1-16.* Symbol Binding, `ELF32_ST_BIND`
 
 ```
         Name                  Value
@@ -623,7 +623,7 @@ STB_HIPROC
 
 In each symbol table, all symbols with `STB_LOCAL` binding precede the weak and global symbols. A symbol's type provides a general classification for the associated entity.
 
-*Figure 1-17. Symbol Types, `ELF32_ST_TYPE`*
+*Figure 1-17.* Symbol Types, `ELF32_ST_TYPE`
 
 ```
 STT_NOTYPE
@@ -685,7 +685,7 @@ This section table index means the symbol is undefined. When the link editor com
 
 As mentioned above, the symbol table entry for index 0 (`STN_UNDEF`) is reserved; it holds the following.
 
-*Figure 1-18. Symbol Table Entry: Index 0*
+*Figure 1-18.* Symbol Table Entry: Index 0
 
 | Name Value |  | Note |
 |---|---|---|
@@ -712,11 +712,11 @@ Although the symbol table values have similar meanings for different object file
 
 ## Relocation
 
-Relocation is the process of connecting symbolic references with symbolic definitions. For example, when a program calls a function, the associated call instruction must transfer control to the proper destination address at execution. In other words, relocatable files must have information that describes how to modify their section contents, thus allowing executable and shared object files to hold the right information for a process's program image. Relocation entries are these data.
+Relocation is the process of connecting symbolic references with symbolic definitions. For example, when a program calls a function, the associated call instruction must transfer control to the proper destination address at execution. In other words, relocatable files must have information that describes how to modify their section contents, thus allowing executable and shared object files to hold the right information for a process's program image. *Relocation entries* are these data.
 
-*Figure 1-19. Relocation Entries*
+*Figure 1-19.* Relocation Entries
 
-```
+```c
 typedef struct {
         Elf32_Addr    r_offset;
         Elf32_Word    r_info;
@@ -734,7 +734,7 @@ typedef struct {
 | `r_offset` | This member gives the location at which to apply the relocation action. For a relocatable file, the value is the byte offset from the beginning of the section to the storage unit affected by the relocation. For an executable file or a shared object, the value is the virtual address of the storage unit affected by the relocation. |
 | `r_info` | This member gives both the symbol table index with respect to which the relocation must be made, and the type of relocation to apply. For example, a call instruction's relocation entry would hold the symbol table index of the function being called. If the index is `STN_UNDEF`, the undefined symbol index, the relocation uses 0 as the "symbol value.'' Relocation types are processor-specific; descriptions of their behavior appear in the processor supplement. When the text in the processor supplement refers to a relocation entry's relocation type or symbol table index, it means the result of applying `ELF32_R_TYPE` or `ELF32_R_SYM`, respectively, to the entry's `r_info` member. |
 
-```
+```c
 #define ELF32_R_SYM(i)    ((i)>>8)
 #define ELF32_R_TYPE(i)   ((unsigned char)(i))
 #define ELF32_R_INFO(s,t) (((s)<<8)+(unsigned char)(t))

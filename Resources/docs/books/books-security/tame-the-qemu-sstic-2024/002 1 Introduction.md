@@ -12,15 +12,15 @@ Finally, it does also apply to bare-metal systems based on microcontrollers or s
 
 ## 1.1 Why emulating devices with QEMU?
 
-When it comes to CPU and system emulation, QEMU is the reference software that comes into mind for many reasons: it can emulate both executable files and operating systems on emulated CPUs and hardware, it supports a wide variety of CPU and hardware, and is completely open-source. This is the go-to solution for emulation that has inspired Google’s Android Emulator\[[3](015%20References.md#ref-3)\], Renesas High-Speed Simulator for R-Car\[[11](015%20References.md#ref-11)\], or even Unicorn Engine\[[9](015%20References.md#ref-9)\] or Avatar2\[[1](015%20References.md#ref-1)\].
+When it comes to CPU and system emulation, QEMU is the reference software that comes into mind for many reasons: it can emulate both executable files and operating systems on emulated CPUs and hardware, it supports a wide variety of CPU and hardware, and is completely open-source. This is the go-to solution for emulation that has inspired Google’s Android Emulator[[3]](015%20References.md#ref-3), Renesas High-Speed Simulator for R-Car[[11]](015%20References.md#ref-11), or even Unicorn Engine[[9]](015%20References.md#ref-9) or Avatar2[[1]](015%20References.md#ref-1).
 
-Indeed, it is the main tool used for firmware emulation and debugging by security researchers, as it provides a convenient way to emulate embedded Linux systems among others. As an example, we presented in 2021 an instrumentation framework at the Pass The Salt conference\[[2](015%20References.md#ref-2)\] that relies on QEMU, inspired by previous work by Saumil Shah on ARMX (now EMUX\[[10](015%20References.md#ref-10)\]).
+Indeed, it is the main tool used for firmware emulation and debugging by security researchers, as it provides a convenient way to emulate embedded Linux systems among others. As an example, we presented in 2021 an instrumentation framework at the Pass The Salt conference[[2]](015%20References.md#ref-2) that relies on QEMU, inspired by previous work by Saumil Shah on ARMX (now EMUX[[10]](015%20References.md#ref-10)).
 
 This works pretty well to emulate a real computer and run any operating system, but emulating a simple board based on a microcontroller that runs a simple firmware with QEMU is more difficult as QEMU supports a limited number of boards. For this specific use-case, we must often consider using a different tool such as the Unicorn Engine and sacrifice performances to emulate a specific microcontroller with its main hardware peripherals and other board components. But what does it cost to improve QEMU to support a custom board?
 
 ## 1.2 State of the Art
 
-QEMU is a complex software but its internals has been really well documented on a dedicated blog\[[4](015%20References.md#ref-4)\] maintained by Airbus Security Lab and also in the official documentation\[[7](015%20References.md#ref-7)\].
+QEMU is a complex software but its internals has been really well documented on a dedicated blog[[4]](015%20References.md#ref-4) maintained by Airbus Security Lab and also in the official documentation[[7]](015%20References.md#ref-7).
 
 However, it mostly focuses on documenting the QEMU internals and provides only a set of code snippets that are useful for whoever wants to play with QEMU, but not totally as no complete example source code is provided. Moreover, reading QEMU source code does not provide much information as most of the different operations supported by any specific component are not explained. It is difficult for a new-comer to understand what a piece of code does, and even more difficult **to understand why it has been implemented this way**.
 

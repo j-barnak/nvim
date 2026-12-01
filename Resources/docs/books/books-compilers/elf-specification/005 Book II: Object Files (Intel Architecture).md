@@ -12,7 +12,7 @@ This section describes the Intel Architecture specific information necessary to 
 
 For file identification in `e_ident`, the Intel architecture requires the following values.
 
-*Figure 1-1. Intel Identification, `e_ident`*
+*Figure 1-1.* Intel Identification, `e_ident`
 
 ```
 Position              Value
@@ -30,7 +30,7 @@ The ELF header's `e_flags` member holds bit flags associated with the file. The 
 
 Relocation entries describe how to alter the following instruction and data fields (bit numbers appear in the lower box corners).
 
-*Figure 1-2. Relocatable Fields*
+*Figure 1-2.* Relocatable Fields
 
 word32 31 0
 
@@ -56,7 +56,7 @@ Calculations below assume the actions are transforming a relocatable file into e
 
 A relocation entry's `r_offset` value designates the offset or virtual address of the first byte of the affected storage unit. The relocation type specifies which bits to change and how to calculate their values. The Intel architecture uses only `Elf32_Rel` relocation entries, the field to be relocated holds the addend. In all cases, the addend and the computed result use the same byte order.
 
-*Figure 1-3. Relocation Types*
+*Figure 1-3.* Relocation Types
 
 | Name Value |  | Field | Calculation |
 |---|---|---|---|
@@ -64,4 +64,4 @@ A relocation entry's `r_offset` value designates the offset or virtual address o
 | `R_386_32` | `1` | word32 | `S+A` |
 | `R_386_PC32` | `2` | word32 | `S+A-P` |
 
-NOTE. Relocation types 3 through 10 are reserved. (See Book III, Appendix A.)
+*NOTE. Relocation types 3 through 10 are reserved. (See Book III, Appendix A.)*

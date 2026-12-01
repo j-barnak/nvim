@@ -38,7 +38,7 @@ It’s worth noting that one-hot encoding is also called “unitary code” in R
 
 ### 2.2.1 School-level system of equations
 
-This is school-level system of equations copy-pasted from Wikipedia[^1]:
+This is school-level system of equations copy-pasted from Wikipedia ^1:
 
 3x + 2y − z = 1 2x − 2y + 4z = −2
 
@@ -73,9 +73,9 @@ sat
 
 If we change any equation in some way so it will have no solution, s.check() will return “unsat”.
 
-I’ve used “Real” sort (some kind of data type in SMT-solvers) because the last expression equals to[^1]2, which is, of course, a real number. For the integer system of equations, “Int” sort would work fine.
+I’ve used “Real” *sort* (some kind of data type in SMT-solvers) because the last expression equals to ^12, which is, of course, a real number. For the integer system of equations, “Int” *sort* would work fine.
 
-Python (and other high-level PLs like C#) interface is highly popular, because it’s practical, but in fact, there is a standard language for SMT-solvers called SMT-LIB[^2].
+Python (and other high-level PLs like C#) interface is highly popular, because it’s practical, but in fact, there is a standard language for SMT-solvers called SMT-LIB ^2.
 
 Our example rewritten to it looks like this:
 
@@ -89,6 +89,8 @@ Our example rewritten to it looks like this:
 (check-sat)
 (get-model)
 ```
+
+^1<https://en.wikipedia.org/wiki/System_of_linear_equations> ^2<http://smtlib.cs.uiowa.edu/papers/smt-lib-reference-v2.6-r2017-07-18.pdf>
 
 This language is very close to LISP, but is somewhat hard to read for untrained eyes.
 
@@ -121,9 +123,8 @@ Z3 tutorial which uses SMT-LIB language: <http://rise4fun.com/Z3/tutorial/guide>
 
 I’ve found this somewhere at Facebook:
 
-![Figure 2.1: System of equations](media/sat-smt-by-example-p023-121-202.jpg)
-
-*Figure 2.1: System of equations*
+![Figure 2.1](media/sat-smt-by-example-p023-121-202.jpg)
+*Figure 2.1:* System of equations
 
 It’s that easy to solve it in Z3:
 
@@ -134,7 +135,7 @@ from z3 import *
 circle, square, triangle = Ints('circle square triangle
 ```
 
- `')`
+ `'`)
 
 ```
 s = Solver()
@@ -148,13 +149,13 @@ sat
 [triangle = 1, square = 2, circle = 5]
 ```
 
-### 2.2.3 Why variables are declared using declare-fun?
+### 2.2.3 Why variables are declared using *declare-fun*?
 
 They mean this is nullary function, only returning a constant, nothing else. SMT-LIB language has no idea about variables.
 
 Can you get rid of variables? For example, in C/C++ you can use this function for Π constant instead of accessing a constant variable or using preprocessor macro:
 
-```
+```c
 double PI ()
 {
         return 3.1415926;
@@ -170,7 +171,7 @@ In SMT-LIB world, you don’t declare variables, you declare argumentless functi
 ...
 ```
 
-... or it’s connected to another expression/function’s value/etc. This is why variables are declared using `declare-fun` directive. (However, Z3 support `declare-const` directive, which is merely a syntactic sugar.)
+... or it’s *connected* to another expression/function’s value/etc. This is why variables are declared using `declare-fun` directive. (However, Z3 support `declare-const` directive, which is merely a syntactic sugar.)
 
 One can go further: there are programming languages with no variables, but they are not very practical for our mundane endeavours: <https://en.wikipedia.org/wiki/Lambda_calculus>.
 
@@ -220,7 +221,7 @@ def AND(self, v1:int, v2:int) -> int:
     return out
 ```
 
-You can use cache or memoization words here.
+You can use *cache* or *memoization* words here.
 
 In my toy MK85 SMT solver I’m going further: I cache expressions as strings. Maybe this is a crude hack, but it works:
 
@@ -240,18 +241,18 @@ struct SMT_var* gen(struct ctx* ctx, struct expr* e)
     auto tmp2=ctx->gen_cache.find(tmp);
 
     if (tmp2!=ctx->gen_cache.end())
-     {
+    {
         if (verbose)
             printf ("found this expression in gen_cache\n");
         return tmp2->second;
-     }
+    }
     else
     {
         if (verbose)
             printf ("not found this expression in gen_cache\n");
-     };
+    };
 
-     ...
+    ...
 
         case EXPR_BINARY:
             if (verbose)
@@ -263,9 +264,9 @@ struct SMT_var* gen(struct ctx* ctx, struct expr* e)
 ...
 ```
 
-This is like common subexpression elimination. It would be way harder doing it in Algol-like programming languages.
+This is like *common subexpression elimination*. It would be way harder doing it in Algol-like programming languages.
 
-I added this optimization to MK85 when it failed to generate the bit reverse function (4.7) – because the expression explode on each iteration drastically.
+I added this optimization to MK85 when it failed to generate the *bit reverse* function ([4.7](005%20Proofs.md#section-4.7)) – because the expression *explode* on each iteration drastically.
 
 ### 2.2.6 Theories
 
@@ -360,19 +361,19 @@ QF_S – strings. You may need this to simulate strings to catch bugs like SQL i
   nonlinear arithmetic over the integers and reals.
 ```
 
-( [src](https://cs.nyu.edu/pipermail/smt-lib/2011/000468.html) ) Nicely commented the `smt_logic_codes.h` file from Yices: <https://smt.st/current_tree/basics/smt_logic_codes.h> What is theory?
+( [src](https://cs.nyu.edu/pipermail/smt-lib/2011/000468.html) ) Nicely commented the `smt_logic_codes.h` file from Yices: <https://smt.st/current_tree/basics/smt_logic_codes.h> What is *theory*?
 
-One can say that a SMT solver is a library of various methods on top of a SAT solver. And sometimes, one theory/method can perform better for your problem than another.
+One can say that a SMT solver is a library of various methods on top of a SAT solver. And sometimes, one *theory*/method can perform better for your problem than another.
 
 You can first start without setting theory explicitly or setting QF_ALL. But then you can experiment trying some of them.
 
-It’s recommended to set a theory that has only features you need, nothing else.
+It’s recommended to set a *theory* that has only features you need, nothing else.
 
 And of course, SMT benchmarks for SMT solvers competition are divided by theories: <http://smt-lib.loria.fr/zip>.
 
-### 2.2.7 Modulo something
+### 2.2.7 Modulo *something*
 
-There is an idiom: modulo errors.
+There is an idiom: *modulo errors*.
 
 For example:
 
@@ -392,7 +393,7 @@ But if anybody has a significantly better idea, I’m happy to listen — modulo
 
 Now what about “satisfiability modulo theories”?
 
-Some thinks that means “satisfiability modulo theories [that are supported by solver]” or limited/adjusted/augmented by them.
+Some thinks that means “satisfiability modulo theories [that are supported by solver]” or *limited/adjusted/augmented* by them.
 
 According to one dictionary, ”modulo” means ”correcting or adjusting for something.” This is an appropriate definition for its use in satisfiability modulo theories:
 
@@ -402,9 +403,9 @@ First-order logic defines a notion of satisfiability for arbitrary formulas. In 
 
 Some early mentions of “SAT Modulo Theories” term are in the following papers:
 
-- “Splitting on Demand in SAT Modulo Theories”[^9] (Clark Barrett, Robert Nieuwenhuis, Albert Oliveras, Cesare Tinelli)
-- “Solving SAT and SAT Modulo Theories: from an Abstract Davis-Putnam-Logemann-Loveland Procedure to DPLL(T)”[^10] (Robert Nieuwenhuis, Albert Oliveras, Cesare Tinelli)
-- “On SAT Modulo Theories and Optimization Problems”[^11] (Robert Nieuwenhuis, Albert Oliveras)
+- “Splitting on Demand in SAT Modulo Theories” ^9 (Clark Barrett, Robert Nieuwenhuis, Albert Oliveras, Cesare Tinelli)
+- “Solving SAT and SAT Modulo Theories: from an Abstract Davis-Putnam-Logemann-Loveland Procedure to DPLL(T)” ^10 (Robert Nieuwenhuis, Albert Oliveras, Cesare Tinelli)
+- “On SAT Modulo Theories and Optimization Problems” ^11 (Robert Nieuwenhuis, Albert Oliveras)
 
 All three are from the year 2006.
 
@@ -412,7 +413,7 @@ All three are from the year 2006.
 
 How SMT-solvers handles division by zero? They can’t throw exception, like a CPU.
 
-It was decided to totalize division operation, i.e., make it producing an output for each input. But which output should be for x
+It was decided to *totalize* division operation, i.e., make it producing an output for each input. But which output should be for x
 
 0 ?
 
@@ -437,7 +438,7 @@ how we define (bvudiv x 0). This is again consistent with what the
 long-division algorithm produces.
 ```
 
-( [src](https://cs.nyu.edu/pipermail/smt-lib/2017/001163.html) )
+^9<http://homepage.divms.uiowa.edu/~tinelli/papers/BarNOT-LPAR-06.pdf> ^10<http://homepage.cs.uiowa.edu/~tinelli/papers/NieOT-JACM-06.pdf> ^11<https://www.cs.upc.edu/~oliveras/sat06.pdf> ( [src](https://cs.nyu.edu/pipermail/smt-lib/2017/001163.html) )
 
 This is quite fun, I tried to divide by zero using my toy-blaster MK85, this resulted in `0xff..ff`, since my solver implements a primitive divisor.
 
@@ -449,6 +450,7 @@ From the [SMT-LIB standard](https://smtlib.cs.uiowa.edu/theories-FixedSizeBitVec
    [[(bvudiv s t)]] := if bv2nat([[t]]) = 0
                        then λx:[0, m). 1
                        else nat2bv[m](bv2nat([[s]]) div bv2nat([[t]]))
+
 
 ...
 
@@ -468,7 +470,7 @@ From the [SMT-LIB standard](https://smtlib.cs.uiowa.edu/theories-FixedSizeBitVec
 "
 ```
 
-If you want to disable division by zero, you can still add a constraint preventing divisor to be zero. And if your equation would require to divide by 0, you’ll get unsat.
+If you want to *disable* division by zero, you can still add a constraint preventing divisor to be zero. And if your equation would *require* to divide by 0, you’ll get *unsat*.
 
 Anyway, you can always add an ITE, that will branch depending on the value of divisor.
 
@@ -477,14 +479,14 @@ Anyway, you can always add an ITE, that will branch depending on the value of di
 - Yices[^12], created by Bruno Dutertre et al. Logics Yices 2.6.2 supports[^13]: ALL, BV, LIA, LRA, QF_ABV, QF_ALIA, QF_ALIRA, QF_AUFBV, QF_AUFLIA, QF_AUFLIRA, QF_BV, QF_IDL, QF_LIA, QF_LIRA, QF_LRA, QF_NIA, QF_NIRA, QF_NRA, QF_RDL, QF_UF, QF_UFBV, QF_UFIDL, QF_UFLIA, QF_UFLRA, QF_UFNIA, QF_UFNRA, UF.
 - Z3[^14], developed by Leonardo de Moura, Nikolaj Bjorner, Christoph M. Wintersteiger, Lev Nachmanson. Has its own state-of-art SAT solver. Many examples here uses Python 2.x API for Z3 (AKA Z3Py). Ubuntu 25.04 has z3 package. Or:
 
-```
+```bash
 sudo apt-get install python3-pip
 sudo pip3 install z3-solver
 ```
 
 Or compile the latest on Ubuntu:
 
-```
+```bash
 git clone https://github.com/Z3Prover/z3.git
 cd z3
 git tag
@@ -497,7 +499,7 @@ sudo make install
 
 Python modules goes to `/usr/lib/python3.x/site-packages/z3`. If you have trouble with this, you can install Python modules to your `$HOME`:
 
-```
+```console
 python3 scripts/mk_make.py \
     --prefix=$HOME \
     --python \
@@ -598,9 +600,9 @@ SAT is abbreviation of “Boolean satisfiability problem”. The problem is to f
 
 ### 2.3.1 CNF form
 
-CNF[^32] is a normal form.
+CNF[^32] is a *normal form*.
 
-Any Boolean expression can be converted to normal form and CNF is one of them. The CNF expression is a bunch of clauses (sub-expressions) consisting of terms (variables), ORs and NOTs, all of which are then glued together with AND into a full expression. There is a way to memorize it: CNF is “AND of ORs” (or “product of sums”) and DNF[^33] is “OR of ANDs” (or “sum of products”). Example is: (¬A ∨ B) ∧ (C ∨¬D).
+Any Boolean expression can be converted to *normal form* and CNF is one of them. The CNF expression is a bunch of clauses (sub-expressions) consisting of terms (variables), ORs and NOTs, all of which are then glued together with AND into a full expression. There is a way to memorize it: CNF is “AND of ORs” (or “product of sums”) and DNF[^33] is “OR of ANDs” (or “sum of products”). Example is: (¬A ∨ B) ∧ (C ∨¬D).
 
 ∨ stands for OR (logical disjunction[^34]), “+” sign is also sometimes used for OR.
 
@@ -616,11 +618,10 @@ Here is a 2-bit adder for example:
 
 The adder in its simplest form: it has no carry-in and carry-out, and it has 3 XOR gates and one AND gate. Let’s try to figure out, which sets of input values will force adder to set both two output bits? By doing quick memory calculation, we can see that there are 4 ways to do so: 0 + 3 = 3, 1 + 2 = 3, 2 + 1 = 3, 3 + 0 = 3. Here is also truth table, with these rows highlighted:
 
-![Figure 2.2: 2-bit adder circuit](media/sat-smt-by-example-p035-121-127.png)
+![Figure 2.2](media/sat-smt-by-example-p035-121-127.png)
+*Figure 2.2:* 2-bit adder circuit
 
-*Figure 2.2: 2-bit adder circuit*
-
-![Figure 2.2: 2-bit adder circuit](media/sat-smt-by-example-p035-353-174.png)
+![Figure 2.2](media/sat-smt-by-example-p035-353-174.png)
 
 Let’s find, what SAT-solver can say about it?
 
@@ -674,23 +675,23 @@ Two 4’s at the first lines are number of variables and number of clauses respe
 
 In other words, each line is OR-clause with optional negations, and the task of MiniSat is to find such set of input, which can satisfy all lines in the input file.
 
-That file I named as adder.cnf and now let’s try MiniSat:
+That file I named as *adder.cnf* and now let’s try MiniSat:
 
 ```
 % minisat -verb=0 adder.cnf results.txt
 SATISFIABLE
 ```
 
-The results are in results.txt file:
+The results are in *results.txt* file:
 
 ```
 SAT
 -1 -2 3 4 0
 ```
 
-This means, if the first two variables (aH and aL) will be false, and the last two variables (bH and bL) will be set to true, the whole CNF expression is satisfiable. Seems to be true: if bH and bL are the only inputs set to true, both resulting bits are also has true states.
+This means, if the first two variables (aH and aL) will be *false*, and the last two variables (bH and bL) will be set to *true*, the whole CNF expression is satisfiable. Seems to be true: if bH and bL are the only inputs set to *true*, both resulting bits are also has *true* states.
 
-Now how to get other instances? SAT-solvers, like SMT solvers, produce only one solution (or instance).
+Now how to get other instances? SAT-solvers, like SMT solvers, produce only one solution (or *instance*).
 
 MiniSat uses PRNG[^37] and its initial seed can be set explicitly. I tried different values, but result is still the same. Nevertheless, CryptoMiniSat in this case was able to show all possible 4 instances, in chaotic order, though. So this is not very robust way.
 
@@ -712,7 +713,7 @@ SAT
 1 2 -3 -4 0
 ```
 
-This means, aH and aL must be both true and bH and bL must be false, to satisfy the input expression. Let’s negate this clause and add it again:
+This means, aH and aL must be both *true* and bH and bL must be *false*, to satisfy the input expression. Let’s negate this clause and add it again:
 
 ```
 p cnf 4 6
@@ -749,7 +750,7 @@ SAT
 1 -2 -3 4 0
 ```
 
-aH=true, aL=false, bH=false, bL=true. This is also correct.
+*aH=true, aL=false, bH=false, bL=true.* This is also correct.
 
 This is fourth result. There are shouldn’t be more. What if to add it?
 
@@ -852,9 +853,9 @@ s SOLUTIONS 4
 
 MaxSAT problem is a problem where as many clauses should be satisfied, as possible, but maybe not all.
 
-(Usual) clauses which must be satisfied, called hard clauses. Clauses which should be satisfied, called soft clauses.
+(Usual) clauses which *must* be satisfied, called *hard clauses*. Clauses which *should* be satisfied, called *soft clauses*.
 
-MaxSAT solver tries to satisfy all hard clauses and as much soft clauses, as possible.
+MaxSAT solver tries to satisfy all *hard clauses* and as much *soft clauses*, as possible.
 
 *.wcnf files are used, the format is almost the same as in DIMACS files, like:
 
@@ -877,7 +878,7 @@ p wcnf 207 796 208
 
 Each clause is written as in DIMACS file, but the first number if weight. MaxSAT solver tries to maximize clauses with bigger weights first.
 
-If the weight has top weight, the clause is hard clause and must always be satisfied. Top weight is set in header. In our case, it’s 208.
+If the weight has *top weight*, the clause is *hard clause* and must always be satisfied. *Top weight* is set in header. In our case, it’s 208.
 
 Some well-known MaxSAT solvers are Open-WBO[^39], etc.
 
@@ -913,9 +914,9 @@ What are tautological clauses? These are clauses like “... X ... -X ...” —
 
 Donald Knuth’s SAT solvers
 
-For his chapter 7.2.2.2 about SAT solvers 26.2, D.Knuth wrote several SAT solvers:
+For his chapter 7.2.2.2 about SAT solvers [26.2](027%20Further%20reading.md#section-26.2), D.Knuth wrote several SAT solvers:
 
-*Listing 2.1: From Donald Knuth’s homepage*
+*Listing 2.1:* From Donald Knuth’s homepage
 
 ```
 SAT0
@@ -944,7 +945,7 @@ They all are to be filtered via [CWEB](https://www-cs-faculty.stanford.edu/~knut
 
 Here I did this for all these programs: <https://smt.st/current_tree/basics/SAT/Knuth>.
 
-You can see that these solvers [require Stanford Graphbase library](https://www-cs-faculty.stanford.edu/~knuth/sgb.html), but this is just `gb_flip.h` module for PRNG. You can safely use srand()/rand(). So far, I rewrote only sat0w solver to down-to-earth C language: 23.2. Also, D.Knuth’s solver require slightly different input file format (not DIMACS), but the converters are available at the same Knuth’s webpage.
+You can see that these solvers [require Stanford Graphbase library](https://www-cs-faculty.stanford.edu/~knuth/sgb.html), but this is just `gb_flip.h` module for PRNG. You can safely use srand()/rand(). So far, I rewrote only sat0w solver to down-to-earth C language: [23.2](024%20Toy-level%20solvers.md#section-23.2). Also, D.Knuth’s solver require slightly different input file format (not DIMACS), but the converters are available at the same Knuth’s webpage.
 
 ## 2.4 Which SAT/SMT solver I should use?
 
@@ -1010,11 +1011,11 @@ This is what I do in this book: I’m solving many well-known NP-problems using 
 
 ## 2.6 Origins of Tetris: a hypothesis
 
-I don’t know how Alexey Pajitnov invented Tetris, but here is my hypothesis. There is a class of bin packing problems, see 10.2, 10.3, 22.7.
+I don’t know how Alexey Pajitnov invented Tetris, but here is my hypothesis. There is a class of bin packing problems, see [10.2](011%20Knapsack%20problems.md#section-10.2), [10.3](011%20Knapsack%20problems.md#section-10.3), [22.7](023%20Everything%20else.md#section-22.7).
 
 And pentomino figurines were quite popular as tests for packing problems, see the work of Solomon W. Golomb[^51].
 
-Another variation of bin packing problem is online bin packing – an algorithm is blind to the whole input, it only sees the current figurine and maybe the next one. But it have to pack all figurines to some box. Online in computer science means that an algorithm must work while observing only a small part of input. Almost like UNIX pipes...
+Another variation of bin packing problem is *online bin packing* – an algorithm is blind to the whole input, it only sees the current figurine and maybe the next one. But it have to pack all figurines to some box. *Online* in computer science means that an algorithm must work while observing only a small part of input. Almost like UNIX pipes...
 
 A good example is large-scale parcel packag-ing in modern logistics systems (Figure. 1), where parcels are mostly in regular
 
@@ -1028,13 +1029,13 @@ And how does the game reward you? When your packing is tight, with no voids (fil
 
 This is what I observe almost daily in my real life near a house where I rent my flat: a backyard of an office of a highly popular Ukrainian delivery company “Nova Poshta”[^52], a guy in a company’s uniform packs all sorts of boxes into a van, when these boxes are coming from a hatch in a wall.
 
-Pajitnov worked for Dorodnitsyn Computing Centre of the Soviet Academy of Sciences – not a videogame company. Probably he was busy with such an algorithm?
+Pajitnov worked for *Dorodnitsyn Computing Centre of the Soviet Academy of Sciences* – not a videogame company. Probably he was busy with such an algorithm?
 
 You may notice that virtually all puzzle games for smartphones that are popular now, are actually NP-problems. Someone can go even further: A human-based computation game or game with a purpose[^53].
 
 ## 2.7 Halting problem
 
-Judging by a source code of a function, can you say, will it terminate at some point, or will it spin into an infinite loop? Alan Turing famously proved that this is impossible (Halting Problem).
+Judging by a source code of a function, can you say, will it terminate at some point, or will it spin into an infinite loop? Alan Turing famously proved that this is impossible (*Halting Problem*).
 
 But let’s see...
 
@@ -1052,17 +1053,12 @@ These toy CPUs and computers are in fact LBAs (Linear bounded automaton) – a T
 
 While Turing’s Halting Problem is about Turing machine with infinite tape (or RAM).
 
-[^1]: <https://en.wikipedia.org/wiki/System_of_linear_equations>
-[^2]: <http://smtlib.cs.uiowa.edu/papers/smt-lib-reference-v2.6-r2017-07-18.pdf>
 [^3]: <https://github.com/Z3Prover/z3/blob/6e852762baf568af2aad1e35019fdf41189e4e12/src/api/python/z3.py>
 [^4]: Domain-specific language
 [^5]: <https://github.com/Z3Prover/z3/blob/6e852762baf568af2aad1e35019fdf41189e4e12/src/api/c%2B%2B/z3%2B%2B.h>
 [^6]: Application programming interface
 [^7]: <https://github.com/Z3Prover/z3/tree/6e852762baf568af2aad1e35019fdf41189e4e12/src/api>
 [^8]: Static single assignment form
-[^9]: <http://homepage.divms.uiowa.edu/~tinelli/papers/BarNOT-LPAR-06.pdf>
-[^10]: <http://homepage.cs.uiowa.edu/~tinelli/papers/NieOT-JACM-06.pdf>
-[^11]: <https://www.cs.upc.edu/~oliveras/sat06.pdf>
 [^12]: <http://yices.csl.sri.com/>
 [^13]: Grep’ed from its test suite
 [^14]: <https://github.com/Z3Prover/z3>
@@ -1073,7 +1069,7 @@ While Turing’s Halting Problem is about Turing machine with infinite tape (or 
 [^19]: Grep’ed from its test suite
 [^20]: <https://github.com/stp/stp>
 [^21]: Grep’ed from its test suite
-[^22]: <http://cvc4.stanford.edu/> AKA A Cooperating Validity Checker, Also available online: <https://cvc4.github.io/app/>, See also: <http://cvc4.cs.stanford.edu/wiki/>.
+[^22]: <http://cvc4.stanford.edu/> AKA *A Cooperating Validity Checker*, Also available online: <https://cvc4.github.io/app/>, See also: <http://cvc4.cs.stanford.edu/wiki/>.
 [^23]: Grep’ed from its test suite
 [^24]: <http://fmv.jku.at/boolector/>
 [^25]: <https://alt-ergo.ocamlpro.com/>

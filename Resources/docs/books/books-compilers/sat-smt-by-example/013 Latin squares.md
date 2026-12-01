@@ -10,23 +10,17 @@ Sometimes also called “incidence cube” [see: Mark T. Jacobson, Peter Matthew
 
 For example, this is the normalized LS[^2] I visualized using matplotlib:
 
-![Figure](media/sat-smt-by-example-p340-121-183.png)
+![Figure](media/sat-smt-by-example-p340-121-182.png)
 
-![Figure](media/sat-smt-by-example-p340-362-182.png)
-
-By looking from all three sides, you’ll see all 6⋅6 = 36 cubelets, but only one in each slot:
+By looking from all three sides, you’ll see all 6⋅6 = 36 cubelets, but only one in each *slot*:
 
 ![Figure](media/sat-smt-by-example-p341-121-198.png)
-
-![Figure](media/sat-smt-by-example-p341-279-209.png)
-
-![Figure](media/sat-smt-by-example-p341-437-203.png)
 
 Also, see the video for L(6) LS: <https://www.youtube.com/watch?v=Fk-ysMqcO98> See the video for L(10): <https://www.youtube.com/watch?v=zT04G60VKD8>. Notice the distinctive “V” shape, which is the result of normalization (`0..9` in first row and column).
 
 Also L(16): <https://www.youtube.com/watch?v=Lovt41KVkwM>, L(25): <https://www.youtube.com/watch?v=1eVsFy_gLaY>, L(36): <https://www.youtube.com/watch?v=IgYuqRXry0A>.
 
-Adding constraints for such a cube is easy:
+Adding constraints for such a *cube* is easy:
 
 ```python
 def latin_add_constraints(SIZE, s, ar):
@@ -77,7 +71,7 @@ Generating small LS is easy, see source code: <https://smt.st/current_tree/latin
 
 The largest LS I could generate is of order 180 – 8 hours on AMD Ryzen 5 3600 6-Core Processor using the Gimsatul parallel SAT solver running on 6 threads: <https://smt.st/current_tree/latin/simple/L180.txt>.
 
-An important note: forcing a Latin square to be normalized makes search space much smaller. Obviously, there are much less normalized squares than usual ones.
+An important note: forcing a Latin square to be *normalized* makes search space much smaller. Obviously, there are much less *normalized* squares than *usual* ones.
 
 See a number of Latin squares in OEIS[^3]:
 
@@ -88,7 +82,7 @@ A002860 Number of Latin squares of order n; or labeled quasigroups.
 
 ( <https://oeis.org/A002860> )
 
-A number of normalized/reduced Latin squares:
+A number of *normalized/reduced* Latin squares:
 
 ```
 A000315 Number of reduced Latin squares of order n;
@@ -99,7 +93,7 @@ with a fixed identity element.
 
 ( <https://oeis.org/A000315> )
 
-And these is symmetry breaking constraints that makes Latin square to be normalized/reduced. Sometimes they make SAT solver work faster, but sometimes not. As they say, your mileage may vary, they can help for your specific problem, or may not.
+And these is *symmetry breaking* constraints that makes Latin square to be *normalized/reduced*. Sometimes they make SAT solver work faster, but sometimes not. As they say, *your mileage may vary*, they can help for your specific problem, or may not.
 
 ## 12.2 Mutually orthogonal Latin squares: naive idea
 
@@ -148,17 +142,15 @@ In reasonable time, it can find: 2-MOLS(7): <https://smt.st/current_tree/latin/M
 
 We will try to solve this problem from Donald Knuth – TAOCP – Introduction to combinatorial searching[^4]:
 
-![Figure 12.1: The problem](media/sat-smt-by-example-p344-324-120.png)
+![Figure 12.1](media/sat-smt-by-example-p344-324-120.png)
+*Figure 12.1:* The problem
 
-*Figure 12.1: The problem*
-
-![Figure 12.2: The solution](media/sat-smt-by-example-p345-121-120.png)
-
-*Figure 12.2: The solution*
+![Figure 12.2](media/sat-smt-by-example-p345-121-120.png)
+*Figure 12.2:* The solution
 
 I’m fixing solution’s column to be in ascending order (0,1,2,3...) like in D.Knuth’s solutions: solutions count would be multiple of 10! otherwise (number of isomorphic squares).
 
-*Listing 12.1: Commands*
+*Listing 12.1:* Commands
 
 ```
 # 2 solutions
@@ -187,7 +179,7 @@ All timings: Gimsatul using 10 threads running on AMD Ryzen 5 3600 6-Core Proces
 
 ### 12.2.3 Proofs
 
-Thirty-six officers problem is a well-known classic problem. Citing Wikipedia:
+*Thirty-six officers problem* is a well-known classic problem. Citing Wikipedia:
 
 A problem similar to the card problem above was circulating in St. Petersburg in the late 1700s and, according to folklore, Catherine the Great asked Euler to solve it, since he was residing at her court at the time.[7] This problem is known as the thirty-six officers problem,[8] and Euler introduced it as follows:[9][10]
 
@@ -234,7 +226,7 @@ Of course, finding 3-MOLS(10) is not (yet?) possible.
 
 Finding 3 Latin squares of order 10 is a problem marked as having maximal
 
-50. difficulty in TAOCP. [See the problem 15: 12.1.] A discussion on the Stack
+50. difficulty in TAOCP. [See the problem 15: [12.1](#fig-12.1).] A discussion on the Stack
 
 Exchange:
 
@@ -267,7 +259,7 @@ These are first 3 transversals of L(10) (a) from TAOCP:
 
 More transversals for that L(10): <https://www.youtube.com/watch?v=8pDCTNvgOmE>. On average, L(10) has ≈ 800 transversals.
 
-Then find such a set of 10 transversals, so that L(10) will be covered and each square will be covered by one transversal. This is no different from pentomino tiling problem 22.7 and solved using exact cover problem.
+Then find such a set of 10 transversals, so that L(10) will be covered and each square will be covered by one transversal. This is no different from pentomino tiling problem [22.7](023%20Everything%20else.md#section-22.7) and solved using exact cover problem.
 
 For L(10) (a) from TAOCP there are two ways of covering (each transversal colored by each color):
 
@@ -285,11 +277,10 @@ Then E. T. Parker found a counterexample of order 10 using a one-hour computer s
 
 ( [wikipedia: Mutually orthogonal Latin squares](https://en.wikipedia.org/wiki/Mutually_orthogonal_Latin_squares) ) The famous magazine cover:
 
-![Figure 12.3: Scientific American, November 1959](media/sat-smt-by-example-p350-121-181.jpg)
+![Figure 12.3](media/sat-smt-by-example-p350-121-181.jpg)
+*Figure 12.3:* Scientific American, November 1959
 
-*Figure 12.3: Scientific American, November 1959*
-
-( See also: <http://www.martin-gardner.org/SciAm12.html>. ) Of course, this method is way more faster than my first naive idea. But more sophisticated.
+( See also: <http://www.martin-gardner.org/SciAm12.html>. ) Of course, this method is way more faster than my first *naive* idea. But more sophisticated.
 
 Here I found mates for TAOCP squares. (a): <https://smt.st/current_tree/latin/MOLS_transv/TAOCP_a.txt>; (c): <https://smt.st/current_tree/latin/MOLS_transv/TAOCP_c.txt>; some mates for (e): <https://smt.st/current_tree/latin/MOLS_transv/TAOCP_e.txt>.
 
@@ -315,11 +306,11 @@ my_time.py ./MOLS.py --proof --first 168...869
 
 The proof file filesize: ≈ 49MiB.
 
-But this proof is different from proofs generated by my naive version. These are proofs of inexistance of solutions for exact cover problem. Which are, of course, the same as proofs of inexistance of mates for these LS.
+But this proof is different from proofs generated by my *naive* version. These are proofs of inexistance of solutions for exact cover problem. Which are, of course, the same as proofs of inexistance of mates for these LS.
 
-However, finding 3-MOLS(n) using this method is not as good as my naive method, described previously. The naive method can find 3-MOLS(8) easily, but this method is not competitive.
+However, finding 3-MOLS(n) using this method is not as good as my *naive* method, described previously. The *naive* method can find 3-MOLS(8) easily, but this method is not competitive.
 
-Probably because the naive method find triple in parallel.
+Probably because the *naive* method find triple *in parallel*.
 
 While this method do this sequentially: it finds a first LS, then tries to find a LS that is MOLS for the first LS, then tries to find a third LS which is MOLS for first and second LS. That is 3 stages.
 
@@ -426,7 +417,7 @@ Unfortunately, MOLS generation has its limits too. Only small squares of order l
 - Hantao Zhang – Combinatorial Designs by SAT Solvers[^10].
 
 [^1]: Latin Square
-[^2]: A Normalized/reduced Latin square has first row and column consisting of ascending number- s/symbols (0,1,2,3...)
+[^2]: A *Normalized/reduced* Latin square has first row and column consisting of ascending number- s/symbols (0,1,2,3...)
 [^3]: On-Line Encyclopedia of Integer Sequences
 [^4]: <https://yurichev.com/mirrors/Donald%20Knuth/TAOCP%200a%207/fasc0a.pdf>
 [^5]: At OEIS, see: A002860, A000315, A040082, A003090.

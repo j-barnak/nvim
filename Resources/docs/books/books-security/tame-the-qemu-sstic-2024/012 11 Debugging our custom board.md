@@ -4,7 +4,7 @@ This section will cover how the previously defined emulated board can be used fo
 
 ## 11.1 Testing UART and SPI communication
 
-First, we write a small program designed to run on this board that will read the first 16 bytes of the external Flash memory, compile it and run it with QEMU (listing 55).
+First, we write a small program designed to run on this board that will read the first 16 bytes of the external Flash memory, compile it and run it with QEMU (listing [55](011%2010%20Step%207%3A%20putting%20everything%20together.md#listing-55)).
 
 We provide QEMU with a *flash.bin* binary file containing the content of Flash memory (starting with `Hello World !`) and emulate the firmware, which reads the first 16 bytes from the emulated Flash memory and return them on its main UART interface (*SERCOM0*). Everything works as expected as the SPI interface operates properly and the user can interact with the firmware’s UART interface through the terminal.
 

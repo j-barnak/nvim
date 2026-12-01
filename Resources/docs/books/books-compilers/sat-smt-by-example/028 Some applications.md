@@ -31,7 +31,7 @@
 
 Your compiler optimized something out, but you’re unsure if your optimization rules are correct, because there are lots of them. You can prove the original expression and the optimized are equal to each other.
 
-This is what I did for my toy decompiler: 16.6.2.
+This is what I did for my toy decompiler: [16.6.2](017%20Toy%20decompiler.md#section-16.6.2).
 
 “Alive” project:
 
