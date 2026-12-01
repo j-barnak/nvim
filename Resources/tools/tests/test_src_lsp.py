@@ -16,6 +16,7 @@ clones every versioned entry at the version :Docs shows: tens of GB).
 Env: SRC_REFS_WAIT (seconds, default 600) bounds how long the reference
 tests wait for clangd's background index to reach a few callers.
 """
+import glob
 import json
 import os
 import random
@@ -523,6 +524,48 @@ emit({ via = vim.b[buf].src_gr_via, n = #qf, rg = rg, notes = notes })''', env=l
         self.assertGreater(r["rg"], 0, r)
         self.assertGreaterEqual(r["n"], 5, r)
         self.assertTrue(any("still indexing" in n for n in r["notes"]), r)
+
+
+class RefsKeepTheOrigin(unittest.TestCase):
+    """gr lists the use it started from, whatever the server answers: from a
+    prototype (declarations are references too) and from a file the server
+    does not index (its answer lacks the origin: ripgrep is merged in).
+    The two cases of the zero-error sweep (2026-12-01)."""
+
+    def run_gr(self, f, L, w):
+        return nvim_lua(OPEN + r'''
+assert(client, "no ready client")
+vim.notify = function() end
+sl.references({ no_ui = true })
+vim.wait(90000, function() return vim.b[buf].src_gr_via ~= nil end, 100)
+local qf, hit = vim.fn.getqflist(), false
+for _, it in ipairs(qf) do
+  if it.lnum == L and vim.fs.normalize(vim.api.nvim_buf_get_name(it.bufnr)) == vim.fs.normalize(F) then hit = true end
+end
+emit({ via = vim.b[buf].src_gr_via, n = #qf, origin = hit })''', env=lua_env(F=f, L=str(L), W=w))
+
+    def test_prototype_in_a_header(self):
+        t = next((q for q in QEMUS if os.path.isfile(os.path.join(q, "compile_commands.json"))), None)
+        f = t and os.path.join(t, "include/system/memory.h")
+        if not clangd() or not f or not os.path.isfile(f):
+            self.skipTest("clangd / qemu tree")
+        L = next(i for i, l in enumerate(open(f, encoding="utf-8", errors="replace"), 1)
+                 if l.startswith("bool memory_region_is_protected("))
+        r = self.run_gr(f, L, "memory_region_is_protected")
+        self.assertTrue(r["origin"], r)
+        self.assertGreaterEqual(r["n"], 2, r)
+
+    def test_file_the_server_does_not_index(self):
+        trees = sorted(glob.glob(os.path.join(SRC, "unicorn", "*")))
+        f = next((os.path.join(t, "bindings/haskell/src/cbits/unicorn_wrapper.c") for t in trees
+                  if os.path.isfile(os.path.join(t, "bindings/haskell/src/cbits/unicorn_wrapper.c"))), None)
+        if not clangd() or not f:
+            self.skipTest("clangd / unicorn tree")
+        L = next(i for i, l in enumerate(open(f, encoding="utf-8", errors="replace"), 1)
+                 if l.strip().startswith("uc_free(mem)"))
+        r = self.run_gr(f, L, "uc_free")
+        self.assertTrue(r["origin"], r)
+        self.assertIn("ripgrep", r["via"], r)
 
 
 class PrepareSafety(unittest.TestCase):
