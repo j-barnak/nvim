@@ -131,7 +131,7 @@ Cleaning refers to the removal of artifacts (e.g. files) generated or edited by 
 
 The ccache lies outside of the ns-3 directory (typically in a hidden directory at *~/.cache/ccache*) and is shared across projects. Users should be aware that cleaning the ccache will cause cache misses on other build directories outside of the current working directory. Cleaning this cache periodically may be helpful to reclaim disk space. Cleaning the ccache is completely separate from cleaning any files within the ns-3 directory.
 
-Because clean operations involve removing files, the option conservatively refuses to remove files if one of the deleted files or directories lies outside of the current working directory. Users may wish to precede the actual clean with a *–dry-run*, when in doubt about what the clean command will do, because a dry run will print the warning if one exists. For example:
+Because clean operations involve removing files, the option conservatively refuses to remove files if one of the deleted files or directories lies outside of the current working directory. Users may wish to precede the actual clean with a *--dry-run*, when in doubt about what the clean command will do, because a dry run will print the warning if one exists. For example:
 
 ``` console
 ./ns3 clean --dry-run

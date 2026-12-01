@@ -144,13 +144,14 @@ class Seg:
 
 
 class Page:
-    __slots__ = ("n", "w", "h", "segs", "gfx", "figs", "rules", "frames", "notes_y", "links")
+    __slots__ = ("n", "w", "h", "segs", "gfx", "figs", "rules", "frames", "notes_y", "links", "jumps")
 
     def __init__(self, n, w, h):
         self.n, self.w, self.h = n, w, h
         self.segs, self.gfx = [], []
         self.figs, self.rules, self.frames = [], [], []
         self.links = []
+        self.jumps = []             # internal links: (x0, y0, x1, y1, page, y, name)
 
 
 def clean_text(t):
@@ -232,6 +233,9 @@ def extract(pdf, first=None, last=None):
             page.gfx.append((c[1], x0, y0, x1, y1, c[6] if len(c) > 6 else ""))
         elif k == "K" and page is not None and len(c) >= 6:
             page.links.append((float(c[1]), float(c[2]), float(c[3]), float(c[4]), c[5]))
+        elif k == "J" and page is not None and len(c) >= 8:
+            page.jumps.append((float(c[1]), float(c[2]), float(c[3]), float(c[4]), int(c[5]), float(c[6]),
+                               re.sub(r"[^\w.%@-]", "", c[7])))
         elif k == "P":
             page = Page(int(c[1]), float(c[2]), float(c[3]))
             pages.append(page)
@@ -803,6 +807,13 @@ def link_at(p, x, y):
     for (a, b, c, d, u) in p.links:
         if a - 1 <= x <= c + 1 and b - 1 <= y <= d + 1:
             return u
+    for (a, b, c, d, pg, dy, name) in getattr(p, "jumps", ()):
+        # (a footnote mark's own link is the footnote: [^n] handles it; the
+        # rectangle is tight, so the "." before a mark stays outside)
+        if a <= x <= c and b - 1 <= y <= d + 1 and not name.lower().startswith("hfootnote"):
+            # an internal link: resolved to a chapter file and anchor by
+            # book() (resolve_jumps); a page keeps it as text
+            return "jump:%d:%d:%s" % (pg, int(dy), name or "-")
     return None
 
 
@@ -964,12 +975,21 @@ def figure_text(doc, p):
             if s.drop or not same_side(s, bx0, bx1):
                 continue
             t = s.text.strip()
-            if not t or len(t) > 40 or CAPTION_START.match(t) or any(sp.mono for sp in s.spans):
+            if not t or len(t) > 24 or CAPTION_START.match(t) or any(sp.mono for sp in s.spans) or \
+                    re.search(r"https?://|www\.|\.(com|org|net)\b", t):
                 continue
             # (much larger or much smaller than the text: a sub-figure's
             # "(a) Cut A ..." caption in a near-body size is text, not art)
             if not (s.size >= doc.body * 1.15 or s.size <= doc.body * 0.8) or re.match(r"^\(?[a-z]\)\s", t) \
                     or not (x0 - 2 <= (s.x0 + s.x1) / 2 <= x1 + 2):
+                continue
+            # (a line of a multi-line title or paragraph set just over a
+            # drawing is not its label: another line in the same size runs on
+            # beside it, outside the box)
+            if any(q is not s and not q.drop and abs(q.size - s.size) < 0.6 and
+                   min(abs(q.y0 - s.y1), abs(s.y0 - q.y1)) <= 0.8 * s.size and q.x1 > s.x0 and q.x0 < s.x1 and
+                   not (x0 - 2 <= (q.x0 + q.x1) / 2 <= x1 + 2 and y0 - 2 <= (q.y0 + q.y1) / 2 <= y1 + 2)
+                   for q in p.segs):
                 continue
             if 0 <= y0 - s.y1 <= 0.6 * s.size or 0 <= s.y0 - y1 <= 0.6 * s.size or \
                     (s.y0 < y0 < s.y1) or (s.y0 < y1 < s.y1):
@@ -1918,13 +1938,24 @@ def render_inline(ctx, ptoks, para_start=True, nobold=False):
             # gather the whole link
             txt = s
             j = i + 1
-            while j < len(runs) and runs[j][0].uri == t.uri:
+            while j < len(runs) and runs[j][0].uri == t.uri and (runs[j][0].sup == 1) == (t.sup == 1):
                 txt += runs[j][0].t
                 j += 1
             lead = txt[:len(txt) - len(txt.lstrip())]
             trail = txt[len(txt.rstrip()):]
             core = txt.strip()
             uri = t.uri
+            if uri.startswith("jump:"):
+                prev = re.findall(r"[A-Za-z]+\.?", "".join(out)[-30:])
+                if not core or not ctx.b.book or uri.split(":")[3].startswith("cite."):
+                    # (a citation is linked by link_citations, a page has no
+                    # anchors to jump to)
+                    out.append(esc(txt) if core else txt)
+                else:
+                    out.append(lead + "[" + re.sub(r"(?<!\\)\]", r"\\]", esc(core)) + "](" + uri + ":" +
+                               (prev[-1].rstrip(".") if prev else "") + ")" + trail)
+                i = j
+                continue
             if not core:
                 out.append(txt)
             elif URLISH.match(core) or norm(core) == norm(uri) or core.replace(" ", "") in uri:
@@ -2470,6 +2501,13 @@ def render_blocks(ctx, blocks, title=None, shift=0):
                 if ctx.b.doc.media is None and ctx.pdf_url and not any(x in ("fig", "code", "table") for x in near):
                     # the figure itself is only in the PDF
                     txt += " ([PDF page %d](%s#page=%d))" % (blk.page, ctx.pdf_url.split("#")[0], blk.page)
+            if k == "cap" and i and blocks[i - 1].kind == "fig" and out and out[-1].startswith("!["):
+                # the caption right under its image, no blank line: one
+                # figure block, as the viewer shows a figure (it merges the
+                # two itself only on pages without an anchor file)
+                out.append(txt)
+                i += 1
+                continue
             emit([txt])
         elif k == "code":
             ls = code_lines(b, blk)
@@ -2529,10 +2567,10 @@ def render_figure(ctx, blk, blocks, i):
     has_cap = any(0 <= j < len(blocks) and blocks[j].kind == "cap" for j in (i + 1, i - 1))
     if pg is not None and (box[2] - box[0]) * (box[3] - box[1]) < 0.03 * pg.w * pg.h and not out and not has_cap:
         return []                   # a logo, an icon
-    if not has_cap and link:
+    # the drawing itself is only in the PDF: always point at its page (a
+    # chart's labels laid out as text are not the chart)
+    if link:
         out = (out + [""] if out else []) + ["*Figure: [PDF page %d](%s)*" % (blk.page, link)]
-    elif link and not out:
-        out = ["*Figure: [PDF page %d](%s)*" % (blk.page, link)]
     return out
 
 
@@ -2771,14 +2809,141 @@ def printed_sections(blocks):
 CITE_RE = re.compile(r"(?<![\[\\!])\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\](?![(:\]])")
 
 
+ANCHOR_KIND = {"listing": "listing", "figure": "fig", "fig.": "fig", "table": "table", "algorithm": "algorithm",
+               "algo.": "algorithm", "example": "example", "code": "listing", "program": "listing", "lst.": "listing"}
+
+
+def block_ids(bl):
+    """[(page, y, anchor id, label)] for the blocks of one chapter that a link
+    can point at: a captioned listing / figure / table ("listing-42",
+    "fig-9", positioned at the block the caption belongs to) and a heading
+    ("section-5.2" when numbered, else its slug)."""
+    out = []
+    for k, x in enumerate(bl):
+        t = re.sub(r"\s+", " ", " ".join(l.text for l in x.lines)).strip() if x.lines else ""
+        if x.kind == "cap":
+            m = CAPTION_START.match(t)
+            kind = ANCHOR_KIND.get(m.group(1).lower()) if m else None
+            if not kind:
+                continue
+            num = m.group(2) + (m.group(3) or "")
+            tgt = x
+            for j in (k - 1, k + 1):
+                if 0 <= j < len(bl) and bl[j].kind in ("code", "fig", "table"):
+                    tgt = bl[j]
+                    break
+            out.append((tgt.page, tgt.y, "%s-%s" % (kind, num), m.group(0)))
+        elif x.kind == "h" and t:
+            m = re.match(r"^((?:\d+|[A-Z])(?:\.\d+)*)\.?\s", t)
+            aid = "section-" + m.group(1) if m else re.sub(r"[^\w-]+", "-", t.lower()).strip("-")
+            if aid:
+                out.append((x.page, x.y, aid, t))
+    return out
+
+
+def resolve_jumps(files, targets):
+    """The PDF's internal links (`[2](jump:page:y:name:word)`, written by
+    render_inline) become links to the anchor of the listing / figure /
+    section at their destination, in whichever chapter file holds it:
+    `[2](005%20Step....md#listing-2)`, or `#listing-2` in the same file. The
+    link's printed words name it when they can ("listing 42", "Fig 9",
+    "Section 8", "see 5.2": the number and the word before it); otherwise
+    the destination does: the first anchored block at or below the link's
+    target point on its page. What resolves to nothing stays text."""
+    import urllib.parse
+    byid = {}
+    for t in targets:
+        byid.setdefault(t[2], t)
+
+    def by_text(text, word, name):
+        text = re.sub(r"\\(.)", r"\1", text).strip()
+        word = word.lower()
+        nm = name.split(".")[0].lower()
+        num = re.match(r"^\(?((?:\d+|[A-Z])(?:[.-]\d+)*)\)?$", text)
+        if num:
+            n = num.group(1)
+            if word.startswith("listing") or nm == "listing" or nm == "lstlisting":
+                return "listing-" + n
+            if word.startswith("fig") or nm == "figure":
+                return "fig-" + n
+            if word.startswith("table") or nm == "table":
+                return "table-" + n
+            if word.startswith(("section", "chapter", "appendix", "see")) or nm in ("section", "subsection",
+                                                                                   "subsubsection", "chapter"):
+                return "section-" + n
+            if "." in n:
+                return "section-" + n
+        m = re.match(r"^(listing|figure|fig\.?|table|section)\s+((?:\d+|[A-Z])(?:\.\d+)*)$", text, re.I)
+        if m:
+            k = m.group(1).lower().rstrip(".")
+            return {"listing": "listing-", "figure": "fig-", "fig": "fig-", "table": "table-",
+                    "section": "section-"}[k] + m.group(2)
+        return None
+
+    for fi, (name, md) in enumerate(files):
+        def sub(m):
+            text, pg, y, nm, word = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4), m.group(5)
+            aid = None
+            if pg > 0:
+                cand = sorted((t for t in targets if t[0] == pg and t[1] >= y - 8), key=lambda t: t[1])
+                if cand:
+                    aid = cand[0][2]
+            want = by_text(text, word, nm)
+            if want and want in byid:
+                # the printed number wins over the destination: LaTeX puts a
+                # float's anchor where it was declared, so "listing 4" can
+                # point at the page of listing 3
+                aid = want
+            if aid is None or aid not in byid:
+                return text
+            f = byid[aid][3]
+            return "[%s](%s#%s)" % (text, "" if f == name else urllib.parse.quote(f), aid)
+        files[fi][1] = re.sub(r"\[((?:[^\]\\]|\\.)*)\]\(jump:(-?\d+):(-?\d+):([^:)]*):([^)]*)\)", sub, md)
+
+
+def target_lines(md, targets):
+    """[(anchor id, line)] of a chapter's anchored blocks in its final text: a
+    listing's opening fence, a figure's image, else the caption; a heading's
+    own line."""
+    lines = md.split("\n")
+    out, seen = [], set()
+    for pg, y, aid, name, label in targets:
+        if aid in seen:
+            continue
+        hit = None
+        if not CAPTION_START.match(label) or aid.split("-")[0] not in set(ANCHOR_KIND.values()):
+            for k, l in enumerate(lines):
+                h = re.match(r"^#{1,6} (.*)$", l)
+                if h and norm(h.group(1)) == norm(label):
+                    hit = k
+                    break
+        else:
+            for k, l in enumerate(lines):
+                if l.startswith("*" + label) or l.startswith("*" + label.rstrip(".:") + "*"):
+                    hit = k
+                    j = k - 1
+                    while j >= 0 and not lines[j].strip():
+                        j -= 1
+                    if j >= 0 and re.match(r"^`{3,}\s*$", lines[j]):
+                        j -= 1
+                        while j >= 0 and not re.match(r"^`{3,}", lines[j]):
+                            j -= 1
+                        hit = max(j, 0)
+                    elif j >= 0 and lines[j].startswith("!["):
+                        hit = j
+                    break
+        if hit is not None:
+            seen.add(aid)
+            out.append((aid, hit + 1))
+    return out
+
+
 def link_citations(files):
     """A numbered bibliography ("References": "- [1] ...", "- [2] ...") becomes
     an ordered list whose entries carry anchors (ref-N, in the chapter's .anc
     file), and every "[N]" citation in the book's prose a link to its entry,
-    `\\[[1](015%20References.md#ref-1)\\]` (the literal label, brackets
-    escaped around the link: the viewer's link reader shows ruling 1's
-    `[[1]](...)` raw, and `[\\[1\\]](...)` is the `[\\[source\\]]` chrome
-    shape the checks forbid): the viewer
+    `[[1]](015%20References.md#ref-1)` (ruling 1's literal label; a group
+    "[1, 3]" keeps its brackets around one link per number): the viewer
     hides the brackets of a bare "[1]" ("Avatar2[1]" read "Avatar21"), and gd
     now jumps to the entry. files: [[name, md]], changed in place.
     Returns {name: [(anchor, line)]}."""
@@ -2798,8 +2963,6 @@ def link_citations(files):
         ents = [(k, int(m.group(1))) for k, m in ents if m]
         if not ents or [n for _, n in ents] != list(range(1, len(ents) + 1)):
             continue
-        if re.search(r"!\[[^\]]*\]\((?!https?:)", md):
-            continue                    # an anchor file would stop the viewer resolving its images
         refs = {n for _, n in ents}
         anc = []
         for k, n in ents:
@@ -2822,6 +2985,8 @@ def link_citations(files):
                         ns = [int(x) for x in re.findall(r"\d+", m.group(1))]
                         if not all(x in refs for x in ns):
                             return m.group(0)
+                        if len(ns) == 1:
+                            return "[[%d]](%s#ref-%d)" % (ns[0], pre, ns[0])
                         body = re.sub(r"\d+", lambda d: "[%s](%s#ref-%s)" % (d.group(0), pre, d.group(0)), m.group(1))
                         return "\\[" + body + "\\]"
                     parts[q] = CITE_RE.sub(cite, parts[q])
@@ -2908,6 +3073,7 @@ def book(pdf, out_dir, chapters_tsv=None, url="", split_pages=None):
             os.remove(os.path.join(out_dir, f))
     written = 0
     files = []
+    targets = []                    # (page, y, anchor id, file, caption label / heading text)
     for (start, title, bl) in chapters:
         if not bl:
             continue
@@ -2916,6 +3082,7 @@ def book(pdf, out_dir, chapters_tsv=None, url="", split_pages=None):
             # chapter files do not have
             continue
         ctx = Ctx(b, url)
+        ids = block_ids(bl)
         # the chapter's own heading block becomes its h1
         first_h = next((k for k, x in enumerate(bl[:3]) if x.kind == "h"), None)
         heads = [x for x in bl if x.kind == "h"]
@@ -2938,13 +3105,16 @@ def book(pdf, out_dir, chapters_tsv=None, url="", split_pages=None):
         written += 1
         name = "%03d %s.md" % (written, title.replace("/", "-")[:140])
         files.append([name, md])
+        targets += [(pg, y, aid, name, label) for pg, y, aid, label in ids]
+    resolve_jumps(files, targets)
     anchors = link_citations(files)
     for name, md in files:
+        rows = anchors.get(name, []) + target_lines(md, [t for t in targets if t[3] == name])
         with open(os.path.join(out_dir, name), "w", encoding="utf-8") as fh:
             fh.write(md)
-        if name in anchors:
+        if rows:
             with open(os.path.join(out_dir, name[:-3] + ".anc"), "w", encoding="utf-8") as fh:
-                fh.write("".join("%s\t%d\n" % a for a in anchors[name]))
+                fh.write("".join("%s\t%d\n" % a for a in rows))
     media = os.path.join(out_dir, "media")
     shutil.rmtree(media, ignore_errors=True)
     if os.path.isdir(tmp_media) and os.listdir(tmp_media):

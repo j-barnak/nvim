@@ -20,7 +20,7 @@ Import the function table from the environment.
 
 ### `--export-all`
 
-Export all symbols (normally combined with –no-gc-sections)
+Export all symbols (normally combined with --no-gc-sections)
 
 Note that this will not export linker-generated mutable globals unless the resulting binaryen already includes the ‘mutable-globals’ features since that would otherwise create and invalid binaryen.
 

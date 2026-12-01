@@ -66,7 +66,7 @@ For the internals of the linker, please read [The ELF, COFF and Wasm Linkers](ht
 - [Large data sections](https://lld.llvm.org/ELF/large_sections.html)
 - [Linker Script implementation notes and policy](https://lld.llvm.org/ELF/linker_script.html)
 - [-z start-stop-gc](https://lld.llvm.org/ELF/start-stop-gc.html)
-- [–warn-backrefs](https://lld.llvm.org/ELF/warn_backrefs.html)
+- [--warn-backrefs](https://lld.llvm.org/ELF/warn_backrefs.html)
 - [Mach-O LLD Port](https://lld.llvm.org/MachO/index.html)
 - [Integrated Distributed ThinLTO (DTLTO)](https://lld.llvm.org/DTLTO.html)
 

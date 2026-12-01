@@ -86,6 +86,7 @@ You need to install google protocol buffer as the traces are recorded using this
 ``` sh
 sudo apt-get install protobuf-compiler
 sudo apt-get install libprotobuf-dev
+
 ```
 
 ### **Scripts and options**

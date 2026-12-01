@@ -1,8 +1,8 @@
 """NASM in :Docs: the Netwide Assembler manual (https://www.nasm.us/docs/3.02/,
 the newest release; nothing newer under /docs/ or /pub/nasm/releasebuilds/)
 frozen as the set nasm-docs (recipe `nasm-docs set content div.contents
-nasm,anc,abs,fold`, nasm_prefilter.py, index and symbols from
-nasm_set_idx.py), opened by the root row "NASM (Netwide Assembler manual)"
+nasm,anc,abs,fold,symbols=module:nasm_set_idx`, nasm_prefilter.py, index and
+symbols from nasm_set_idx.py), opened by the root row "NASM (Netwide Assembler manual)"
 (key `nasm`).
 
 What is checked:
@@ -129,7 +129,7 @@ class Inventory(unittest.TestCase):
         self.assertEqual(len(r), 1)
         self.assertEqual(r[0]["selector"], "div.contents")
         opts = r[0]["copts"].split(",")
-        for o in ("nasm", "anc", "abs", "fold"):
+        for o in ("nasm", "anc", "abs", "fold", "symbols=module:nasm_set_idx"):
             self.assertIn(o, opts)
         self.assertEqual(r[0]["prefix"], BASE)
 
@@ -306,7 +306,9 @@ SYMBOLS = {
     ("-f", "nasm:option"): ("nasm02.html", "2.1.2. The `-f` Option"),
     ("-MD", "nasm:option"): ("nasm02.html", "`-MD` Option"),
     ("-Lb", "nasm:option"): ("nasm02.html", "- `-Lb` show builtin"),
-    ("--gprefix", "nasm:option"): ("nasm02.html", "`--`*\\[gl\\]*`prefix`"),
+    # expanded from the heading's pattern "`--[gl]prefix`": lands on that heading
+    ("--gprefix", "nasm:option"): ("nasm02.html", "2.1.28. The `--[gl]prefix`"),
+    ("--lpostfix", "nasm:option"): ("nasm02.html", "`--[gl]postfix`"),
     ("--limit-passes", "nasm:option"): ("nasm02.html", "--limit-passes"),
     ("NASMENV", "nasm:env"): ("nasm02.html", "`NASMENV` Environment Variable"),
     ("DB", "nasm:pseudo"): ("nasm03.html", "`DB`"),
@@ -383,7 +385,32 @@ class Symbols(unittest.TestCase):
             lines = texts[url].split("\n")
             self.assertTrue(1 <= int(line) <= len(lines), (name, url, line))
             short = re.sub(r"\(.*$", "", re.split(r"[.:]", name)[-1] or name).lower()
+            fam = re.fullmatch(r"nasm:insn-cc\((.+)\)", kind)
+            if fam:
+                # a concrete form (JNE) is the family the page writes (Jcc),
+                # on that family's own table line
+                self.assertTrue(lines[int(line) - 1].startswith(fam.group(1) + " "), (name, line))
+                self.assertIn(name, NI.cc_forms(fam.group(1)))
+                continue
             self.assertTrue(short in texts[url].lower() or len(short) <= 2, (name, kind))
+
+    def test_condition_code_families(self):
+        by = {}
+        for name, kind, url, line in self.rows:
+            by.setdefault(kind, set()).add(name)
+        for fam in ("Jcc", "CMOVcc", "SETcc", "SETccZU", "CCMPscc", "CTESTscc", "CFCMOVcc", "CMPccXADD"):
+            self.assertIn(fam, by["nasm:insn"])
+            forms = by.get("nasm:insn-cc(%s)" % fam, set())
+            self.assertEqual(len(forms), 28 if fam.endswith("scc") else 30, fam)
+        for name in ("JNE", "JZ", "JNLE", "JPO"):
+            self.assertIn(name, by["nasm:insn-cc(Jcc)"])
+        self.assertIn("CMOVGE", by["nasm:insn-cc(CMOVcc)"])
+        self.assertIn("SETNBEZU", by["nasm:insn-cc(SETccZU)"])
+        self.assertIn("CMPLEXADD", by["nasm:insn-cc(CMPccXADD)"])
+        self.assertIn("CCMPT", by["nasm:insn-cc(CCMPscc)"])
+        self.assertNotIn("CCMPP", by["nasm:insn-cc(CCMPscc)"])     # no parity form in APX
+        jne = [r for r in self.rows if r[0] == "JNE"][0]
+        self.assertTrue(page_text(jne[2]).split("\n")[int(jne[3]) - 1].startswith("Jcc "))
 
     def test_regenerates_identically(self):
         rows = NI.rows(DB.set_urls(SET), lambda u: page_text(u), lambda u: anchors(u))
@@ -458,6 +485,9 @@ local function rows(e)
 end
 local function plain(r) return (r:gsub("\27%[[%d;]*m", "")) end
 local function fzf_filter(lines, q, opts)
+  -- (symbol / file rows: the list pickers' own ranking, docs_grep_fmt.rank_list)
+  local ranked = d._rank_rows and d._rank_rows(lines, q)
+  if ranked then return ranked end
   local tmp = vim.fn.tempname()
   vim.fn.writefile(lines, tmp)
   local args = {}
@@ -503,11 +533,13 @@ out.docssymbol = {}
 for _, q in ipairs(req.queries) do
   local r = fzf_filter(sym_rows, q, d._list_fzf_opts({ "a" }, d._SYMBOL_FZF))
   local f = vim.split(r[1] or "", "\t", { plain = true })
-  out.docssymbol[q] = { name = f[1], kind = f[2] }
+  -- the picker's own fields: name, then "  (kind)  [set] page"
+  out.docssymbol[q] = { name = vim.trim(f[1] or ""), kind = (f[2] or ""):match("^%s*%((.-)%)%s+%[") }
 end
 -- :DocsFile nasm
 captured = nil
-pcall(d._docs_file, "nasm")
+-- as :DocsFile nasm calls it
+pcall(d._docs_file, d._set_scope_arg("nasm"))
 out.docsfile_n = #rows(captured)
 -- :DocsGrep nasm
 local scope = d._set_scope("nasm")
@@ -534,6 +566,8 @@ QUERIES = {
     "elf64": ("elf64", "nasm:format"),
     "VPTERNLOGD": ("VPTERNLOGD", "nasm:insn"),
     "NASMENV": ("NASMENV", "nasm:env"),
+    "JNE": ("JNE", "nasm:insn-cc(Jcc)"),
+    "Jcc": ("Jcc", "nasm:insn"),
 }
 # :DocsGrep nasm query -> text expected among the first 5 rows
 GREPS = {

@@ -60,6 +60,9 @@ local function label(p)
 end
 -- fzf --filter with the options the real picker gives that list
 local function fzf_filter(lines, q, opts)
+  -- (symbol / file rows: the list pickers' own ranking, docs_grep_fmt.rank_list)
+  local ranked = d._rank_rows and d._rank_rows(lines, q)
+  if ranked then return ranked end
   local tmp = vim.fn.tempname()
   vim.fn.writefile(lines, tmp)
   local args = {}
@@ -648,7 +651,7 @@ R2_LIBAFL_ADV = [
     ('Q03', 's', 'libafl', 'StdEdgeCoverageModule', ['StdEdgeCoverageModule'], 1, None),
     ('Q04', 'f', 'libafl', 'libafl_qemu', ['crates/libafl_qemu/README.md'], 2, ('search', ':DocsFile libafl: 800 libafl-api page titles (Enum libafl_qemu::...) bury crates/libafl_qemu/README.md at ~700')),
     ('Q05', 'g', 'libafl', 'NyxHelper', ['advanced_features/nyx.md'], 1, None),
-    ('Q06', 's', 'libafl', 'NyxExecutor', ['NyxExecutor'], 1, ('content', 'libafl-api has no libafl_nyx crate although docs.rs built libafl_nyx 0.16.1 (https://docs.rs/libafl_nyx/0.16.1/libafl_nyx/)')),
+    ('Q06', 's', 'libafl', 'NyxExecutor', ['NyxExecutor'], 1, ('upstream', 'libafl-api now has every published workspace crate, libafl_nyx included, but docs.rs built libafl_nyx 0.16.1 with its items cfg-gated out: only the crate page (which names NyxHelper/NyxExecutor) exists; an item row needs a local rustdoc build with the nyx target')),
     ('Q07', 'g', 'libafl', 'is_interesting', ['Trait libafl::feedbacks::Feedback', 'core_concepts/feedback.md'], 1, None),
     ('Q08', 's', 'libafl', 'Feedback', ['libafl::feedbacks::Feedback'], 1, None),
     ('Q09', 's', 'libafl', 'Mutator', ['libafl::mutators::Mutator'], 1, None),
@@ -661,7 +664,7 @@ R2_LIBAFL_ADV = [
     ('Q16', 'f', 'libafl', 'observer', ['core_concepts/observer.md'], 1, None),
     ('Q17', 's', 'libafl', 'Observer', ['libafl::observers::Observer'], 1, None),
     ('Q18', 's', 'libafl', 'Scheduler', ['libafl::schedulers::Scheduler'], 1, None),
-    ('Q19', 'g', 'libafl', 'objective', ['core_concepts/feedback.md', 'baby_fuzzer.md'], 5, ('search', "lowercase concept word: six libafl-api member rows (StdFuzzer::objective) rank above the book heading '## Objectives' (rank 7)")),
+    ('Q19', 'g', 'libafl', 'objective', ['core_concepts/feedback.md', 'baby_fuzzer.md'], 5, None),
     ('Q20', 's', 'libafl', 'Corpus', ['libafl::corpus::Corpus'], 1, None),
     ('Q21', 'g', 'qemu-libafl-bridge', 'QEMU LibAFL Bridge', ['README.md'], 1, None),
     ('Q22', 's', 'libafl', 'CmpLogObserver', ['CmpLogObserver'], 1, None),
@@ -763,10 +766,9 @@ class R2ApiPaths(unittest.TestCase):
         self.assertTrue(r2_data().get("x_bolts_rands"))
         self.assertTrue(r2_data().get("x_bolts_tuples"))
 
-    @unittest.expectedFailure
     def test_reexported_macro_impl_serdeany(self):
-        """(content) impl_serdeany! (libafl_bolts re-export of serde_anymap,
-        named in crates/serde_anymap/README.md:29-36) has no symbol row."""
+        """impl_serdeany! (libafl_bolts re-export of serde_anymap, named in
+        crates/serde_anymap/README.md:29-36) has a symbol row (2026-11-30)."""
         self.assertTrue(r2_data().get("x_impl_serdeany"))
 
     def test_whole_library_symbol_search_puts_the_exact_type_first(self):

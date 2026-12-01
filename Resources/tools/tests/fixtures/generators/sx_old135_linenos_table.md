@@ -45,6 +45,7 @@ Open `tutorial/tutorial/views.py`. It should already contain the following:
 > After you fix the problem, please restart the Pyramid application to
 > try it again.
 > """
+>
 > ```
 
 The important part here is that the `@view_config` decorator associates the function it decorates (`my_view`) with a [view configuration](https://docs.pylonsproject.org/projects/pyramid/en/1.4-branch/glossary.html#term-view-configuration), consisting of:

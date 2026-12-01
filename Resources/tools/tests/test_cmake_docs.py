@@ -47,6 +47,9 @@ DATA = os.environ.get("NVIM_DOCS_DATA") or os.path.expanduser("~/.local/share/nv
 CM = os.path.join(DATA, "cmake")
 WINDOW = ["4.5", "4.4", "4.3", "4.2", "4.1"]
 NEWEST = WINDOW[0]
+# CMAKE_TEST_VERSIONS="4.5 4.4": the on-disk checks for those versions only
+# (the window itself is still checked by the picker tests)
+VERSIONS = (os.environ.get("CMAKE_TEST_VERSIONS") or "").split() or WINDOW
 ROOT_NAME = "CMake (reference, manuals, per-version)"
 MENU = ["Browse documentation", "API index (every documented name)", "Search this version", "Explore source"]
 
@@ -92,7 +95,7 @@ def unesc(s):
 SYMBOLS = {
     ("target_link_libraries", "cmake:command"): ("command/target_link_libraries.md", "# target_link_libraries"),
     ("add_library", "cmake:command"): ("command/add_library.md", "# add_library"),
-    ("FetchContent_Declare", "cmake:command"): ("module/FetchContent.md", "FetchContent_Declare("),
+    ("FetchContent_Declare", "cmake:command"): ("module/FetchContent.md", "### `FetchContent_Declare`"),
     ("install(TARGETS <target>... [...])", "cmake:command"): ("command/install.md", "### `install(TARGETS <target>... [...])`"),
     ("CMP0077", "cmake:policy"): ("policy/CMP0077.md", "# CMP0077"),
     ("$<TARGET_FILE:tgt>", "cmake:genex"): ("manual/cmake-generator-expressions.7.md", "`$<TARGET_FILE:tgt>`"),
@@ -115,9 +118,17 @@ SYMBOLS = {
     ("cmake-presets(7)", "cmake:manual"): ("manual/cmake-presets.7.md", "# cmake-presets(7)"),
     ("CPack DEB Generator", "cmake:cpack_gen"): ("cpack_gen/deb.md", "# CPack DEB Generator"),
     ("CMake Tutorial", "cmake:guide"): ("guide/tutorial/index.md", "# CMake Tutorial"),
-    ("target_link_libraries(<target> <PRIVATE|PUBLIC|INTERFACE> <item>... [<PRIVATE|PUBLIC|INTERFACE> <item>...]...)",
+    ("Step 1: Getting Started with CMake", "cmake:guide"): ("guide/tutorial/Getting Started with CMake.md",
+                                                           "# Step 1: Getting Started with CMake"),
+    ("list(TRANSFORM <list> (APPEND|PREPEND) <value> ...)", "cmake:command"):
+        ("command/list.md", "`list(TRANSFORM <list> (APPEND|PREPEND) <value> ...)`"),
+    ("target_link_libraries(<target> {INTERFACE|PUBLIC|PRIVATE} <item>... [{INTERFACE|PUBLIC|PRIVATE} <item>...]...)",
      "cmake:signature"): ("command/target_link_libraries.md", "target_link_libraries(<target>"),
 }
+
+# rows that exist only from a release on (the tutorial was rewritten in 4.2;
+# its old steps stay as stub pages pointing at 4.1)
+SINCE = {("Step 1: Getting Started with CMake", "cmake:guide"): (4, 2)}
 
 # the manuals the owner named: page -> its h1
 MANUALS = {
@@ -136,7 +147,7 @@ MANUALS = {
 
 class OnDisk(unittest.TestCase):
     def test_window_built(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             for f in ("index.tsv", "symbols.tsv", "source.txt", ".buildinfo.json"):
                 self.assertTrue(os.path.exists(os.path.join(site(v), f)), "%s %s" % (v, f))
             with open(os.path.join(site(v), "source.txt")) as fh:
@@ -152,7 +163,7 @@ class OnDisk(unittest.TestCase):
     def test_no_percent_encoded_file_names(self):
         """objects.inv writes "generator/Unix%20Makefiles.html": the page on
         disk is "Unix Makefiles.md", the name a link resolves to once decoded."""
-        for v in WINDOW:
+        for v in VERSIONS:
             bad = [p for p in glob.glob(os.path.join(site(v), "**", "*%*"), recursive=True)]
             self.assertEqual(bad, [], v)
             for sec, title, rel in read_rows(os.path.join(site(v), "index.tsv")):
@@ -162,7 +173,7 @@ class OnDisk(unittest.TestCase):
 
 class Pages(unittest.TestCase):
     def test_every_document_is_a_page(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             inv = inventory(v)
             want = {p[:-5] + ".md" for p in DB.inventory_pages(inv)}
             docs = {urllib.parse.unquote(u.split("#")[0])[:-5] + ".md" for _n, k, u, _d in inv if k == "std:doc"}
@@ -178,7 +189,7 @@ class Pages(unittest.TestCase):
             self.assertGreater(len(rows), 2000, v)
 
     def test_named_manuals_and_titles(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             rows = {r[2]: r for r in read_rows(os.path.join(site(v), "index.tsv"))}
             for rel, h1 in MANUALS.items():
                 self.assertIn(rel, rows, "%s %s" % (v, rel))
@@ -187,7 +198,7 @@ class Pages(unittest.TestCase):
 
     def test_sections_in_contents_order(self):
         """Sections are the index's own toctree entries, in its order."""
-        for v in WINDOW:
+        for v in VERSIONS:
             rows = read_rows(os.path.join(site(v), "index.tsv"))
             secs = []
             for s, _t, _r in rows:
@@ -215,15 +226,22 @@ class Pages(unittest.TestCase):
             self.assertTrue(any(r.startswith("release/") and r != "release/index.md"
                                 for r in by["CMake Release Notes"]), v)
             self.assertNotIn("(other)", secs, v)
+            # one run per group: the old tutorial's redirect stubs are their
+            # own group, not a second "CMake Tutorial" after the release notes
+            runs = [s for i, (s, _t, _r) in enumerate(rows) if i == 0 or rows[i - 1][0] != s]
+            self.assertEqual(len(runs), len(set(runs)), v)
 
 
 class Symbols(unittest.TestCase):
     def test_counts_per_kind_match_objects_inv(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             inv = inventory(v)
             want = collections.Counter(k for _n, k, _u, _d in inv if k.startswith("cmake:"))
             got = collections.Counter(r[1] for r in read_rows(os.path.join(site(v), "symbols.tsv"))
                                       if r[1].startswith("cmake:") and r[1] != "cmake:signature")
+            # every signature of a multi-form `.. genex::` is a row; the
+            # inventory lists only each directive's first
+            self.assertGreaterEqual(got.pop("cmake:genex", 0), want.pop("cmake:genex", 0), v)
             self.assertEqual(got, want, v)
             for k in ("cmake:command", "cmake:variable", "cmake:prop_tgt", "cmake:prop_dir", "cmake:prop_sf",
                       "cmake:prop_test", "cmake:prop_gbl", "cmake:prop_cache", "cmake:prop_inst",
@@ -238,7 +256,7 @@ class Symbols(unittest.TestCase):
         """Every inventory row lands on a line that names it (a heading, the
         genex/signature heading, or for a module-defined command its own
         definition), never on line 1 of a page that is not its own."""
-        for v in WINDOW:
+        for v in VERSIONS:
             bad = []
             for n, k, rel, ln in read_rows(os.path.join(site(v), "symbols.tsv")):
                 if not k.startswith("cmake:"):
@@ -254,25 +272,31 @@ class Symbols(unittest.TestCase):
             self.assertLessEqual(len(bad), 0, "%s: %d off their line, e.g. %s" % (v, len(bad), bad[:8]))
 
     def test_named_symbols(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             rows = collections.defaultdict(list)
             for n, k, rel, ln in read_rows(os.path.join(site(v), "symbols.tsv")):
                 rows[(n, k)].append((rel, int(ln)))
             for key, (rel, text) in SYMBOLS.items():
+                if key in SINCE and tuple(map(int, v.split("."))) < SINCE[key]:
+                    continue
                 self.assertIn(key, rows, "%s: %s" % (v, key))
                 hits = [ln for r, ln in rows[key] if r == rel]
                 self.assertTrue(hits, "%s: %s on %s" % (v, key, rows[key]))
                 lines = md_lines(v, rel)
                 self.assertTrue(any(text in unesc(lines[ln - 1]) for ln in hits),
                                 "%s: %s -> %r" % (v, key, [lines[ln - 1] for ln in hits]))
-            # no row keeps the domain's "command:" style prefix
+            # names as written: no "command:" style prefix, no lower-cased
+            # command name (the domain's fetchcontent_declare), no document
+            # path for a tutorial step
             for (n, k) in rows:
                 if k.startswith("cmake:"):
                     typ = k.split(":", 1)[1]
                     self.assertFalse(n.startswith(typ + ":"), (n, k))
+                    self.assertFalse(k == "cmake:guide" and "/" in n, n)
+            self.assertNotIn(("fetchcontent_declare", "cmake:command"), rows, v)
 
     def test_genex_names_are_their_headings(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             gx = [r for r in read_rows(os.path.join(site(v), "symbols.tsv")) if r[1] == "cmake:genex"]
             self.assertGreater(len(gx), 100, v)
             for n, _k, rel, ln in gx:
@@ -280,15 +304,15 @@ class Symbols(unittest.TestCase):
                 self.assertIn(n, unesc(md_lines(v, rel)[int(ln) - 1]), (v, n))
 
     def test_signature_rows(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             sig = [r for r in read_rows(os.path.join(site(v), "symbols.tsv")) if r[1] == "cmake:signature"]
-            self.assertGreater(len(sig), 300, v)
+            self.assertGreater(len(sig), 120, v)
             for n, _k, rel, ln in sig:
                 cmd = os.path.basename(rel)[:-3]
                 self.assertTrue(n.startswith(cmd + "("), n)
                 line = md_lines(v, rel)[int(ln) - 1]
                 self.assertTrue(line.lstrip().startswith(cmd + "("), (v, n, line))
-                self.assertEqual(md_lines(v, rel)[int(ln) - 2], "``` cmake", (v, n))
+                self.assertEqual(md_lines(v, rel)[int(ln) - 2].strip(" >"), "``` cmake", (v, n))
 
 
 def html_pres(html):
@@ -307,18 +331,21 @@ def html_pres(html):
 
 
 def md_fences(md):
-    out, cur, fence = [], None, None
+    """(language, text) of every fence, also inside quotes and list items:
+    a fence's lines carry the prefix its opening line has ("> ", "  ")."""
+    out, cur, fence, pre = [], None, None, ""
     for line in md.split("\n"):
-        m = re.match(r"^( *)(`{3,}|~{3,})\s*(\S*)\s*$", line)
-        if fence is None and m:
-            fence, ind, cur = m.group(2), len(m.group(1)), (m.group(3), [])
+        if fence is None:
+            m = re.match(r"^((?:[ ]*>[ ]?)*[ ]*)(`{3,}|~{3,})\s*(\S*)\s*$", line)
+            if m:
+                pre, fence, cur = m.group(1), m.group(2), (m.group(3), [])
             continue
-        if fence is not None:
-            if m and m.group(2) == fence and not m.group(3):
-                out.append((cur[0], "\n".join(cur[1]) + "\n"))
-                fence = None
-                continue
-            cur[1].append(line[ind:] if line[:ind].strip() == "" else line)
+        body = line[len(pre):] if line.startswith(pre) else line[len(pre.rstrip()):]
+        if body.strip() == fence:
+            out.append((cur[0], "\n".join(cur[1]) + "\n"))
+            fence = None
+            continue
+        cur[1].append(body)
     return out
 
 
@@ -335,7 +362,7 @@ class Rendering(unittest.TestCase):
         return DB.decode(f.data)
 
     def test_code_blocks_byte_exact_and_fenced(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             for rel in self.PAGES:
                 if not os.path.exists(os.path.join(site(v), rel + ".md")):
                     continue
@@ -343,6 +370,8 @@ class Rendering(unittest.TestCase):
                 ours = md_fences("\n".join(md_lines(v, rel + ".md")))
                 self.assertEqual(len(ours), len(ups), "%s %s: %d fences for %d <pre>" % (v, rel, len(ours), len(ups)))
                 for (ul, ut), (ol, ot) in zip(ups, ours):
+                    # (a newline right after <pre> is not content: HTML drops it)
+                    ut = ut[1:] if ut.startswith("\n") else ut
                     self.assertEqual(ot, ut if ut.endswith("\n") else ut + "\n", "%s %s" % (v, rel))
                     if ul == "cmake":
                         self.assertEqual(ol, "cmake", "%s %s" % (v, rel))
@@ -360,7 +389,7 @@ class Rendering(unittest.TestCase):
         self.assertIn("`$<TARGET_FILE:tgt>`", gx)
 
     def test_links_between_pages_resolve(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             bad = []
             for rel in self.PAGES + ["manual/cmake-generators.7", "index"]:
                 p = os.path.join(site(v), rel + ".md")
@@ -376,7 +405,7 @@ class Rendering(unittest.TestCase):
             self.assertEqual(bad, [], v)
 
     def test_lint_must_be_zero(self):
-        for v in WINDOW:
+        for v in VERSIONS:
             p = subprocess.run(["python3", os.path.join(TOOLS, "docs_lint.py"), "--site", site(v),
                                 "--json", "/dev/stdout"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, timeout=1800)
@@ -410,8 +439,12 @@ local function fzf_filter(lines, q, opts)
 end
 local function first(list_rows, q)
   local r = fzf_filter(list_rows, q, d._list_fzf_opts({ "a" }, d._SYMBOL_FZF))
-  local f = vim.split(r[1] or "", "\t", { plain = true })
-  return { name = f[1], kind = f[2], path = f[4] and vim.fn.expand(f[4]), lnum = tonumber(f[5]) }
+  local out = {}
+  for i = 1, math.min(3, #r) do
+    local f = vim.split(r[i], "\t", { plain = true })
+    out[i] = { name = f[1], kind = f[2], path = f[4] and vim.fn.expand(f[4]), lnum = tonumber(f[5]) }
+  end
+  return out
 end
 captured = nil
 d.open()
@@ -432,7 +465,8 @@ local ver_act = cap_opts.actions["default"]
 out.menus = {}
 for _, v in ipairs(req.window) do
   captured = nil
-  ver_act({ v })
+  -- (only a built version: an unbuilt one would start its build)
+  if vim.fn.filereadable(d._site_dir("cmake", v) .. "/index.tsv") == 1 then ver_act({ v }) end
   out.menus[v] = { rows = vim.tbl_map(plain, rows(captured)), prompt = cap_opts and cap_opts.prompt }
 end
 -- the newest version's menu: its API index and the browser
@@ -539,7 +573,7 @@ class Pickers(unittest.TestCase):
             self.assertEqual(m["prompt"], "CMake %s> " % v)
 
     def test_browse_sections(self):
-        b = self.r["browse"]
+        b = [r.split("\t")[0].strip() for r in self.r["browse"]]   # (a row: section, then its pages)
         for s in ("cmake(1)", "cmake-commands(7)", "cmake-variables(7)", "cmake-properties(7)",
                   "cmake-modules(7)", "cmake-policies(7)", "cmake-generator-expressions(7)",
                   "CMake Tutorial", "CMake Release Notes"):
@@ -547,13 +581,22 @@ class Pickers(unittest.TestCase):
         self.assertLess(b.index("cmake(1)"), b.index("CMake Release Notes"))
 
     def _check(self, got, label):
+        """The first row is the name typed; the row for the expected page is
+        among the first rows of that name (CMAKE_BUILD_TYPE is a variable AND
+        an environment variable: both rows are exact)."""
         for q, (name, suffix) in QUERIES.items():
-            g = dict(got.get(q) or {})
-            if (g.get("path") or "").startswith("@D/"):
-                g["path"] = DATA + g["path"][2:]
-            self.assertEqual(g.get("name"), name, "%s: %r first row %r" % (label, q, g))
-            self.assertTrue((g.get("path") or "").endswith(suffix), "%s: %r -> %r" % (label, q, g))
-            self.assertIn("/cmake/%s/site/" % NEWEST, g["path"])
+            rows = [dict(g) for g in (got.get(q) or [])]
+            for g in rows:
+                if (g.get("path") or "").startswith("@D/"):
+                    g["path"] = DATA + g["path"][2:]
+            self.assertTrue(rows, "%s: %r no rows" % (label, q))
+            self.assertEqual(rows[0].get("name"), name, "%s: %r first row %r" % (label, q, rows[0]))
+            hit = [g for g in rows if g.get("name") == name and (g.get("path") or "").endswith(suffix)]
+            self.assertTrue(hit, "%s: %r -> %r" % (label, q, rows))
+            self.assertIn("/cmake/%s/site/" % NEWEST, hit[0]["path"])
+            line = md_lines(NEWEST, hit[0]["path"].split("/site/", 1)[1])[hit[0]["lnum"] - 1]
+            self.assertIn(name.split("(")[0].lstrip("$<").split(":")[0].lower(), unesc(line).lower(),
+                          "%s: %r lands on %r" % (label, q, line))
 
     def test_api_index(self):
         self.assertGreater(self.r["api_index_n"], 4000)

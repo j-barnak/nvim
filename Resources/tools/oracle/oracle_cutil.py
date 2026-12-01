@@ -346,7 +346,10 @@ def py_items(pkg_root, pkg_name, skip_parts=("tests", "test", "testing", "exampl
             continue
         mod = ".".join([pkg_name] + parts)
         try:
-            tree = ast.parse(open(path, errors="replace").read())
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                tree = ast.parse(open(path, errors="replace").read())
         except (SyntaxError, ValueError):
             continue
         allv = None

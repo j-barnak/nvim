@@ -138,6 +138,22 @@ class TestNasmAudit(unittest.TestCase):
         self.assertGreaterEqual(len(ins), 2400)
         self.assertEqual([i for i in ins if i not in names], [])
 
+    def test_d1_condition_code_forms_are_symbols(self):
+        """D1 follow-up: the concrete forms a reader types (JNE, JZ, CMOVNE,
+        SETE...) find the cc row of Appendix F (the condition codes of
+        section B.1.2 / Appendix F's 'cc' note)."""
+        rows_ = symbols()
+        names = {r[0]: r for r in rows_}
+        for cc_row, forms in (("Jcc", ("JE", "JNE", "JZ", "JNZ", "JA", "JL", "JGE")),
+                              ("CMOVcc", ("CMOVE", "CMOVNE", "CMOVZ")),
+                              ("SETcc", ("SETE", "SETNE", "SETZ"))):
+            base = names.get(cc_row)
+            self.assertIsNotNone(base, cc_row)
+            for f in forms:
+                with self.subTest(form=f):
+                    self.assertIn(f, names)
+                    self.assertEqual(names[f][3], base[3], "lands on the %s row" % cc_row)
+
     def test_instruction_symbols_land_on_their_row(self):
         cache, bad = {}, []
         for name, kind, url, line in (r[:4] for r in symbols() if len(r) >= 4):

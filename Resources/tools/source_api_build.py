@@ -516,19 +516,47 @@ def doxy_html(rows):
     return out
 
 
-def tidy(md):
+_EMPTY_LINK = re.compile(r"\[[^\]\n]*\]\(\s*#?\s*\)")
+
+
+def no_empty_links(ln):
+    """Comment text like "pr_err[_once/_ratelimited]()" or
+    "schedule[_delayed]_work[_on]()" reads in markdown as a link with an
+    empty target: the whole token becomes a code span instead (outside the
+    code spans the line already has)."""
+    if "](" not in ln:
+        return ln
+    parts = re.split(r"(`+[^`]*`+)", ln)
+    for k in range(0, len(parts), 2):
+        seg = parts[k]
+        if not _EMPTY_LINK.search(seg):
+            continue
+
+        def tok(m):
+            t = m.group(0)
+            core = t.rstrip(".,;:!?")
+            return "`%s`%s" % (core.replace("`", "'"), t[len(core):])
+        seg = re.sub(r"[^\s`]*\[[^\]\n]*\]\(\s*#?\s*\)[^\s`]*", tok, seg)
+        parts[k] = seg
+    return "".join(parts)
+
+
+def tidy(md, where=None):
     """Prose lines lose trailing blanks and blank runs become one blank line
-    (fenced code is left byte-exact)."""
+    (fenced code is left byte-exact). `where` (a list) receives, for each
+    input line, its 1-based line in the output, for remapping symbols."""
     out, fence = [], None
     for ln in md.split("\n"):
         m = re.match(r"^(`{3,})", ln)
         if m and (fence is None or m.group(1) == fence):
             fence = None if fence else m.group(1)
             out.append(ln)
-            continue
-        if not fence and not ln.strip() and out and not out[-1].strip():
-            continue
-        out.append(ln if fence else ln.rstrip())
+        elif not fence and not ln.strip() and out and not out[-1].strip():
+            pass
+        else:
+            out.append(ln if fence else no_empty_links(ln.rstrip()))
+        if where is not None:
+            where.append(max(1, len(out)))
     return "\n".join(out)
 
 
@@ -1078,8 +1106,18 @@ def header_page(path, rel, tag):
             if not md or a == blocks[0][0]:
                 md += [body_md(cl), ""]
             continue
+        # kernel-doc that names something other than the declaration under it
+        # (an upstream typo: "ecc_aloc_point" above ecc_alloc_point, a stale
+        # name, prose read as a name): the row is the declaration's; a stated
+        # identifier is kept as an alias on a line that shows it
+        doc_alias = None
+        if P.get("plain") and not ext and dname and decl and name != dname:
+            if re.fullmatch(r"[A-Za-z_]\w*", name) and (
+                    "_" in name or (m is not None and (m.group(1) or m.group(3)))):
+                doc_alias = name
+            name = dname
         sig = " ".join(l.strip() for l in decl) if decl else name
-        if ext and dkind in ("c:struct", "c:union", "c:enum"):
+        if (ext or P.get("plain")) and dkind in ("c:struct", "c:union", "c:enum") and decl:
             sig = _agg_sig(decl, dkind, name)
         elif dkind in ("c:struct", "c:union", "c:enum"):
             kw = dkind[2:]
@@ -1105,6 +1143,10 @@ def header_page(path, rel, tag):
             if kwm and kwm.group(1) != name:
                 syms.append((kwm.group(1), kind, len(md)))
         md += ["", "[source](%s)" % (BLOBURL(tag, rel, dline + 1 if decl else a + 1)), ""]
+        if doc_alias:
+            md.append("*Documented as* `%s`" % doc_alias)
+            syms.append((doc_alias, kind, len(md)))
+            md.append("")
         if summary:
             md += [unrole(summary.strip()), ""]
         body = body_md(rest)
@@ -1152,7 +1194,17 @@ def header_page(path, rel, tag):
             count[a_] = count.get(a_, 0) + 1
         syms = [r for r in syms if count[r[0]] == 1 or r[0].lower() in page[r[2] - 1].lower()]
     text = "\n".join(md) + "\n"
-    return (tidy(text) if (ext or P.get("plain")) else text), syms
+    if ext or P.get("plain"):
+        where = []
+        text = tidy(text, where)
+        syms = [(a_, k_, where[l_ - 1] if 0 < l_ <= len(where) else l_) for a_, k_, l_ in syms]
+        # every row's line shows its name (docscheck's rule), and a name is an
+        # identifier: anything else is prose a doc comment was misread from
+        page = text.split("\n")
+        syms = [(a_, k_, l_) for a_, k_, l_ in syms
+                if re.fullmatch(r"[A-Za-z_]\w*", a_) and 0 < l_ <= len(page)
+                and d._short(a_).lower() in d._plain(page[l_ - 1])]
+    return text, syms
 
 
 def log_items_page(root, tag):
@@ -1178,7 +1230,7 @@ def log_items_page(root, tag):
            "trace events (see the tracing docs). Targets may add items of their own.", "",
            "| Item | Description | Mask |", "|---|---|---|"]
     for name, h, mask in rows:
-        out.append("| `%s` | %s | `%s` |" % (name, h.replace("|", "\\|"), mask))
+        out.append("| `-d %s` | %s | `%s` |" % (name, h.replace("|", "\\|"), mask))   # as typed
     return "\n".join(out) + "\n", [(r[0], "qemu:log-item", 9 + i) for i, r in enumerate(rows)]
 
 

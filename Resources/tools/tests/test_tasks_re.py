@@ -268,6 +268,8 @@ GREP = [
     ("drgn", "drgn-docs", "for_each_task", ["for_each_task"], 1, True),
     # (was a gap until 2026-11-30: the libdrgn C API, .dox/Programs.md)
     ("drgn", "", "drgn_program_find_object", ["libdrgn/master/.dox/Programs.md", "[libdrgn master]"], 3, None),
+    ("ghidra", "", "FlatProgramAPI", ["api/Class FlatProgramAPI"], 3, None),
+    ("ghidra", "", "getFunctionAt", ["api/Class FlatProgramAPI", "api/Interface Listing", "api/Interface FunctionManager"], 5, None),
     ("x86", "x86-insns", "VMLAUNCH", ["Launch/Resume Virtual Machine"], 1, True),
     ("x86", "x86-insns", "RDTSCP", ["RDTSCP"], 1, True),
     ("x86", "x86-insns", "CMOVcc", ["CMOVcc — Conditional Move"], 1, True),
@@ -362,8 +364,8 @@ GAPS = [
     ("Capstone operand enums live in include/capstone/x86.h (not fetched)", "capstone-docs", "X86_OP_MEM"),
     ("Frida Gum C reference (frida.re/docs/gum/) not fetched: only a link page", "frida-docs", "gum_interceptor_attach"),
     ("DynamoRIO doxygen API (group__drmgr.html, dr_*.h) not fetched", "dynamorio-docs", "drmgr_register_bb_instrumentation_event"),
-    ("Ghidra Javadoc not in the library", "", "FlatProgramAPI"),
-    ("Ghidra Javadoc not in the library", "", "getFunctionAt"),
+    # (FlatProgramAPI, getFunctionAt: Ghidra 12.2's Java API is in the
+    # library since 2026-11-30 (ghidra/<tag>/api): moved to GREP)
     ("CodeQL library docs not downloaded", "", "DataFlow::ConfigSig"),
     ("CodeQL library docs not downloaded", "", "TaintTracking::Global"),
 ]
@@ -729,6 +731,592 @@ class TasksRENegative(unittest.TestCase):
         for every lookup, are in tasksim_re.md."""
         self.assertLessEqual(ms(self.r("t_scoped_pipe")), 300)
         self.assertLessEqual(ms(self.r("t_all_pipe")), 1000)
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# Round 2/3 (tasksim_re2): two projects per focus RE tool, documentation lookups
+# ════════════════════════════════════════════════════════════════════════════
+# Each tool got a core-API project and an advanced-feature project; every
+# lookup below was typed into the REAL pickers in tmux (:Docs menus,
+# :DocsGrep <key>, :DocsFile <key>, :DocsSymbol <key>) and is re-checked here
+# through the same code paths headlessly (see LUA above). The tmux evidence
+# (rank, latency, preview, landing line, ctrl-g back) is in
+# scratchpad/reports/tasksim_re2.md. Sets are named by their :Docs root key, as
+# the owner types them (frida, angr, pwntools, ...).
+#
+# pwntools is covered as documentation: one lookup per pwnlib module page
+# (elf, context, tubes, asm, util.packing, rop, fmtstr, shellcraft, gdb,
+# dynelf, memleak, libcdb, log, args, term, pwn template). The RE books are
+# checked for book mechanics (chapter picker, scoped search, :DocsFile by
+# chapter title) and rendering (fences, headings, tables).
+
+def _r2_run(queries):
+    return _run(queries)
+
+
+# (project, set, query, wants, N, ranked_now)   ranked_now as in GREP above
+R2_GREP = [
+    ('frida-1', 'frida', 'Interceptor.attach', ['JavaScript API'], 3, True),
+    ('frida-1', 'frida', 'onLeave(retval)', ['JavaScript API'], 3, True),
+    ('frida-1', 'frida', 'Module.getGlobalExportByName', ['JavaScript API'], 3, True),
+    ('frida-1', 'frida', 'new NativeFunction', ['JavaScript API', 'Functions'], 3, True),
+    ('frida-1', 'frida', 'readUtf8String', ['JavaScript API'], 3, True),
+    ('frida-1', 'frida', 'Memory.alloc', ['JavaScript API'], 3, True),
+    ('frida-1', 'frida', 'Process.enumerateModules', ['JavaScript API'], 3, True),
+    ('frida-2', 'frida', 'Stalker.follow', ['JavaScript API', 'Stalker'], 3, True),
+    ('frida-2', 'frida', 'transform(iterator)', ['JavaScript API', 'Stalker'], 3, True),
+    ('frida-2', 'frida', 'putCallout', ['JavaScript API', 'Stalker'], 3, True),
+    ('frida-2', 'frida', 'Stalker.unfollow', ['JavaScript API'], 3, True),
+    ('frida-2', 'frida', 'rpc.exports', ['JavaScript API', 'Messages', 'Functions'], 3, True),
+    ('frida-2', 'frida', 'recv(', ['Messages', 'JavaScript API'], 3, True),
+    ('frida-2', 'frida', 'create_script', ['Messages', 'Functions', 'Quick-start', 'Python'], 3, True),
+    ('frida-2', 'frida', 'CModule', ['JavaScript API'], 3, True),
+    ('frida-2', 'advanced-frida-8ksec', 'Stalker', ['advanced-frida-8ksec', '8ksec'], 3, True),
+    ('triton-1', 'triton', 'setArchitecture', ['TritonContext'], 3, True),
+    ('triton-1', 'triton', 'ARCH.X86_64', ['ARCH', 'TritonContext', 'triton (Python API)'], 3, True),
+    ('triton-1', 'triton', 'setConcreteMemoryAreaValue', ['TritonContext'], 3, True),
+    ('unicorn-1', 'unicorn', 'uc_open', ['unicorn.h', 'Tutorial'], 3, True),
+    ('triton-1', 'triton', 'setConcreteRegisterValue', ['TritonContext'], 3, True),
+    ('unicorn-1', 'unicorn', 'uc_mem_map', ['unicorn.h', 'Tutorial'], 3, True),
+    ('triton-1', 'triton', 'processing(', ['TritonContext'], 3, True),
+    ('unicorn-1', 'unicorn', 'uc_mem_write', ['unicorn.h', 'Tutorial'], 3, True),
+    ('triton-1', 'triton', 'Instruction(', ['Instruction (Python API)'], 3, True),
+    ('unicorn-1', 'unicorn', 'uc_reg_write', ['unicorn.h', 'Tutorial'], 3, True),
+    # (the Instruction page's API-index row is labelled with its raw doxygen URL: see tasksim_re2.md)
+    ('triton-1', 'triton', 'getDisassembly', ['Instruction (Python API)', 'py_Instruction_page'], 3, True),
+    ('unicorn-1', 'unicorn', 'emu_start', ['Tutorial', 'unicorn'], 3, True),
+    ('triton-1', 'triton', 'getSymbolicExpressions', ['Instruction (Python API)'], 3, True),
+    ('unicorn-1', 'unicorn', 'UC_PROT_ALL', ['unicorn.h'], 3, True),
+    ('triton-1', 'triton', 'MODE.ALIGNED_MEMORY', ['MODE (Python API)', 'TritonContext'], 3, True),
+    ('triton-2', 'triton', 'symbolizeRegister', ['TritonContext'], 3, True),
+    ('unicorn-1', 'unicorn', 'UC_X86_REG_RIP', ['x86.h'], 3, True),
+    ('triton-2', 'triton', 'symbolizeMemory', ['TritonContext'], 3, True),
+    ('triton-2', 'triton', 'getPathPredicate', ['TritonContext'], 3, True),
+    ('unicorn-2', 'unicorn', 'uc_hook_add', ['unicorn.h', 'Hooks'], 3, True),
+    ('triton-2', 'triton', 'getAstContext', ['TritonContext', 'AstContext'], 3, True),
+    ('unicorn-2', 'unicorn', 'UC_HOOK_CODE', ['unicorn.h', 'Hooks'], 3, True),
+    ('unicorn-2', 'unicorn', 'UC_HOOK_MEM_READ', ['Hooks', 'unicorn.h'], 3, True),
+    ('triton-2', 'triton', 'getModel', ['TritonContext'], 3, True),
+    ('triton-2', 'triton', 'getBranchConstraints', ['PathConstraint'], 3, True),
+    ('unicorn-2', 'unicorn', 'UC_HOOK_MEM_UNMAPPED', ['unicorn.h', 'Hooks'], 3, True),
+    ('triton-2', 'triton', 'isMultipleBranches', ['PathConstraint'], 3, True),
+    ('unicorn-2', 'unicorn', 'UC_HOOK_INSN', ['unicorn.h', 'Hooks'], 3, True),
+    ('triton-2', 'triton', 'liftToSMT', ['TritonContext'], 3, True),
+    ('unicorn-2', 'unicorn', 'UC_X86_INS_SYSCALL', ['x86.h'], 3, True),
+    ('triton-2', 'triton', 'SOLVER.Z3', ['SOLVER'], 3, True),
+    ('triton-2', 'triton', 'unroll', ['AstContext', 'TritonContext'], 3, True),
+    ('unicorn-2', 'unicorn', 'uc_context_save', ['unicorn.h'], 3, True),
+    ('unicorn-2', 'unicorn', 'uc_strerror', ['unicorn.h'], 3, True),
+    ('miasm-1', 'miasm', 'Machine(', ['miasm.analysis.machine'], 3, True),
+    ('miasm-1', 'miasm', 'dis_multiblock', ['miasm.core.asmblock', 'disasm'], 3, True),
+    ('miasm-1', 'miasm', 'LocationDB', ['miasm.core.locationdb'], 3, True),
+    ('miasm-1', 'miasm', 'lifter_model_call', ['miasm.ir', 'miasm.analysis.machine', 'lifter'], 3, True),
+    ('capstone-1', 'capstone', 'cs_open', ['lang c', 'capstone.h'], 3, True),
+    ('miasm-1', 'miasm', 'new_ircfg_from_asmcfg', ['miasm.ir.ir'], 3, True),
+    ('miasm-1', 'miasm', 'AssignBlock', ['miasm.ir.ir'], 3, True),
+    ('capstone-1', 'capstone', 'cs_disasm', ['lang c', 'capstone.h'], 3, True),
+    ('capstone-1', 'capstone', 'cs_free', ['lang c', 'capstone.h'], 3, True),
+    ('miasm-1', 'miasm', 'ExprId', ['miasm.expression.expression'], 3, True),
+    ('capstone-1', 'capstone', 'Cs(CS_ARCH_X86', ['lang python'], 3, True),
+    ('capstone-1', 'capstone', 'disasm_lite', ['lang python'], 3, True),
+    ('miasm-2', 'miasm', 'SymbolicExecutionEngine', ['miasm.ir.symbexec'], 3, True),
+    ('capstone-1', 'capstone', 'cs_disasm_iter', ['iteration', 'capstone.h'], 3, True),
+    ('miasm-2', 'miasm', 'run_block_at', ['miasm.ir.symbexec'], 3, True),
+    ('miasm-2', 'miasm', 'run_at', ['miasm.ir.symbexec'], 3, True),
+    ('miasm-2', 'miasm', 'expr_simp', ['miasm.expression.simplifications'], 3, True),
+    ('capstone-1', 'capstone', 'skipdata', ['skipdata'], 3, True),
+    ('capstone-2', 'capstone', 'CS_OPT_DETAIL', ['lang c', 'op access', 'capstone.h'], 3, True),
+    ('miasm-2', 'miasm', 'ExprCond', ['miasm.expression.expression'], 3, True),
+    ('capstone-2', 'capstone', 'X86_OP_MEM', ['x86.h'], 3, True),
+    ('miasm-2', 'miasm', 'Jitter', ['miasm.jitter'], 3, True),
+    ('capstone-2', 'capstone', 'cs_x86_op', ['x86.h'], 3, True),
+    ('capstone-2', 'capstone', 'ARM64_OP_REG', ['arm64.h'], 3, True),
+    ('miasm-2', 'miasm', 'translator', ['miasm.ir.translators'], 3, True),
+    ('capstone-2', 'capstone', 'regs_access', ['op access', 'capstone.h'], 3, True),
+    ('miasm-2', 'miasm', 'Sandbox_Linux_x86_64', ['miasm.analysis.sandbox'], 3, True),
+    ('capstone-2', 'capstone', 'cs_insn_group', ['capstone.h', 'lang'], 3, True),
+    ('miasm-2', 'miasm', 'DepGraph', ['miasm.analysis.depgraph'], 3, True),
+    ('capstone-2', 'capstone', 'CS_GRP_JUMP', ['capstone.h'], 3, True),
+    ('capstone-2', 'capstone', 'op_count', ['capstone.h', 'lang'], 3, True),
+    ('angr-1', 'angr', 'angr.Project(', ['Loading a Binary', 'Core Concepts', 'angr.project'], 3, True),
+    ('angr-1', 'angr', 'auto_load_libs', ['Loading a Binary'], 3, True),
+    ('angr-1', 'angr', 'entry_state', ['Machine State', 'angr.factory', 'Simulation Managers'], 3, True),
+    ('capstone-2', 'capstone', 'X86_REG_RIP', ['x86.h'], 3, True),
+    ('angr-1', 'angr', 'explore(', ['Simulation Managers', 'angr.sim_manager'], 3, True),
+    ('angr-1', 'angr', 'posix.dumps', ['Simulation Managers', 'Symbolic Execution', 'Cheatsheet', 'CTF'], 3, True),
+    ('angr-1', 'angr', 'claripy.BVS', ['Symbolic Expressions', 'Claripy', 'Cheatsheet'], 3, True),
+    ('angr-1', 'angr', 'solver.eval', ['Symbolic Expressions', 'Machine State', 'Cheatsheet'], 3, True),
+    ('pwntools-1', 'pwntools', 'process(', ['pwnlib.tubes.process', 'Getting Started'], 3, True),
+    ('angr-2', 'angr', 'CFGFast', ['Control-flow Graph Recovery', 'angr.analyses.cfg'], 3, True),
+    ('pwntools-1', 'pwntools', 'recvuntil', ['pwnlib.tubes'], 3, True),
+    ('angr-2', 'angr', 'kb.functions', ['Control-flow Graph Recovery', 'Analyses'], 3, True),
+    ('pwntools-1', 'pwntools', 'sendline', ['pwnlib.tubes'], 3, True),
+    ('pwntools-1', 'pwntools', 'u32', ['pwnlib.util.packing'], 3, True),
+    ('angr-2', 'angr', 'use_technique', ['Simulation Managers', 'angr.sim_manager'], 3, True),
+    ('angr-2', 'angr', 'DFS', ['Simulation Managers', 'exploration_techniques'], 3, True),
+    ('pwntools-1', 'pwntools', 'ELF.search', ['pwnlib.elf'], 3, True),
+    ('pwntools-2', 'pwntools', 'context.arch', ['pwnlib.context', 'Getting Started', 'About'], 3, True),
+    ('angr-2', 'angr', 'hook_symbol', ['Hooks and SimProcedures', 'Project.hook_symbol'], 3, True),
+    ('pwntools-2', 'pwntools', 'context.log_level', ['pwnlib.context', 'Getting Started', 'About'], 3, True),
+    ('angr-2', 'angr', 'SimProcedure', ['angr.sim_procedure.SimProcedure', 'Hooks and SimProcedures'], 3, True),
+    ('angr-2', 'angr', 'LAZY_SOLVES', ['List of State Options'], 3, True),
+    ('angr-2', 'angr', 'Decompiler', ['angr Decompiler', 'angr.analyses.decompiler'], 3, True),
+    ('pwntools-2', 'pwntools', 'disasm(', ['pwnlib.asm'], 3, True),
+    ('ghidra-1', 'ghidra', 'FlatProgramAPI', ['FlatProgramAPI'], 3, True),
+    ('pwntools-2', 'pwntools', 'hexdump(', ['pwnlib.util.fiddling'], 3, True),
+    ('ghidra-1', 'ghidra', 'getFunctionAt', ['FlatProgramAPI'], 3, True),
+    ('ghidra-1', 'ghidra', 'getFirstFunction', ['FlatProgramAPI'], 3, True),
+    ('pwntools-2', 'pwntools', 'log.info', ['pwnlib.log', 'Getting Started'], 3, True),
+    ('ghidra-1', 'ghidra', 'currentProgram', ['GhidraScript', 'FlatProgramAPI'], 3, True),
+    ('pwntools-3', 'pwntools', 'remote(', ['pwnlib.tubes.sock', 'pwnlib.tubes'], 3, True),
+    ('ghidra-1', 'ghidra', 'analyzeHeadless', ['Headless', 'analyzeHeadless'], 3, True),
+    ('ghidra-1', 'ghidra', 'getReferencesTo', ['FlatProgramAPI', 'ReferenceManager'], 3, True),
+    ('ghidra-2', 'ghidra', 'DecompInterface', ['DecompInterface'], 3, True),
+    ('ghidra-2', 'ghidra', 'decompileFunction', ['DecompInterface'], 3, True),
+    ('ghidra-2', 'ghidra', 'DecompileResults', ['DecompileResults'], 3, True),
+    ('ghidra-2', 'ghidra', 'getDecompiledFunction', ['DecompileResults'], 3, True),
+    ('ghidra-2', 'ghidra', 'HighFunction', ['HighFunction'], 3, True),
+    ('pwntools-3', 'pwntools', 'fmtstr_payload', ['pwnlib.fmtstr'], 3, True),
+    ('ghidra-2', 'ghidra', 'PcodeOp', ['PcodeOp'], 3, True),
+    ('ghidra-2', 'ghidra', 'ConsoleTaskMonitor', ['ConsoleTaskMonitor', 'TaskMonitor'], 3, True),
+    ('ghidra-2', 'ghidra', 'setSimplificationStyle', ['DecompInterface'], 3, True),
+    ('pwntools-3', 'pwntools', 'shellcraft.amd64.linux.echo', ['pwnlib.shellcraft.amd64'], 3, True),
+    ('lief-1', 'lief', 'lief.parse', ['lief.parse'], 3, True),
+    ('lief-1', 'lief', 'dynamic_symbols', ['ELF', 'lief.ELF.Binary'], 3, True),
+    ('lief-1', 'lief', 'imported_functions', ['lief'], 3, True),
+    ('pwntools-3', 'pwntools', 'pwn template', ['Command Line Tools'], 3, True),
+    ('lief-2', 'lief', 'add_section', ['Binary.add_section', 'lief.ELF.Binary'], 3, True),
+    ('pwntools-3', 'pwntools', 'cyclic_find', ['pwnlib.util.cyclic'], 3, True),
+    ('lief-2', 'lief', 'patch_pltgot', ['lief'], 3, True),
+    ('lief-2', 'lief', 'add_exported_function', ['lief'], 3, True),
+    ('lief-2', 'lief', 'ELF.Builder', ['lief', 'Builder'], 3, True),
+    ('lief-2', 'lief', 'interpreter', ['lief.ELF.Binary', 'ELF'], 3, True),
+    ('lief-2', 'lief', 'lief.PE.Builder', ['lief', 'Builder'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'dr_client_main', ['average_bb_size', 'Tool Event Model', 'How to Build'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'drmgr_init', ['drmgr', 'Multi-Instrumentation'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'dr_register_exit_event', ['Event', 'average_bb_size'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'dr_insert_clean_call', ['Code Manipulation', 'average_bb_size', 'Tool Event Model'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'drrun -c', ['drrun', 'Deploy', 'Run'], 3, True),
+    ('dynamorio-1', 'dynamorio', 'instrlist_first', ['Code Manipulation', 'instr'], 3, True),
+    ('dynamorio-2', 'dynamorio', 'drwrap_wrap', ['Function Wrapping'], 3, True),
+    ('dynamorio-2', 'dynamorio', 'dr_get_proc_address', ['Tool Event Model and API', 'Function Wrapping'], 3, True),
+    ('dynamorio-2', 'dynamorio', 'drsym_lookup_symbol', ['Symbol'], 3, True),
+    ('dynamorio-2', 'dynamorio', 'dr_register_module_load_event', ['Module', 'Event'], 3, True),
+    ('dynamorio-2', 'dynamorio', 'drx_insert_counter_update', ['drx', 'Extension'], 3, True),
+]
+
+# (project, set, query, wants (exact symbol names), N)
+R2_SYM = [
+    ('frida-1', 'frida', 'Interceptor', ['Interceptor.flush'], 3),
+    ('unicorn-1', 'unicorn', 'uc_emu_start', ['uc_emu_start'], 3),
+    ('unicorn-2', 'unicorn', 'uc_hook_add', ['uc_hook_add'], 3),
+    ('miasm-1', 'miasm', 'dis_multiblock', ['dis_multiblock'], 3),
+    ('capstone-1', 'capstone', 'cs_disasm', ['cs_disasm'], 3),
+    ('capstone-2', 'capstone', 'cs_regs_access', ['cs_regs_access'], 3),
+    ('angr-1', 'angr', 'AngrObjectFactory.simulation_manager', ['angr.factory.AngrObjectFactory.simulation_manager'], 3),
+    ('pwntools-1', 'pwntools', 'ELF.symbols', ['pwnlib.elf.elf.ELF.symbols'], 3),
+    ('pwntools-1', 'pwntools', 'ELF.got', ['pwnlib.elf.elf.ELF.got'], 3),
+    ('pwntools-1', 'pwntools', 'ELF.checksec', ['pwnlib.elf.elf.ELF.checksec'], 3),
+    ('angr-1', 'angr', 'SimulationManager.explore', ['angr.sim_manager.SimulationManager.explore'], 3),
+    ('angr-2', 'angr', 'CFGEmulated', ['angr.analyses.CFGEmulated.tag'], 3),
+    ('pwntools-2', 'pwntools', 'ContextType.endian', ['pwnlib.context.ContextType.endian'], 3),
+    ('pwntools-2', 'pwntools', 'pwnlib.asm.asm', ['pwnlib.asm.asm'], 3),
+    ('pwntools-2', 'pwntools', 'pwnlib.util.fiddling.enhex', ['pwnlib.util.fiddling.enhex'], 3),
+    ('ghidra-1', 'ghidra', 'FlatProgramAPI', ['FlatProgramAPI'], 3),
+    ('pwntools-3', 'pwntools', 'ELF.plt', ['pwnlib.elf.elf.ELF.plt'], 3),
+    ('ghidra-1', 'ghidra', 'getFunctionManager', ['Program.getFunctionManager'], 3),
+    ('pwntools-3', 'pwntools', 'listen', ['pwnlib.tubes.listen'], 3),
+    ('pwntools-3', 'pwntools', 'ROP.find_gadget', ['pwnlib.rop.rop.ROP.find_gadget'], 3),
+    ('pwntools-3', 'pwntools', 'ROP.chain', ['pwnlib.rop.rop.ROP.chain'], 3),
+    ('ghidra-2', 'ghidra', 'DecompInterface.openProgram', ['DecompInterface.openProgram'], 3),
+    ('pwntools-3', 'pwntools', 'ROP.call', ['pwnlib.rop.rop.ROP.call'], 3),
+    ('pwntools-3', 'pwntools', 'ROP.raw', ['pwnlib.rop.rop.ROP.raw'], 3),
+    ('pwntools-3', 'pwntools', 'ROP.dump', ['pwnlib.rop.rop.ROP.dump'], 3),
+    ('pwntools-3', 'pwntools', 'FmtStr', ['pwnlib.fmtstr.FmtStr'], 3),
+    ('pwntools-3', 'pwntools', 'gdb.attach', ['pwnlib.gdb.attach'], 3),
+    ('pwntools-3', 'pwntools', 'gdb.debug', ['pwnlib.gdb.debug'], 3),
+    ('lief-1', 'lief', 'lief.ELF.Binary.segments', ['lief.ELF.Binary.segments'], 3),
+    ('lief-1', 'lief', 'lief.ELF.Binary.get_section', ['lief.ELF.Binary.get_section'], 3),
+    ('lief-1', 'lief', 'lief.ELF.Header.entrypoint', ['lief.ELF.Header.entrypoint'], 3),
+    ('pwntools-3', 'pwntools', 'libcdb.search_by_build_id', ['pwnlib.libcdb.search_by_build_id'], 3),
+    ('lief-1', 'lief', 'lief.PE.Binary.imports', ['lief.PE.Binary.imports'], 3),
+    ('lief-1', 'lief', 'lief.MachO.Binary.commands', ['lief.MachO.Binary.commands'], 3),
+    ('lief-2', 'lief', 'lief.ELF.Binary.write', ['lief.ELF.Binary.write'], 3),
+    ('lief-2', 'lief', 'lief.ELF.Binary.add_library', ['lief.ELF.Binary.add_library'], 3),
+    ('lief-2', 'lief', 'lief.ELF.Section', ['lief.ELF.Section'], 3),
+]
+
+# (project, set, query, wants (substring of the row), N)
+R2_FILE = [
+    ('frida-1', 'frida', 'frida-trace', ['frida-trace'], 3),
+    ('frida-2', 'frida', 'stalker', ['Stalker'], 3),
+    ('triton-1', 'triton', 'instruction', ['Instruction (Python API)'], 3),
+    ('unicorn-1', 'unicorn', 'unicorn.h', ['unicorn.h'], 3),
+    ('triton-2', 'triton', 'astcontext', ['AstContext'], 3),
+    ('unicorn-2', 'unicorn', 'hooks', ['Hooks'], 3),
+    ('miasm-1', 'miasm', 'miasm.ir.ir', ['miasm.ir.ir'], 3),
+    ('capstone-1', 'capstone', 'lang python', ['lang python'], 3),
+    ('miasm-2', 'miasm', 'symbexec', ['miasm.ir.symbexec'], 3),
+    ('capstone-2', 'capstone', 'x86.h', ['x86.h'], 3),
+    ('angr-1', 'angr', 'cheatsheet', ['Cheatsheet'], 3),
+    ('pwntools-1', 'pwntools', 'packing', ['pwnlib.util.packing'], 3),
+    ('angr-2', 'angr', 'claripy operations', ['List of Claripy Operations'], 3),
+    ('pwntools-2', 'pwntools', 'context', ['pwnlib.context'], 3),
+    ('pwntools-2', 'pwntools', 'asm', ['pwnlib.asm'], 3),
+    ('ghidra-1', 'ghidra', 'ghidrascript', ['GhidraScript'], 3),
+    ('pwntools-3', 'pwntools', 'pwnlib.rop.rop', ['pwnlib.rop.rop'], 3),
+    ('ghidra-2', 'ghidra', 'decompinterface', ['DecompInterface'], 3),
+    ('pwntools-3', 'pwntools', 'shellcraft', ['pwnlib.shellcraft'], 3),
+    ('pwntools-3', 'pwntools', 'shellcraft.amd64', ['pwnlib.shellcraft.amd64'], 3),
+    ('pwntools-3', 'pwntools', 'dynelf', ['pwnlib.dynelf'], 3),
+    ('pwntools-3', 'pwntools', 'memleak', ['pwnlib.memleak'], 3),
+    ('pwntools-3', 'pwntools', 'log', ['pwnlib.log'], 3),
+    ('lief-1', 'lief', 'elf python', ['ELF'], 3),
+    ('pwntools-3', 'pwntools', 'args', ['pwnlib.args'], 3),
+    ('pwntools-3', 'pwntools', 'term', ['pwnlib.term'], 3),
+    ('pwntools-3', 'pwntools', 'srop', ['pwnlib.rop.srop'], 3),
+    ('pwntools-3', 'pwntools', 'iters', ['pwnlib.util.iters'], 3),
+    ('lief-2', 'lief', 'elf hooking', ['ELF Hooking'], 3),
+    ('dynamorio-1', 'dynamorio', 'code manipulation', ['Code Manipulation'], 3),
+    ('dynamorio-2', 'dynamorio', 'function wrapping', ['Function Wrapping'], 3),
+]
+
+# (project, root key, filter typed, wants, N): the first level of :Docs <key>
+R2_MENU = [
+    ('frida', 'frida', '17.30.0', ['17.30.0'], 1),
+    ('pwntools', 'pwntools', '4.15.1', ['4.15.1'], 1),
+    ('angr', 'angr', 'v10.0.7', ['v10.0.7'], 1),
+    ('lief', 'lief', '1.0.0', ['1.0.0'], 1),
+    ('capstone', 'capstone', '5.0.9', ['5.0.9'], 1),
+    ('unicorn', 'unicorn', '2.1.4', ['2.1.4'], 1),
+    ('triton', 'triton', 'v0.9', ['v0.9'], 1),
+    ('miasm', 'miasm', 'v0.1.5', ['v0.1.5'], 1),
+    ('dynamorio', 'dynamorio', 'release_11.3.0', ['release_11.3.0'], 1),
+    ('ghidra-3', 'ghidra', 'Ghidra_12.2_build', ['Ghidra_12.2_build'], 1),
+    ('ghidra-3', 'ghidra', 'Ghidra_12.1.4_build', ['Ghidra_12.1.4_build'], 1),
+    ('ghidra-3', 'ghidra', 'Ghidra_12.0.4_build', ['Ghidra_12.0.4_build'], 1),
+    ('ghidra-3', 'ghidra', 'Ghidra_11.4.3_build', ['Ghidra_11.4.3_build'], 1),
+    ('ghidra-3', 'ghidra', 'Ghidra_11.3.2_build', ['Ghidra_11.3.2_build'], 1),
+]
+
+# NOT IN LIBRARY today (asserted absent from the named set so the report stays
+# true; when content lands the test fails: move the row to R2_GREP).
+# (why, set, query)
+R2_GAPS = [
+    ('Frida Gum C reference (frida.re/docs/gum/) not fetched: only a link page', 'frida', 'gum_interceptor_attach'),
+    ('DynamoRIO extension API reference (group__drmgr.html ...) not fetched: overview pages only', 'dynamorio', 'drmgr_register_bb_instrumentation_event'),
+    ('DynamoRIO CMake helper reference (DynamoRIOConfig.cmake docs) not fetched', 'dynamorio', 'use_DynamoRIO_client'),
+    ('DynamoRIO drwrap API reference not fetched (the Function Wrapping page is an overview)', 'dynamorio', 'drwrap_get_arg'),
+    ('DynamoRIO drwrap API reference not fetched', 'dynamorio', 'drwrap_set_retval'),
+    ('DynamoRIO drreg API reference not fetched', 'dynamorio', 'drreg_reserve_register'),
+]
+
+
+def _r2_queries():
+    q = []
+    for i, (_p, s, query, _w, _n, _r) in enumerate(R2_GREP):
+        q.append({"id": "r2g%d" % i, "kind": "grep", "set": s, "query": query})
+    for i, (_p, s, query, _w, _n) in enumerate(R2_SYM):
+        q.append({"id": "r2s%d" % i, "kind": "sym", "set": s, "query": query})
+    for i, (_p, s, query, _w, _n) in enumerate(R2_FILE):
+        q.append({"id": "r2f%d" % i, "kind": "file", "set": s, "query": query})
+    for i, (_p, s, query, _w, _n) in enumerate(R2_MENU):
+        q.append({"id": "r2m%d" % i, "kind": "menu", "set": s, "query": query})
+    for i, (_why, s, query) in enumerate(R2_GAPS):
+        q.append({"id": "r2x%d" % i, "kind": "grep", "set": s, "query": query})
+    q += [
+        # defects found in round 2 (expectedFailure until fixed, see the tests)
+        {"id": "r2b_miasm_dotted", "kind": "grep", "set": "miasm", "query": "Container.from_stream"},
+        {"id": "r2b_angr_usage_sym", "kind": "sym", "set": "angr", "query": "exploration_techniques.Explorer"},
+        {"id": "r2b_rz_bin_case", "kind": "grep", "set": "rizin", "query": "rz-bin -i"},
+        {"id": "r2b_pwn_menu", "kind": "menu", "set": "pwntools", "query": "4.15"},
+        # the pydoc package browser's rendered pages (here: pwntools from a venv)
+        {"id": "r2p_grep", "kind": "grep", "set": "pydoc", "query": "find_gadget"},
+        {"id": "r2p_sym", "kind": "sym", "set": "pydoc", "query": "ROP.find_gadget"},
+        {"id": "r2p_file", "kind": "file", "set": "pydoc", "query": "pwnlib.rop.rop"},
+    ]
+    return q
+
+
+class TasksRE2(unittest.TestCase):
+    """Round 2 lookups (all sets named by their :Docs root key)."""
+    R = None
+
+    @classmethod
+    def setUpClass(cls):
+        _need_tools()
+        cls.R = _r2_run(_r2_queries())
+
+    def r(self, key):
+        return self.R.get(key, [])
+
+    def _absent(self, key):
+        return self.r(key)[:1] in (["NOSCOPE"], ["NOSYMBOLS"], ["NOMENU"])
+
+    def test_r2_grep_presence(self):
+        for i, (p, s, q, w, _n, _r) in enumerate(R2_GREP):
+            with self.subTest(project=p, set=s or "(all)", query=q):
+                if self._absent("r2g%d" % i):
+                    continue
+                self.assertIsNotNone(position(self.r("r2g%d" % i), w),
+                                     "%s: %r not in :DocsGrep %s %r (top: %s)" % (
+                                         p, w, s or "!", q, rows(self.r("r2g%d" % i))[:3]))
+
+    def test_r2_grep_rank_regressions(self):
+        for i, (p, s, q, w, n, ranked) in enumerate(R2_GREP):
+            if ranked is not True:
+                continue
+            with self.subTest(project=p, set=s or "(all)", query=q):
+                if self._absent("r2g%d" % i):
+                    continue
+                pos = position(self.r("r2g%d" % i), w)
+                self.assertTrue(pos and pos <= n, "%s: %r at %s, want <= %d (top: %s)" % (
+                    q, w, pos, n, rows(self.r("r2g%d" % i))[:3]))
+
+    def test_r2_symbol_presence_and_rank(self):
+        for i, (p, s, q, w, n) in enumerate(R2_SYM):
+            with self.subTest(project=p, set=s, query=q):
+                if self._absent("r2s%d" % i):
+                    continue
+                pos = name_position(self.r("r2s%d" % i), w)
+                self.assertIsNotNone(pos, "%s: %r not in :DocsSymbol %s (top: %s)" % (
+                    p, q, s, rows(self.r("r2s%d" % i))[:3]))
+                self.assertLessEqual(pos, n, "%s: %r at %s" % (p, q, pos))
+
+    def test_r2_file_presence_and_rank(self):
+        for i, (p, s, q, w, n) in enumerate(R2_FILE):
+            with self.subTest(project=p, set=s, query=q):
+                if self._absent("r2f%d" % i):
+                    continue
+                pos = position(self.r("r2f%d" % i), w)
+                self.assertIsNotNone(pos, "%s: %r not in :DocsFile %s (top: %s)" % (
+                    p, q, s, self.r("r2f%d" % i)[:3]))
+                self.assertLessEqual(pos, n, "%s: %r at %s" % (p, q, pos))
+
+    def test_r2_menu_presence_and_rank(self):
+        for i, (p, s, q, w, n) in enumerate(R2_MENU):
+            with self.subTest(project=p, key=s, query=q):
+                if self._absent("r2m%d" % i):
+                    continue
+                pos = position(self.r("r2m%d" % i), w)
+                self.assertIsNotNone(pos, ":Docs %s %r (top: %s)" % (s, q, self.r("r2m%d" % i)[:3]))
+                self.assertLessEqual(pos, n)
+
+    def test_r2_gaps_still_absent(self):
+        for i, (why, s, q) in enumerate(R2_GAPS):
+            with self.subTest(query=q, why=why):
+                if self._absent("r2x%d" % i):
+                    continue
+                self.assertEqual(rows(self.r("r2x%d" % i)), [], "%s: now found: move to R2_GREP" % q)
+
+    # ── defects found in round 2 ───────────────────────────────────────────
+    @unittest.expectedFailure
+    def test_r2_dotted_call_form_finds_method(self):
+        """miasm.analysis.binary documents `from_stream(cls, stream, loc_db...)`
+        under `### class Container(object)`; the call form a developer types,
+        `Container.from_stream`, finds only the Cheatsheet's example. (search)"""
+        self.assertIsNotNone(position(self.r("r2b_miasm_dotted"), ["miasm.analysis.binary"]))
+
+    @unittest.expectedFailure
+    def test_r2_symbol_usage_form_angr(self):
+        """:DocsSymbol angr `exploration_techniques.Explorer` shows 0/13453:
+        the symbol is angr.exploration_techniques.explorer.Explorer (module
+        path), so the usage form (`angr.exploration_techniques.Explorer`, as
+        the docs and code write it) does not match under --exact. (search)"""
+        self.assertIsNotNone(name_position(self.r("r2b_angr_usage_sym"),
+                                           ["angr.exploration_techniques.explorer.Explorer"]))
+
+    @unittest.expectedFailure
+    def test_r2_option_letter_case(self):
+        """`rz-bin -i` (imports) is typed lowercase, so the search is
+        case-insensitive and `rz-bin -I` (binary info) rows lead; the Imports
+        chapter is 6th. A one-letter option's case is meaningful. (search)"""
+        pos = position(self.r("r2b_rz_bin_case"), ["Imports"])
+        self.assertTrue(pos and pos <= 3, pos)
+
+    def test_r2_pwntools_versions_current(self):
+        """pwntools 4.15.1 (tagged upstream, what pip installs) was missing
+        from the version menu in round 2 (stale tags.txt); fixed by the tag
+        refresh. Guard against the regression."""
+        self.assertIsNotNone(position(self.r("r2b_pwn_menu"), ["4.15.1"]))
+
+
+    # ── pydoc package browser (rendered module pages) ─────────────────────
+    def _need_rendered(self, mod):
+        p = os.path.join(DATA, ".webcache", "local", "rendered.tsv")
+        try:
+            with open(p, encoding="utf-8") as fh:
+                if any(("pydoc:%s@" % mod) in l for l in fh):
+                    return
+        except OSError:
+            pass
+        self.skipTest("pydoc page %s not rendered on this machine (open it once from :Docs pydoc)" % mod)
+
+    def test_r2_pydoc_rendered_page_searchable(self):
+        """A module page rendered by the pydoc browser (pwnlib.rop.rop, from
+        the venv's pwntools 4.15.1) is found by :DocsGrep pydoc at its
+        signature heading and by :DocsSymbol pydoc."""
+        self._need_rendered("pwnlib.rop.rop")
+        self.assertEqual(position(self.r("r2p_grep"), ["pydoc pwnlib.rop.rop"]), 1)
+        # (the pydoc symbol list is assembled asynchronously: headless it can
+        # come back before it is ready; the tmux picker showed it at row 1)
+        if self.r("r2p_sym")[:1] != ["NOSYMBOLS"]:
+            self.assertEqual(name_position(self.r("r2p_sym"), ["pwnlib.rop.rop.ROP.find_gadget"]), 1)
+
+    @unittest.expectedFailure
+    def test_r2_pydoc_docsfile_lists_rendered_venv_pages(self):
+        """:DocsFile pydoc 'pwnlib.rop.rop' shows 0 rows although the page is
+        rendered (rendered.tsv: 'pydoc pwnlib.rop.rop (pwntools 4.15.1)') and
+        :DocsGrep/:DocsSymbol pydoc find it: the file list is built from the
+        first interpreter only (system python3: 'fontTools...  (not rendered
+        yet)'), so pages rendered from a venv's distributions never appear.
+        Same in tmux with VIRTUAL_ENV set. (viewer: pydoc file entries)"""
+        self._need_rendered("pwnlib.rop.rop")
+        self.assertIsNotNone(position(self.r("r2p_file"), ["pwnlib.rop.rop"]))
+
+# ── round 2: index titles and rendering (static, no nvim) ─────────────────
+def _index_titles(s):
+    p = os.path.join(FROZEN, s, "index.tsv")
+    if not os.path.isfile(p):
+        return None
+    with open(p, encoding="utf-8") as fh:
+        return [l.rstrip("\n").split("\t")[-2] for l in fh if "\t" in l]
+
+
+def _cached(url):
+    import hashlib
+    f = os.path.join(FROZEN, ".webcache", hashlib.sha256(url.encode()).hexdigest() + ".txt")
+    if not os.path.isfile(f):
+        return None
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def _fences_balanced(text):
+    n = 0
+    for l in text.split("\n"):
+        if re.match(r"^\s*(?:>\s*)*(```|~~~)", l):
+            n += 1
+    return n % 2 == 0
+
+
+PWN = "https://docs.pwntools.com/en/stable/"
+# pwntools module pages: (page, a signature heading the page must render as a
+# heading, doctest prompts expected inside fences)
+R2_PWN_PAGES = [
+    ("rop/rop.html", "### `find_gadget(instructions)`"),
+    ("rop/rop.html", "### `dump(base=None)`"),
+    ("rop/rop.html", "### `call(resolvable, arguments=(), abi=None, **kwargs)`"),
+    ("fmtstr.html", "fmtstr_payload("),
+    ("shellcraft/amd64.html", "echo("),
+    ("elf/elf.html", "ELF("),
+    ("util/packing.html", "p64("),
+    ("asm.html", "pwnlib.asm.asm("),
+    ("gdb.html", "attach("),
+    ("context.html", "ContextType"),
+]
+
+# RE books: (name, frozen dir, index URL column or None for a .md book)
+R2_BOOKS = [
+    ("Nightmare", "books/books-security/nightmare-binary-exploitation"),
+    ("ir0nstone", "books/books-security/ir0nstone-binary-exploitation"),
+    ("Heap Exploitation", "books/books-security/heap-exploitation-dhaval-kapil"),
+    ("Binary Exploitation Dojo", "binary-exploitation-dojo"),
+    ("how2heap", "how2heap"),
+    ("glibc malloc", "glibc-malloc"),
+    ("Exploit Development (McGarr)", "exploit-dev-mcgarr"),
+    ("ARM64 Reversing (8KSec)", "arm64-exploitation-8ksec"),
+    ("Advanced Frida (8KSec)", "advanced-frida-8ksec"),
+    ("JavaScript Exploitation", "javascript-exploitation"),
+    ("Decompilation", "decompilation-wiki"),
+    ("Executable Packer", "packer"),
+    ("Ptrace Injection", "ptrace-injection"),
+    ("Kernel CTF", "kernel-ctf"),
+]
+
+
+def _book_pages(d):
+    p = os.path.join(FROZEN, d)
+    idx = os.path.join(p, "index.tsv")
+    if os.path.isfile(idx):
+        with open(idx, encoding="utf-8") as fh:
+            for l in fh:
+                f = l.rstrip("\n").split("\t")
+                if len(f) >= 2:
+                    yield f[-2], _cached(f[-1])
+    elif os.path.isdir(p):
+        for n in sorted(os.listdir(p)):
+            if n.endswith(".md"):
+                with open(os.path.join(p, n), encoding="utf-8", errors="replace") as fh:
+                    yield n[:-3], fh.read()
+
+
+class TasksRE2Static(unittest.TestCase):
+
+    def test_pwntools_pages_render_signatures_and_examples(self):
+        for page, sig in R2_PWN_PAGES:
+            with self.subTest(page=page):
+                t = _cached(PWN + page)
+                if t is None:
+                    self.skipTest("pwntools-docs not cached")
+                self.assertIn(sig, t)
+                self.assertTrue(_fences_balanced(t), page)
+                # doctest prompts live inside fenced blocks (a blockquote's
+                # "> ```" fence counts), never as loose prose
+                inf, loose = False, 0
+                for l in t.split("\n"):
+                    if re.match(r"^\s*(?:>\s*)*(```|~~~)", l):
+                        inf = not inf
+                    elif re.match(r"^\s*(?:>\s*)*>>> ", l) and not inf:
+                        loose += 1
+                self.assertEqual(loose, 0, page)
+
+    def test_re_books_cached_and_fences_balanced(self):
+        for name, d in R2_BOOKS:
+            with self.subTest(book=name):
+                if not os.path.isdir(os.path.join(FROZEN, d)):
+                    self.skipTest("book not on disk: " + d)
+                n, missing, odd, nohead = 0, [], [], []
+                for title, text in _book_pages(d):
+                    n += 1
+                    if text is None:
+                        missing.append(title)
+                        continue
+                    if not _fences_balanced(text):
+                        odd.append(title)
+                    if not re.search(r"^#", text, re.M):
+                        nohead.append(title)
+                self.assertGreater(n, 0)
+                self.assertEqual(missing, [], name)
+                self.assertEqual(odd, [], name)
+                self.assertEqual(nohead, [], name)
+
+    def test_triton_titles_are_names_not_urls(self):
+        """Six triton-docs pages were titled with their raw URL in round 2
+        ('https://triton-library.github.io/.../SMT_x86_Semantics_Supported
+        (Python API)'); fixed. Guard against the regression."""
+        t = _index_titles("triton-docs") or []
+        self.assertEqual([x for x in t if x.startswith("http")], [])
+
+    def test_qbdi_titles_unique(self):
+        """qbdi-docs had two pages titled 'C API' and two 'C++ API' (the API
+        reference and the tutorial); fixed during round 2 ('Getting Started —
+        C API'). Guard against the regression."""
+        t = _index_titles("qbdi-docs") or []
+        self.assertEqual(sorted({x for x in t if t.count(x) > 1}), [])
+
+    @unittest.expectedFailure
+    def test_miasm_titles_trimmed(self):
+        """miasm-docs titles such as '      miasm.analysis.binary' keep leading
+        spaces from the source tree. (content)"""
+        t = _index_titles("miasm-docs") or []
+        self.assertEqual([x for x in t if x != x.strip()], [])
+
+    def test_pwntools_titles_clean(self):
+        """'pwnlib.util.iters — Extension of standard module itertools")' kept
+        a stray quote and parenthesis in round 2; fixed. Guard."""
+        t = _index_titles("pwntools-docs") or []
+        self.assertEqual([x for x in t if x.endswith('")')], [])
 
 
 if __name__ == "__main__":

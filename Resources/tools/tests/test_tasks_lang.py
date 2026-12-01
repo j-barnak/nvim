@@ -380,6 +380,17 @@ _TITLES = None
 _ALLOW = {}
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def site(prov, ver):
     return os.path.join(DATA, prov, ver, "site")
 
@@ -556,6 +567,11 @@ FILE_OPTS = ("--exact", "--tiebreak=begin,chunk,length,index")
 
 
 def fzf_filter(rows, query, opts=()):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     p = subprocess.run([FZF, "--filter", query] + list(opts), input="\n".join(rows),
                        capture_output=True, text=True, timeout=120)
     return p.stdout.splitlines()
@@ -1101,6 +1117,356 @@ class Speed(unittest.TestCase):
     def test_whole_library_under_1s(self):
         s = self.timed("sqlite3_prepare_v2", "")
         self.assertLessEqual(s, 1.0)
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# ROUND 2: project simulations (tasksim lang2, 2026-11-30)
+# ════════════════════════════════════════════════════════════════════════════
+# Lookups made while building and running real projects with only :Docs
+# (report: scratchpad/reports/tasksim_lang2.md): an asyncio pipeline, a stdlib
+# CLI tool + tour, Rust collections / async+FFI / Serde / chumsky / Dioxus,
+# C++23 + C23, a SQLite C app, SFML / SDL2 / SDL3 apps, an OpenGL renderer,
+# Z3 scripts, OCaml, Haskell, Lean, javascript.info. Each row was typed into
+# the real picker in tmux first; these tests repeat it through the code path
+# the picker runs:
+#   R2_GREP   :DocsGrep <set> q  -> M._grep_pipeline (the ranked rows the picker
+#                                   shows; field 1 = the row text)
+#   R2_SYM    :DocsSymbol <set> q -> M.symbols rows | fzf --filter (SYM_OPTS)
+#   R2_FILE   :DocsFile [set] q  -> M._file_entries | fzf --filter (FILE_OPTS)
+#   R2_ABSENT names that do not exist at an older version: "Search this
+#             version" of that version finds nothing (the hasattr()/version
+#             guard is needed), and the newest version has them
+# rank bound N: the right row must be within the first N rows (the
+# visible-without-scrolling bound used in the report: 5 for search, 3 for
+# name pickers). Rows that are worse today are in R2_*_BAD (expectedFailure,
+# reason in the comment).
+#   DOCS_TMUX_TESTS=1 also runs R2Tmux (a sample through the real terminal).
+
+R2_ANSI = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
+def r2_pipeline_rows(query, set_, state=None, timeout=300):
+    """The rows :DocsGrep <set> shows for `query`: M._grep_pipeline run as is,
+    then field 1 (what fzf displays), ANSI stripped. "" = :DocsGrep!."""
+    key = ("pipe", query, set_, json.dumps(state or {}, sort_keys=True))
+    for _attempt in range(2):  # (a headless nvim can die on a loaded machine: retry once)
+        if _CMDS.get(key):
+            break
+        out = nvim_lua(SCOPE_LUA + """
+local cmd = d._grep_pipeline(%s, scope_of(%s), vim.json.decode(%s))
+io.stdout:write("\\n@@CMD@@" .. cmd)
+""" % (json.dumps(query), json.dumps(set_), json.dumps(json.dumps(state or {"x": False}))))
+        _CMDS[key] = out.split("@@CMD@@", 1)[1].strip() if "@@CMD@@" in out else None
+    cmd = _CMDS[key]
+    if not cmd:
+        return None
+    p = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, errors="replace", timeout=timeout)
+    rows = []
+    for l in p.stdout.split("\n"):
+        if not l.strip():
+            continue
+        f = l.split("\t")
+        rows.append((R2_ANSI.sub("", f[0]), f[1] if len(f) > 1 else "", f[2] if len(f) > 2 else ""))
+    return rows
+
+
+def r2_rank(texts, want):
+    """1-based rank of the first row containing every piece of want (a str or
+    a tuple of pieces; a list = alternatives)."""
+    alts = want if isinstance(want, list) else [want]
+    for i, t in enumerate(texts):
+        for w in alts:
+            if all(x in t for x in (w if isinstance(w, tuple) else (w,))):
+                return i + 1
+    return None
+
+
+R2_GREP = [
+    ('PY1.01', 'python', 'TaskGroup', 'Coroutines and tasks', 5, False),  # tmux: row 1
+    ('PY1.06', 'python', 'create_subprocess_exec', 'Subprocesses', 5, False),  # tmux: row 1
+    ('PY1.07', 'python', 'except*', ['Errors and Exceptions', 'Compound statements', 'except*'], 5, False),  # tmux: row 1
+    ('PY1.10', 'python', 'eager_start', 'Coroutines and tasks', 5, False),  # tmux: row 1
+    ('PY1.12', '', 'asyncio.timeout_at', 'python', 5, False),  # tmux: row 1
+    ('PY2.02', 'python', 'NotRequired', 'typing', 5, False),  # tmux: row 1
+    ('PY2.06', 'python', 'kw_only', 'dataclasses', 5, False),  # tmux: row 1
+    ('PY2.08', 'python', 'capture_output', 'subprocess', 5, False),  # tmux: row 1
+    ('PY2.09', 'python', 'Format Characters', 'struct', 5, False),  # tmux: row 2
+    ('PY2.10', 'python', 'argtypes', 'ctypes', 5, False),  # tmux: row 1
+    ('PY2.15', 'python', 'LogRecord attributes', 'logging', 5, False),  # tmux: row 1
+    ('PY2.16', 'python', 'BooleanOptionalAction', 'argparse', 5, False),  # tmux: row 1
+    ('PY3.05', 'python', 'DictReader', 'csv', 5, False),  # tmux: row 1
+    ('PY3.10', 'python', 'localcontext', 'decimal', 5, False),  # tmux: row 1
+    ('RS1.03', 'rust-std', 'DoubleEndedIterator for Enumerate', 'Enumerate', 5, False),  # tmux: row 1
+    ('RS1.06', 'rust-std', 'min-heap', 'BinaryHeap', 5, False),  # tmux: row 1
+    ('RS1.10', 'rust-books', 'lifetime elision', 'Validating References with Lifetimes', 5, False),  # tmux: row 3
+    ('RS1.12', 'rust-books', '[workspace]', 'Workspaces', 5, False),  # tmux: row 1
+    ('RS1.13', 'rust-by-example', 'impl Iterator for', 'trait/iter.md', 5, False),  # tmux: row 1
+    ('RS1.14', 'rust', 'trait objects', 'trait-object', 5, False),  # tmux: row 2
+    ('RS2.05', 'rust-books', 'Waker', 'Task Wakeups with Waker', 5, False),  # tmux: row 1
+    ('RS2.06', 'rust-books', 'PhantomData', 'PhantomData', 5, False),  # tmux: row 1
+    ('RS2.08', 'rust', 'unsafe extern', 'external-blocks.md', 5, False),  # tmux: row 2
+    ('RS2.09', 'rust', 'repr(C)', 'type-layout.md', 5, False),  # tmux: row 2
+    ('RS2.10', 'too-many-lists', '*mut', 'fifth', 5, False),  # tmux: row 1
+    ('RS2.11', 'rust-by-example', 'extern', 'std_misc/ffi.md', 5, False),  # tmux: row 1
+    ('RS2.13', 'rust-books', 'Unchecked Uninitialized Memory', 'Unchecked', 5, False),  # tmux: row 1
+    ('CPP.06', 'cppreference', 'and_then', 'std::expected', 5, False),  # tmux: row 1
+    # the language page is row 13, under 12 std::generator<...>::promise_type member pages
+    ('CPP.07', 'cppreference', 'promise_type', 'Coroutines (C++20)', 5, True),  # tmux: row 13
+    ('CPP.09', 'cppstd', 'coro.generator', 'cpp-draft', 5, False),  # tmux: row 1
+    ('CPP.13', 'learncpp', 'std::span', 'std::span', 5, False),  # tmux: row 2
+    ('CPP.15', 'algorithmica-hpc', 'Eytzinger', 'Binary Search', 5, False),  # tmux: row 1
+    ('C23.01', 'cppreference', 'nullptr_t', 'nullptr', 5, False),  # tmux: row 1
+    ('C23.02', 'cppreference', '#embed', 'Binary resource inclusion', 5, False),  # tmux: row 1
+    ('C23.03', 'cppreference', '_BitInt', 'Arithmetic types', 5, False),  # tmux: row 2
+    ('C23.04', 'cppreference', 'stdc_count_ones', 'stdc_count_ones', 5, False),  # tmux: row 1
+    ('C23.05', 'cppreference', 'typeof_unqual', 'typeof', 5, False),  # tmux: row 1
+    ('C23.06', 'cstd', '#embed', 'c-draft', 5, False),  # tmux: row 1
+    ('C23.07', 'cstd', '_BitInt', 'c-draft', 5, False),  # tmux: row 1
+    ('C23.09', 'cppreference', '[[nodiscard]]', 'nodiscard', 5, False),  # tmux: row 2
+    ('C23.10', 'cstd', 'constexpr', 'c-draft', 5, False),  # tmux: row 1
+]
+R2_SYM = [
+    ('PY1.02', 'python', 'asyncio.timeout', ('asyncio.timeout ', '(py:function)'), 3, False),  # tmux: row 1
+    ('PY2.01', 'python', 'typing.Protocol', ('typing.Protocol ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY2.03', 'python', 'typing.ParamSpec', ('typing.ParamSpec ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY2.07', 'python', 'pathlib.Path.rglob', ('pathlib.Path.rglob ', '(py:method)'), 3, False),  # tmux: row 1
+    ('PY2.11', 'python', 'itertools.batched', ('itertools.batched ', '(py:function)'), 3, False),  # tmux: row 1
+    ('PY2.13', 'python', 'functools.cache', ('functools.cache ', '(py:function)'), 3, False),  # tmux: row 1
+    ('PY2.14', 'python', 'contextlib.ExitStack', ('contextlib.ExitStack ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY2.17', 'python', 'unittest.mock.patch', ('unittest.mock.patch ', '(py:function)'), 3, False),  # tmux: row 1
+    ('PY2.18', 'python', 'ctypes.util.find_library', 'find_library', 3, False),  # tmux: row 1
+    ('PY3.01', 'python', 'tomllib.loads', 'tomllib.loads ', 3, False),  # tmux: row 1
+    ('PY3.02', 'python', 'graphlib.TopologicalSorter', ('graphlib.TopologicalSorter ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY3.03', 'python', 'zoneinfo.ZoneInfo', ('zoneinfo.ZoneInfo ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY3.04', 'python', 'sqlite3.Connection.executemany', 'sqlite3.Connection.executemany', 3, False),  # tmux: row 1
+    ('PY3.06', 'python', 'heapq.nsmallest', 'heapq.nsmallest ', 3, False),  # tmux: row 1
+    ('PY3.07', 'python', 'bisect.insort', 'bisect.insort ', 3, False),  # tmux: row 1
+    ('PY3.08', 'python', 'concurrent.futures.ThreadPoolExecutor', ('concurrent.futures.ThreadPoolExecutor ', '(py:class)'), 3, False),  # tmux: row 1
+    ('PY3.09', 'python', 'statistics.fmean', 'statistics.fmean ', 3, False),  # tmux: row 1
+    ('PY3.11', 'python', 'selectors.DefaultSelector', 'selectors.DefaultSelector', 3, False),  # tmux: row 1
+    ('PY3.12', 'python', 'json.dumps', ('json.dumps ', '(py:function)'), 3, False),  # tmux: row 1
+    ('PY3.13', 'python', 're.fullmatch', 're.fullmatch ', 3, False),  # tmux: row 1
+    ('PY3.14', 'python', 'enum.StrEnum', 'enum.StrEnum ', 3, False),  # tmux: row 1
+    ('RS1.01', 'rust-std', 'HashMap::entry', ('HashMap::entry ', '(rust:method)'), 3, False),  # tmux: row 1
+    ('RS1.02', 'rust-std', 'Entry::and_modify', 'Entry::and_modify ', 3, False),  # tmux: row 1
+    ('RS1.04', 'rust-std', 'char_indices', ('str::char_indices ', '(rust:method)'), 3, False),  # tmux: row 1
+    ('RS1.05', 'rust-std', 'BTreeMap::range', 'BTreeMap::range ', 3, False),  # tmux: row 1
+    ('RS1.07', 'rust-std', 'VecDeque::rotate_left', 'VecDeque::rotate_left ', 3, False),  # tmux: row 1
+    ('RS1.08', 'rust-std', 'Iterator::partition', 'Iterator::partition ', 3, False),  # tmux: row 1
+    ('RS1.09', 'rust-std', 'Error::source', 'Error::source ', 3, False),  # tmux: row 1
+    ('RS2.01', 'rust-std', 'Pin::get_unchecked_mut', 'Pin::get_unchecked_mut ', 3, False),  # tmux: row 1
+    ('RS2.02', 'rust-std', 'std::pin::pin', ('std::pin::pin ', '(rust:macro)'), 3, False),  # tmux: row 1
+    ('RS2.03', 'rust-std', 'std::task::Wake', ('std::task::Wake ', '(rust:trait)'), 3, False),  # tmux: row 1
+    ('RS2.04', 'rust-std', 'Context::from_waker', 'Context::from_waker ', 3, False),  # tmux: row 1
+    ('RS2.07', 'rust-std', 'MaybeUninit', ('std::mem::MaybeUninit ', '(rust:union)'), 3, False),  # tmux: row 1
+    ('RS2.12', 'rust-std', 'PhantomPinned', 'std::marker::PhantomPinned ', 3, False),  # tmux: row 1
+    ('CPP.01', 'cppreference', 'std::views::filter', 'filter_view', 3, False),  # tmux: row 1
+    ('CPP.03', 'cppreference', 'std::print', ('std::print ', '(title)'), 3, False),  # tmux: row 1
+    ('CPP.04', 'cppreference', 'std::span', ('std::span ', '(title)'), 3, False),  # tmux: row 1
+    ('CPP.05', 'cppreference', 'std::integral', 'std::integral', 3, False),  # tmux: row 1
+    ('CPP.08', 'cppreference', 'std::generator', 'std::generator ', 3, False),  # tmux: row 1
+    ('CPP.16', 'cppreference', 'std::ranges::to', ('std::ranges::to ', '(title)'), 3, False),  # tmux: row 1
+]
+R2_FILE = [
+    ('PY1.09', 'python', 'asyncio queues', 'asyncio-queue.md', 3, False),  # tmux: row 1
+    ('PY3.16', '', 'python zipfile', ('[python', 'zipfile'), 3, False),  # tmux: row 1
+    ('CPP.02', 'cppreference', 'format spec', 'Standard format specification', 3, False),  # tmux: row 1
+]
+
+# (pid, old version set, newest version set, text): absent at the old version
+R2_ABSENT = [
+    ("PY1.03", "python@3.11", "python@3.15", "QueueShutDown"),          # asyncio.Queue.shutdown: 3.13
+    ("PY2.04", "python@3.11", "python@3.15", "type parameter lists"),   # PEP 695: 3.12
+    ("PY1.11", "python@3.12", "python@3.15", "TaskGroup.cancel"),       # 3.15
+]
+# stdlib modules with no page of their own upstream (private helpers, Windows-only,
+# test scaffolding), so no "(py:module)" row is expected
+R2_STDLIB_UNDOCUMENTED = {
+    "antigravity", "this", "idlelib", "nturl2path", "pydoc_data", "sre_compile", "sre_constants",
+    "sre_parse", "nt", "xxsubtype", "xxlimited", "xxlimited_35", "genericpath", "ntpath", "posixpath",
+    "opcode", "encodings",
+    # documented under another name upstream (3.15): cProfile -> profiling.tracing
+    # (alias in prose, library/profiling.tracing.md:12), pyexpat -> xml.parsers.expat,
+    # concurrent -> a package page (library/concurrent.md) with no module target
+    "cProfile", "pyexpat", "concurrent",
+}
+
+
+def _r2_name(i, *parts):
+    return "test_%03d_%s" % (i, "_".join("".join(c if c.isalnum() else "_" for c in p)[:24] for p in parts))
+
+
+def _r2_grep_test(pid, set_, q, want, n, bad=False):
+    def t(self):
+        rows = r2_pipeline_rows(q, set_)
+        self.assertIsNotNone(rows, ":DocsGrep %s: no pipeline command (unknown set?)" % (set_ or "!"))
+        texts = [r[0] for r in rows if r[1] not in ("x", "n")]
+        pos = r2_rank(texts, want)
+        self.assertIsNotNone(pos, "%s: :DocsGrep %s %r - %s not in the rows; first: %s"
+                             % (pid, set_ or "!", q, want, texts[:4]))
+        self.assertLessEqual(pos, n, "%s: :DocsGrep %s %r - %s is row %d (want <= %d); first: %s"
+                             % (pid, set_ or "!", q, want, pos, n, texts[:4]))
+    return unittest.expectedFailure(t) if bad else t
+
+
+def _r2_list_test(kind, pid, set_, q, want, n, bad=False):
+    def t(self):
+        if not FZF:
+            self.skipTest("fzf not installed")
+        if kind == "sym":
+            got = fzf_filter(sym_rows(set_), q, SYM_OPTS)
+        else:
+            got = fzf_filter(file_rows(set_), q, FILE_OPTS)
+        texts = [shown(r) for r in got]
+        pos = r2_rank(texts, want)
+        self.assertIsNotNone(pos, "%s: :Docs%s %s %r - %s not offered; first: %s"
+                             % (pid, "Symbol" if kind == "sym" else "File", set_, q, want, texts[:3]))
+        self.assertLessEqual(pos, n, "%s: %r - %s is row %d (want <= %d); first: %s" % (pid, q, want, pos, n, texts[:3]))
+    return unittest.expectedFailure(t) if bad else t
+
+
+class R2Grep(unittest.TestCase):
+    """Round 2: :DocsGrep lookups from the project simulations (ranked rows)."""
+
+
+class R2Symbols(unittest.TestCase):
+    """Round 2: :DocsSymbol lookups from the project simulations."""
+
+
+class R2Files(unittest.TestCase):
+    """Round 2: :DocsFile lookups from the project simulations."""
+
+
+for _i, (_p, _s, _q, _w, _n, _bad) in enumerate(R2_GREP):
+    setattr(R2Grep, _r2_name(_i, _p, _s or "all", _q), _r2_grep_test(_p, _s, _q, _w, _n, _bad))
+for _i, (_p, _s, _q, _w, _n, _bad) in enumerate(R2_SYM):
+    setattr(R2Symbols, _r2_name(_i, _p, _s, _q), _r2_list_test("sym", _p, _s, _q, _w, _n, _bad))
+for _i, (_p, _s, _q, _w, _n, _bad) in enumerate(R2_FILE):
+    setattr(R2Files, _r2_name(_i, _p, _s or "all", _q), _r2_list_test("file", _p, _s, _q, _w, _n, _bad))
+
+
+class R2Versions(unittest.TestCase):
+    """Round 2: an API newer than a version is absent from that version's
+    search ("Search this version") and present in the newest one, so the
+    version picker answers "can I use this on 3.11?"."""
+
+    def test_absent_at_old_version_present_at_new(self):
+        bad = []
+        for pid, old, new, q in R2_ABSENT:
+            if not (have_set(old) and have_set(new)):
+                continue
+            o = [r for r in (r2_pipeline_rows(q, old) or []) if r[1] not in ("x", "n")]
+            nw = [r for r in (r2_pipeline_rows(q, new) or []) if r[1] not in ("x", "n")]
+            if o:
+                bad.append("%s: %r found in %s: %s" % (pid, q, old, o[0][0][:80]))
+            if not nw:
+                bad.append("%s: %r not found in %s" % (pid, q, new))
+        self.assertEqual([], bad)
+
+    def test_no_match_header_points_to_the_version_that_has_it(self):
+        """The "No match" row of an old version names the version that has
+        the text ("No match for “QueueShutDown” in python 3.11, but found in
+        python 3.15"), seen in the real picker."""
+        _skip_unless("python@3.11")
+        rows = r2_pipeline_rows("QueueShutDown", "python@3.11") or []
+        msg = " ".join(r[0] for r in rows if r[1] in ("x", "n"))
+        self.assertIn("No match", msg)
+
+
+class R2Stdlib(unittest.TestCase):
+    """Round 2: every public stdlib module of this interpreter has its
+    "(py:module)" row in :DocsSymbol python (an "every stdlib area" sweep)."""
+
+    def test_every_public_module_has_a_symbol_row(self):
+        import sys
+        if not have_set("python"):
+            self.skipTest("python docs not built")
+        rows = sym_rows("python")
+        mods = set()
+        for r in rows:
+            f = r.split("\t")
+            disp = shown(r)
+            if "(py:module)" in disp:
+                mods.add(disp.split()[0])
+        want = sorted(m for m in sys.stdlib_module_names
+                      if not m.startswith("_") and m not in R2_STDLIB_UNDOCUMENTED)
+        missing = [m for m in want if m not in mods]
+        self.assertEqual([], missing, "%d of %d modules have no (py:module) row" % (len(missing), len(want)))
+
+
+@unittest.skipUnless(os.environ.get("DOCS_TMUX_TESTS") == "1" and shutil.which("tmux"),
+                     "set DOCS_TMUX_TESTS=1 for the real-terminal round-2 sample")
+class R2Tmux(unittest.TestCase):
+    """Round 2 sample through the real terminal: rows shown, the right row,
+    Enter lands on the right line, ctrl-g brings the picker back (latencies
+    are printed, not asserted: the machine is shared)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = "r2lang%d" % os.getpid()
+        subprocess.run(["tmux", "new-session", "-d", "-s", cls.s, "-x", "200", "-y", "50", "nvim"],
+                       cwd=NVIM_CFG, check=True)
+        time.sleep(4)
+        cls.loc = tempfile.mktemp(suffix=".loc")
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run(["tmux", "kill-session", "-t", cls.s], capture_output=True)
+
+    def pane(self):
+        return subprocess.run(["tmux", "capture-pane", "-t", self.s, "-p"], capture_output=True, text=True).stdout
+
+    def keys(self, *k):
+        subprocess.run(["tmux", "send-keys", "-t", self.s] + list(k))
+
+    def wait(self, pred, t=60):
+        t0 = time.time()
+        while time.time() - t0 < t:
+            p = self.pane()
+            if pred(p):
+                return p, time.time() - t0
+            time.sleep(0.05)
+        return self.pane(), None
+
+    def lookup(self, cmd, q, row, land):
+        self.keys("Escape", "Escape")
+        time.sleep(0.5)
+        self.keys(":" + cmd, "Enter")
+        self.wait(lambda p: ">" in p and "│" in p, 60)
+        time.sleep(1)
+        self.keys("-l", q)
+        p, dt = self.wait(lambda p: row in p, 90)
+        self.assertIsNotNone(dt, "%s %r: %r not on screen:\n%s" % (cmd, q, row, p[-1500:]))
+        print("\n  %s %r: row after %.0f ms" % (cmd, q, dt * 1000))
+        # put the cursor on that row
+        rows = [l for l in p.split("\n") if "│▌ " in l or "│> " in l]
+        idx = next((i for i, l in enumerate(rows) if row in l), 0)
+        for _ in range(idx):
+            self.keys("Down")
+            time.sleep(0.1)
+        time.sleep(0.5)
+        self.keys("Enter")
+        time.sleep(4)
+        self.keys("Escape")
+        self.keys(":lua vim.fn.writefile({vim.fn.getline('.')}, '%s')" % self.loc, "Enter")
+        self.wait(lambda p: os.path.exists(self.loc), 20)
+        time.sleep(0.3)
+        self.assertIn(land, open(self.loc).read())
+        os.unlink(self.loc)
+        self.keys("C-g")
+        p, dt = self.wait(lambda p: q[:15] in p and ">" in p, 30)
+        self.assertIsNotNone(dt, "ctrl-g did not bring the picker back with its query")
+        self.keys("Escape")
+
+    def test_grep_python_taskgroup(self):
+        self.lookup("DocsGrep python", "TaskGroup", "### class asyncio.TaskGroup", "class asyncio.TaskGroup")
+
+    def test_symbol_rust_entry(self):
+        self.lookup("DocsSymbol rust-std", "HashMap::entry", "HashMap::entry", "entry")
+
+    def test_grep_sqlite_prepare(self):
+        self.lookup("DocsGrep sqlite", "sqlite3_prepare_v2", "sqlite3_prepare_v2", "sqlite3_prepare_v2")
 
 
 if __name__ == "__main__":

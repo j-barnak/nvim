@@ -1,27 +1,42 @@
 #!/usr/bin/env python3
 """Index and symbol index of the frozen `docker` set: the docs.docker.com
-reference (Dockerfile reference, the whole docker CLI reference, the Compose
-file reference, Engine networking) beside the guides the set already had.
+reference and the guides it links to most, beside the softchris tutorial.
 
     docker_set_idx.py index
         Rewrites Resources/docs/docker/index.tsv as category<TAB>title<TAB>url
-        from the site's sitemap.xml: "Dockerfile reference", "Compose file
-        reference" (every reference/compose-file/ page, the top page first),
-        "Networking" (engine/network/), "CLI reference" (every
-        reference/cli/ page, sorted by command: "docker container run").
-        A page's title is its own <h1>. Rows that are not under those
-        prefixes (Get started, best practices, the softchris tutorial) are
-        kept under "Guides". Then: `docsbuild.py --delay 1 set docker`.
+        from the site's sitemap.xml, one category per URL prefix (GROUPS, a
+        page listed once, under its first prefix): Dockerfile reference,
+        Build checks (reference/build-checks/), Building images
+        (build/building/), Build cache, Bake, Compose file reference,
+        Compose how-tos (+ compose/intro/compose-application-model/),
+        Networking (engine/network/), Storage (engine/storage/) and CLI
+        reference (every reference/cli/ page, sorted by command: "docker
+        container run"); each group's own top page first. A page's title is
+        its own <h1>. Rows outside those prefixes (the softchris tutorial)
+        are kept, last, under "Guides"; get-started/ (now a landing page,
+        its guides moved to Docker Learn) is dropped. Then
+        `docsbuild.py --delay 1 update docker` (recipe `article.prose
+        dockerdocs,chroma,...`: dockerdocs puts the page's h1 first).
 
     docker_set_idx.py symbols
         Resources/docs/docker/symbols.tsv (name<TAB>kind<TAB>url<TAB>line)
-        from the built pages: every Dockerfile instruction (the reference's
-        "## FROM" ... headings; kind docker:instruction), every CLI command
-        (the page's title, "docker container run", plus its aliases from the
-        summary table, "docker run"; kind docker:command) and every Compose
-        file key (an identifier heading of a compose-file page, "### ports",
-        under its top-level element; kind compose:key, compose:top-level for
-        services/networks/volumes/configs/secrets/models/include/name).
+        from the built pages:
+          docker:instruction  every Dockerfile instruction heading ("## FROM",
+                              "## MAINTAINER (deprecated)")
+          docker:directive    the parser directives (syntax, escape, check:
+                              the h3s under "## Parser directives")
+          docker:command      every CLI command at its page's title line
+                              ("docker container run"), its aliases at the
+                              summary table's Aliases row ("docker run"), and
+                              an alias page (titled "docker run (alias of
+                              docker container run)", a one-line page) at its
+                              own title
+          docker:build-check  every build check rule ("JSONArgsRecommended")
+          compose:key         every Compose file key a heading names, each
+                              name of a comma-joined heading on its own
+                              ("device_read_bps, device_write_bps"), and the
+                              top-level services / version / name keys at
+                              their first code mention
 """
 import os
 import re
@@ -35,9 +50,20 @@ import docsbuild as d  # noqa: E402
 SET = "docker"
 SITE = "https://docs.docker.com/"
 GROUPS = [("Dockerfile reference", SITE + "reference/dockerfile/"),
+          ("Build checks (docker build --check)", SITE + "reference/build-checks/"),
+          ("Building images", SITE + "build/building/"),
+          ("Build cache", SITE + "build/cache/"),
+          ("Bake", SITE + "build/bake/"),
           ("Compose file reference", SITE + "reference/compose-file/"),
+          ("Compose how-tos", SITE + "compose/how-tos/"),
+          ("Compose how-tos", SITE + "compose/intro/compose-application-model/"),
           ("Networking", SITE + "engine/network/"),
+          ("Storage", SITE + "engine/storage/"),
           ("CLI reference", SITE + "reference/cli/")]
+# Old rows that are not kept: docs.docker.com/get-started/ now serves a
+# marketing landing page and its guides moved to the separate Docker Learn
+# site (docker-overview/ redirects there), so it has no article to show.
+DROP = (SITE + "get-started/",)
 
 
 def h1_of(url):
@@ -49,15 +75,24 @@ def h1_of(url):
         return None
     s = BeautifulSoup(d.decode(data), "lxml")
     h = s.select_one("header.reading-header h1") or s.find("h1")
-    return " ".join(h.get_text(" ", strip=True).split()) if h else None
+    title = " ".join(h.get_text(" ", strip=True).split()) if h else None
+    # an alias page (a copy of its command's page, rel=canonical naming it):
+    # "docker run (alias of docker container run)"
+    c = s.find("link", rel="canonical")
+    if title and c is not None and c.get("href", "").rstrip("/") != url.rstrip("/") \
+            and "/reference/cli/" in url:
+        alias = " ".join(url.rstrip("/").split("/reference/cli/", 1)[1].split("/"))
+        title = "%s (alias of %s)" % (alias, title)
+    return title
 
 
 def index_cmd():
     sm = d.decode(d.fetch(SITE + "sitemap.xml", delay=1.0)[0])
     locs = re.findall(r"<loc>([^<]+)</loc>", sm)
-    out = []
+    out, done = [], set()
     for cat, pre in GROUPS:
-        urls = sorted({u for u in locs if u.startswith(pre)})
+        urls = sorted({u for u in locs if u.startswith(pre) and u not in done})
+        done.update(urls)
         if pre in urls:
             urls.remove(pre)
             urls.insert(0, pre)
@@ -73,19 +108,17 @@ def index_cmd():
     keep = []
     for l in (d.read_text(idx, "") or "").splitlines():
         cols = l.split("\t")
-        if len(cols) < 2 or any(cols[-1].startswith(p) for _c, p in GROUPS):
+        if len(cols) < 2 or any(cols[-1].startswith(p) for _c, p in GROUPS) \
+                or cols[-1] in DROP:
             continue
         keep.append("Guides\t%s\t%s\n" % (cols[-2], cols[-1]))
-    d.write_atomic(idx, "".join(keep + out))
+    d.write_atomic(idx, "".join(out + keep))
     print("%s: %d reference pages + %d guide rows" % (SET, len(out), len(keep)))
 
 
 def page(url):
     t = d.read_text(os.path.join(d.WEBCACHE, d.sha(url) + ".txt"))
     return None if t is None else t.split("\n")
-
-
-_TOP = {"services", "networks", "volumes", "configs", "secrets", "models", "include", "name", "version"}
 
 
 def symbols_cmd():
@@ -106,29 +139,48 @@ def symbols_cmd():
         if lines is None:
             continue
         if cat == "Dockerfile reference":
+            directives = False
             for i, l in enumerate(lines, 1):
-                m = re.match(r"#{2,3} ([A-Z]{2,}(?: [A-Z]+)?)\s*$", l)
+                m = re.match(r"(#{2,3}) ([A-Z]{2,}(?: [A-Z]+)?)(?: \(deprecated\))?\s*$", l)
                 if m:
-                    add(m.group(1), "docker:instruction", url, i)
+                    add(m.group(2), "docker:instruction", url, i)
+                    continue
+                # the parser directives (# syntax=, # escape=, # check=): the
+                # h3s under "## Parser directives"
+                if re.match(r"## ", l):
+                    directives = l.strip() == "## Parser directives"
+                    continue
+                m = re.match(r"### `?([a-z]+)`?\s*$", l)
+                if directives and m:
+                    add(m.group(1), "docker:directive", url, i)
         elif cat == "CLI reference":
-            add(title, "docker:command", url, 1)
-            for i, l in enumerate(lines[:12], 1):
+            # the page's title heading (line 1, dockerdocs prefilter)
+            name = title.split(" (alias of ")[0]
+            at = next((i for i, l in enumerate(lines[:3], 1) if l == "# " + name), 1)
+            add(name, "docker:command", url, at)
+            for i, l in enumerate(lines[:14], 1):
                 m = re.match(r"\|\s*Aliases\s*\|(.*)\|\s*$", l)
                 if m:
                     for a in re.findall(r"`([^`]+)`", m.group(1)):
-                        add(a, "docker:command", url, 1)
+                        add(a, "docker:command", url, i)
+        elif cat == "Build checks (docker build --check)" and url != SITE + "reference/build-checks/":
+            add(title, "docker:build-check", url, 1)
         elif cat == "Compose file reference":
-            top = None
-            slug = url[len(SITE + "reference/compose-file/"):].strip("/")
-            if slug in _TOP or slug == "version-and-name":
-                top = slug
             for i, l in enumerate(lines, 1):
-                m = re.match(r"(#{2,5}) `?([a-z_][a-z0-9_.-]*)`?\s*$", l)
+                # "#### `device_read_bps`, `device_write_bps`": one key each
+                m = re.match(r"(#{2,5}) (`?[a-z_][a-z0-9_.-]*`?(?:, `?[a-z_][a-z0-9_.-]*`?)*)\s*$", l)
                 if not m:
                     continue
-                key = m.group(2)
-                kind = "compose:top-level" if (key in _TOP and len(m.group(1)) == 2) else "compose:key"
-                add(key, kind, url, i)
+                for key in re.split(r",\s*", m.group(2)):
+                    add(key.strip("`"), "compose:key", url, i)
+            # a top-level element whose page heads it in prose ("Services
+            # top-level elements", "Version top-level element (obsolete)"):
+            # the first line that writes the key as code
+            slug = url[len(SITE + "reference/compose-file/"):].strip("/")
+            for key in {"services": ["services"], "version-and-name": ["version", "name"]}.get(slug, []):
+                n = next((i for i, l in enumerate(lines, 1) if "`" + key + "`" in l), None)
+                if n:
+                    add(key, "compose:key", url, n)
     path = os.path.join(d.DOCS, SET, "symbols.tsv")
     if out:
         d.write_atomic(path, d.symbols_text(out))

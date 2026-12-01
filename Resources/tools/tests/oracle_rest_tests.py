@@ -27,11 +27,18 @@ sys.path.insert(0, ORACLE)
 
 import oracle_common as C  # noqa: E402
 
+# Round 3 (scratchpad/ROUND3_PLAN.md) checks only the focus entries; the
+# other modules' tests run when ORACLE_REST_ALL=1.
+FOCUS = {"python", "pydoc", "rust_std", "rust_reference", "rust_books", "cppstd", "cstd", "cppreference",
+         "man", "osdev", "docker", "cmake", "qemu_qmp", "qemu_internals", "tame_qemu", "cilium",
+         "gdb_python"}
+
 DEPS = ("oracle_common.py", "oracle_run.py", "oracle_rest_run.py", "oracle_rest_common.py")
 
 
 def make_tests(module, projects, min_counts=()):
     cache = {}
+    gate = module not in FOCUS and not os.environ.get("ORACLE_REST_ALL")
 
     def stale(tsv):
         if not os.path.exists(tsv):
@@ -52,6 +59,7 @@ def make_tests(module, projects, min_counts=()):
             cache[project] = C.read_tsv(tsv) if os.path.exists(tsv) else []
         return cache[project]
 
+    @unittest.skipIf(gate, "%s: not a round-3 focus entry (ORACLE_REST_ALL=1 runs it)" % module)
     class Extraction(unittest.TestCase):
         def test_minimum_counts(self):
             if os.environ.get("ORACLE_TEST_SAMPLE"):
@@ -73,6 +81,7 @@ def make_tests(module, projects, min_counts=()):
                     bad = [r["name"] for r in rows(project) if r["class"] not in ("documented", "source-only")]
                     self.assertEqual([], bad[:20])
 
+    @unittest.skipIf(gate, "%s: not a round-3 focus entry (ORACLE_REST_ALL=1 runs it)" % module)
     class Documented(unittest.TestCase):
         """100% of documented-upstream names found (one subtest per miss)."""
 
@@ -87,6 +96,7 @@ def make_tests(module, projects, min_counts=()):
                                      r.get("file_rank") or "-", r.get("cause"), r.get("owner"), (r.get("top") or "")[:100]))
                 sys.stderr.write("\n[oracle %s] %d/%d documented names found\n" % (project, len(docd) - len(bad), len(docd)))
 
+    @unittest.skipIf(gate, "%s: not a round-3 focus entry (ORACLE_REST_ALL=1 runs it)" % module)
     class SourceOnly(unittest.TestCase):
         def test_no_match_header_points_to_source(self):
             for project in projects:

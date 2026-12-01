@@ -119,7 +119,7 @@ extract = make_extract("lkmpg")
 
 
 def version():
-    return "frozen book (Resources/docs)"
+    return "frozen book"
 
 
 def tree():
@@ -127,7 +127,7 @@ def tree():
 
 
 def VARIANTS():
-    return [R.variant("book-" + k, k, "frozen book (Resources/docs)", R.FROZEN, make_extract(k), classify, expected_page)
+    return [R.variant("book-" + k, k, "frozen book", R.FROZEN, make_extract(k), classify, expected_page)
             for k in _books() if k != "lkmpg"]
 
 

@@ -200,7 +200,12 @@ local function docs_toc()
 			end
 		end
 		if title then
-			title = title:gsub("%s+$", "")
+			title = M._plain_title(title:gsub("%s+$", ""))
+			-- A signature's name ends where its "(" starts: a space there makes
+			-- the name its own word for fzf, so the exact name wins the
+			-- (shorter matched chunk) tiebreak: `recvuntil` lists
+			-- "recvuntil (delims, ...)" above "recvuntilS (*a, **kw)".
+			title = title:gsub("^([%w_%.:~]+)%(", "%1 (", 1)
 			entries[#entries + 1] = string.format("%d\t%s%s", i, string.rep("  ", depth - 1), title)
 		end
 	end
@@ -214,6 +219,15 @@ local function docs_toc()
 	end
 	docs_fzf_exec(entries, {
 		prompt = "TOC> ",
+		-- ctrl-g closes the TOC and leaves the reader on the page (it is not a
+		-- level of the picker chain: it went to the :Docs root), and choosing a
+		-- heading opens no picker, so it is never anyone's parent
+		back = function()
+			if vim.api.nvim_win_is_valid(win) then
+				vim.api.nvim_set_current_win(win)
+			end
+		end,
+		leaf = true,
 		fzf_opts = { ["--with-nth"] = "2..", ["--delimiter"] = "\\t", ["--no-multi"] = true },
 		actions = {
 			["default"] = function(sel)
@@ -231,6 +245,36 @@ local function docs_toc()
 	})
 end
 
+-- A heading's text as the reader sees it: code spans, emphasis, links and
+-- backslash escapes taken out ("Translating PowerPC `stw` into IR" listed its
+-- backticks in the TOC).
+M._plain_title = function(t)
+	-- a signature heading's optional source link (ruling 12) is not its title
+	t = t:gsub("%s+%[source%]%b()%s*$", "")
+	t = t:gsub("^(`.*`)%s+source%s*$", "%1") -- (the same once delinked)
+	t = t:gsub("!?%[([^%]]*)%]%b()", "%1")
+	-- Code spans first, and kept out of the rest: `recvuntilS(*a, **kw)` lost
+	-- its asterisks to the emphasis rule ("a, *kw"), and a backslash inside
+	-- code is the author's own.
+	local code = {}
+	t = t:gsub("(`+)(.-)%1", function(_, body)
+		code[#code + 1] = body
+		return "\0" .. #code .. "\0"
+	end)
+	-- (an escaped character is literal: kept aside like the code spans)
+	t = t:gsub("\\(%p)", function(c)
+		code[#code + 1] = c
+		return "\0" .. #code .. "\0"
+	end)
+	t = t:gsub("%*%*(.-)%*%*", "%1"):gsub("__(.-)__", "%1")
+	t = t:gsub("%f[%w%*]%*([^%*]+)%*", "%1"):gsub("%f[%w_]_([^_]+)_%f[^%w_]", "%1")
+	-- HTML entities a source page kept (Ghidra's "launcher &mdash; ...")
+	local ENT = { mdash = "—", ndash = "–", amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " ", hellip = "…", rarr = "→", larr = "←" }
+	t = t:gsub("&(%a+);", function(n) return ENT[n] end)
+	t = t:gsub("&#(%d+);", function(n) return vim.fn.nr2char(tonumber(n)) end)
+	t = t:gsub("%z(%d+)%z", function(i) return code[tonumber(i)] end)
+	return t
+end
 local follow_link -- forward declaration; assigned after open_file is defined
 local render_shell -- forward declaration; gd on a man page (render_lines) renders through it
 local gs_source -- forward declaration; assigned after the `simple` table exists
@@ -301,14 +345,25 @@ local function md_link(line, init, image)
 		if not image or bang then
 			-- Walk the label to the "]" that really closes it: "\]" is an
 			-- escaped bracket inside the text, not the terminator.
-			local j, close = open + 1, nil
+			-- Brackets nest, as CommonMark allows: ruling 1's citation
+			-- reference `[[N]](#id)` is a link whose text is "[N]" (it showed
+			-- as raw markup), and its definition `[[N](#back)] text` a bracket
+			-- around a link.
+			local j, close, depth = open + 1, nil, 1
 			while j <= #line do
 				local c = line:sub(j, j)
 				if c == "\\" then
 					j = j + 2 -- skip the escape AND the character it escapes
+				elseif c == "[" then
+					depth = depth + 1
+					j = j + 1
 				elseif c == "]" then
-					close = j
-					break
+					depth = depth - 1
+					if depth == 0 then
+						close = j
+						break
+					end
+					j = j + 1
 				else
 					j = j + 1
 				end
@@ -353,6 +408,87 @@ end
 -- left as written (show_figure reads them from the line), as are code blocks
 -- and code spans.
 M._links = {}
+-- A bracketed text that is not a link, `[1]`, `[User] DOS`, `[^2]`, is a
+-- "shortcut link" to the markdown parser, and its brackets are concealed
+-- (conceallevel=2): ruling 1's citation `[[1]](refs.md#ref-1)`, shown as
+-- "[1]" once its target is lifted out, read "Avatar21". Such brackets are
+-- written escaped (`\[1\]`): the escapes are concealed instead, so the reader
+-- sees "[1]". Not touched: images, a reference link `[text][id]` and its
+-- definition `[id]: url`, code spans, an already escaped bracket. `spans`
+-- (the line's lifted links, byte columns) shift with the inserted escapes.
+-- Returns the line and the spans.
+M._escape_shortcuts = function(line, spans)
+	if not line:find("[", 1, true) then
+		return line, spans
+	end
+	local code = {}
+	local pos = 1
+	while true do
+		local a, b, ticks = line:find("(`+)", pos)
+		if not a then break end
+		local c, d = line:find(ticks, b + 1, true)
+		if not c then break end
+		code[#code + 1] = { a, d }
+		pos = d + 1
+	end
+	local function in_code(i)
+		for _, r in ipairs(code) do
+			if i >= r[1] and i <= r[2] then return true end
+		end
+	end
+	-- the byte positions to escape
+	local esc = {}
+	local i = 1
+	while i <= #line do
+		local c = line:sub(i, i)
+		if c == "\\" then
+			i = i + 2
+		elseif c == "[" and not in_code(i) and line:sub(i - 1, i - 1) ~= "!" and line:sub(i - 1, i - 1) ~= "]" then
+			-- its closing bracket, nesting balanced
+			local j, depth = i + 1, 1
+			while j <= #line do
+				local cj = line:sub(j, j)
+				if cj == "\\" then
+					j = j + 1
+				elseif cj == "[" then
+					depth = depth + 1
+				elseif cj == "]" then
+					depth = depth - 1
+					if depth == 0 then break end
+				end
+				j = j + 1
+			end
+			local nxt = line:sub(j + 1, j + 1)
+			if j <= #line and nxt ~= "(" and nxt ~= "[" and nxt ~= ":" then
+				esc[i], esc[j] = true, true
+			end
+			i = i + 1
+		else
+			i = i + 1
+		end
+	end
+	if not next(esc) then
+		return line, spans
+	end
+	local pieces, shift = {}, {}
+	local added = 0
+	for k = 1, #line do
+		if esc[k] then
+			pieces[#pieces + 1] = "\\"
+			added = added + 1
+		end
+		pieces[#pieces + 1] = line:sub(k, k)
+		shift[k] = added -- escapes inserted at or before byte k
+	end
+	if spans then
+		for _, sp in ipairs(spans) do
+			-- (an escape inserted AT the span's first byte is inside it)
+			sp[1] = sp[1] + (shift[sp[1]] or added) - (esc[sp[1]] and 1 or 0)
+			sp[2] = sp[2] + (shift[sp[2]] or added)
+		end
+	end
+	return table.concat(pieces), spans
+end
 M._delink = function(lines)
 	local out, table_ = {}, {}
 	local fence
@@ -365,8 +501,10 @@ M._delink = function(lines)
 				fence = nil
 			end
 			out[n] = line
-		elseif fence or not line:find("](", 1, true) then
+		elseif fence then
 			out[n] = line
+		elseif not line:find("](", 1, true) then
+			out[n] = line:find("[", 1, true) and M._escape_shortcuts(line, nil) or line
 		else
 			-- Byte ranges of code spans, so a "[x](y)" quoted as code is kept.
 			local code = {}
@@ -400,18 +538,28 @@ M._delink = function(lines)
 					local before = line:sub(last, a - 1)
 					pieces[#pieces + 1] = before
 					width = width + #before
+					-- A code-span name whose argument list is a code span of its
+					-- own (javadoc / rustdoc: [`launch`](#…)`(Layout l, …)`): with
+					-- the link gone the two spans touch, "`launch``(…)`", and the
+					-- screen shows a stray backtick pair. Made one span,
+					-- "`launch(…)`", the link still on the name.
+					local after = b + 1
+					local merge = label:match("^`[^`]+`$") and line:sub(b + 1, b + 1) == "`" and line:sub(b + 2, b + 2) ~= "`"
+					if merge then
+						label = label:sub(1, -2)
+						after = b + 2
+					end
 					pieces[#pieces + 1] = label
 					spans[#spans + 1] = { width + 1, width + #label, dest }
 					width = width + #label
-					last, s = b + 1, b + 1
+					last, s = after, b + 1
 				end
 			end
 			if #spans > 0 then
 				pieces[#pieces + 1] = line:sub(last)
-				out[n] = table.concat(pieces)
-				table_[n] = spans
+				out[n], table_[n] = M._escape_shortcuts(table.concat(pieces), spans)
 			else
-				out[n] = line
+				out[n] = M._escape_shortcuts(line, nil)
 			end
 		end
 	end
@@ -629,6 +777,75 @@ M._row_pos = function(snap)
 	end
 end
 
+-- Page-to-page history for <C-o> / <C-i>. Every page is a fresh scratch
+-- buffer (bufhidden=wipe), so Neovim's jumplist entry for the page a gd left
+-- died with it and <C-o> fell through to the empty start buffer. Instead the
+-- viewer window keeps its own list: the page (its stored file, directory,
+-- title and cursor line) a link left is pushed here when the next page draws,
+-- and the page keys walk it, using the native jumplist first while it still
+-- has a place on the page being read (an in-page #anchor jump).
+M._hist = {}
+M._page_history = function(win, prev)
+	local nav = M._hist_nav
+	M._hist_nav = nil
+	local from_link = M._link_nav
+	M._link_nav = false
+	if not (from_link or nav) or not vim.api.nvim_buf_is_valid(prev) then
+		return
+	end
+	local src = vim.b[prev].docs_src
+	if not src then
+		return
+	end
+	local h = M._hist[win] or { back = {}, fwd = {} }
+	M._hist[win] = h
+	local e = {
+		src = src, dir = vim.b[prev].docs_dir, line = vim.api.nvim_win_get_cursor(win)[1],
+		title = (vim.api.nvim_buf_get_name(prev):gsub("^docs://%d+/", "")),
+	}
+	if nav == "back" then
+		table.insert(h.fwd, e)
+	elseif nav == "fwd" then
+		table.insert(h.back, e)
+	else
+		table.insert(h.back, e)
+		h.fwd = {} -- a new step drops the pages ahead, as a browser does
+	end
+end
+-- <C-o> ("back") / <C-i> ("fwd") on a page.
+M._page_jump = function(dir_)
+	local win = vim.api.nvim_get_current_win()
+	local buf = vim.api.nvim_get_current_buf()
+	-- the native jumplist first, while it has a place on this very page
+	local jl, pos = unpack(vim.fn.getjumplist())
+	pos = pos + 1 -- 1-based index of the current position
+	local native = false
+	if dir_ == "back" then
+		for i = pos - 1, 1, -1 do
+			if jl[i] and jl[i].bufnr == buf then native = true break end
+		end
+	else
+		for i = pos + 1, #jl do
+			if jl[i] and jl[i].bufnr == buf then native = true break end
+		end
+	end
+	local h = M._hist[win]
+	local list = h and (dir_ == "back" and h.back or h.fwd)
+	if native or not (list and #list > 0) then
+		-- (normal!, not feedkeys: the jump is done when this returns)
+		local key = dir_ == "back" and "\15" or "\t"
+		return pcall(vim.cmd, "normal! " .. vim.v.count1 .. key)
+	end
+	local e = table.remove(list)
+	M._hist_nav = dir_
+	pending_grep_jump = { lnum = e.line, exact = true, path = e.src }
+	M._expire_jump(pending_grep_jump)
+	if e.src:find("/.webcache/", 1, true) then
+		return M._page(e.src, e.dir, e.title)
+	end
+	return M._open(e.src) -- (open_file, defined below)
+end
+
 -- ── render lines in a reused right vsplit with the given filetype ─────────
 -- Every caller that renders synchronously bumps render_seq through this, so an
 -- async render still in flight cannot overwrite what the user is now reading.
@@ -705,6 +922,7 @@ local function render_lines(lines, ft, dir, title, src)
 	-- Only when this window is its last one: a doc the user :vsplit stays
 	-- highlighted in the other split.
 	local prev = vim.api.nvim_win_get_buf(win)
+	M._page_history(win, prev)
 	if
 		prev ~= buf
 		and vim.api.nvim_buf_is_valid(prev)
@@ -800,6 +1018,10 @@ local function render_lines(lines, ft, dir, title, src)
 	end, { buffer = buf, nowait = true, silent = true, desc = "Docs: reopen this provider's fuzzy finder" })
 	vim.keymap.set("n", "<leader>R", M.root,
 		{ buffer = buf, nowait = true, silent = true, desc = "Docs: back to the root picker" })
+	vim.keymap.set("n", "<C-o>", function() M._page_jump("back") end,
+		{ buffer = buf, silent = true, desc = "Docs: back (in the page, then the page a link left)" })
+	vim.keymap.set("n", "<C-i>", function() M._page_jump("fwd") end,
+		{ buffer = buf, silent = true, desc = "Docs: forward (in the page, then the page <C-o> left)" })
 	if ft == "man" then
 		-- gd follows the cross-reference under the cursor (e.g. gd on `read`
 		-- opens read's man page) in a new split, so this page is not replaced.
@@ -1231,6 +1453,8 @@ M._page_shown = function(cf, dir)
 		or ((cf:find("/.webcache/local/", 1, true) or cf:find(data_root .. "/man/", 1, true)) and "man") or "markdown"
 	if ft == "markdown" and vim.fn.filereadable((cf:gsub("%.[%w]+$", ".anc"))) ~= 1 and M._clean_markdown then
 		lines = M._clean_markdown(lines, dir)
+	elseif ft == "markdown" and dir and M._abs_images_all then
+		lines = M._abs_images_all(lines, dir) -- anchored: image paths only
 	end
 	return lines, ft
 end
@@ -1248,6 +1472,8 @@ M._goto_anchor = function(frag)
 	if not line then
 		return false
 	end
+	-- m' first: an in-page jump is a jumplist step, so <C-o> returns to the link
+	vim.api.nvim_win_call(win, function() vim.cmd("normal! m'") end)
 	pcall(vim.api.nvim_win_set_cursor, win, { math.min(line, vim.api.nvim_buf_line_count(buf)), 0 })
 	vim.api.nvim_win_call(win, function() vim.cmd("normal! zt") end)
 	return true
@@ -1424,9 +1650,84 @@ local function within_docs(path)
 	return false
 end
 
+-- A figure is one block: an image alone on its line followed (after at most
+-- one blank line) by its caption, `*Figure 8.1*` or "Figure 20.1: Page 41",
+-- showed the alt text, an empty line and then the same words again (the PDF
+-- books). The caption becomes the image's text and the blank and caption
+-- lines go. Only where the caption repeats or extends the alt text, so a
+-- paragraph that merely follows an image is left alone.
+M._figures = function(lines)
+	local out, i = {}, 1
+	local function plain(t)
+		return vim.trim((t:gsub("[*_]", ""):gsub("%s+", " ")))
+	end
+	while i <= #lines do
+		local l = lines[i]
+		local pre, alt, rest = l:match("^(%s*!%[)(.-)(%]%([^)]*%)%s*)$")
+		if pre then
+			local j = i + 1
+			if lines[j] and lines[j]:match("^%s*$") then
+				j = j + 1
+			end
+			local cap = lines[j] and plain(lines[j]) or ""
+			local a = plain(alt)
+			if cap ~= "" and a ~= "" and cap:sub(1, #a) == a and #cap < 300 and not lines[j]:match("^%s*[#>|`!-]") then
+				out[#out + 1] = pre .. cap:gsub("%]", "\\]") .. rest
+				i = j + 1
+				goto continue
+			end
+		end
+		out[#out + 1] = l
+		i = i + 1
+		::continue::
+	end
+	return out
+end
 -- relative image links (so snacks.image finds them); and drops Sphinx ".. only::"
 -- residue (Cilium's "not (...)" line + unreleased banner). Then trims leading
 -- blanks. Runs after strip_frontmatter.
+-- Make a line's relative image paths absolute against `dir` (snacks.image and
+-- <CR> read them from the line). Rebuilt through md_link rather than one gsub.
+-- "[^%]]*" for the alt text could not cross an escaped bracket, so an image
+-- captioned "The (Modern) Boot Process \[0x01\]" was left relative and never
+-- resolved (10 references across the markdown books); "%.-" crosses it but
+-- lets a non-link "![phrase]" earlier on the line swallow a later real link.
+-- `post` keeps an optional pandoc link title (`media/x.png "caption"`).
+-- Guarded on "![" so the ~99% of lines with no image pay one plain-text find
+-- and nothing else. Same line, so it never shifts an anchor.
+M._abs_images = function(l, dir)
+	if not (dir and l:find("![", 1, true)) then
+		return l
+	end
+	local pieces, keep, from = {}, 1, 1
+	while true do
+		local _, stop, dest, dstart = md_link(l, from, true)
+		if not stop then
+			break
+		end
+		local url, post = dest:match("^(%S*)(.*)$")
+		if url ~= "" and not url:match("^%a[%w+.-]*://") and not url:match("^data:") and url:sub(1, 1) ~= "/" then
+			url = vim.fs.normalize(dir .. "/" .. (url:gsub("^%./", "")))
+		end
+		pieces[#pieces + 1] = l:sub(keep, dstart - 1) -- through the "("
+		pieces[#pieces + 1] = url .. post
+		keep, from = stop, stop + 1 -- next chunk resumes at the ")"
+	end
+	if #pieces > 0 then
+		pieces[#pieces + 1] = l:sub(keep)
+		l = table.concat(pieces)
+	end
+	return l
+end
+-- A page shown as stored (it has anchors): only its image paths change,
+-- line for line, which clean_markdown (skipped there) used to do for it.
+M._abs_images_all = function(lines, dir)
+	local out = {}
+	for i, l in ipairs(lines) do
+		out[i] = M._abs_images(l, dir)
+	end
+	return out
+end
 local function clean_markdown(lines, dir)
 	-- Rewrite one line; returns the transformed line, or nil to drop it.
 	local function xform(l)
@@ -1453,34 +1754,7 @@ local function clean_markdown(lines, dir)
 			l = l:gsub("%s*{[#:][^}]*}%s*$", "") -- trailing {#anchor}/{:attrs}
 		end
 		if dir then
-			-- Rebuilt through md_link rather than one gsub. "[^%]]*" for the alt
-			-- text could not cross an escaped bracket, so an image captioned
-			-- "The (Modern) Boot Process \[0x01\]" was left relative and never
-			-- resolved (10 references across the markdown books); "%.-" crosses
-			-- it but lets a non-link "![phrase]" earlier on the line swallow a
-			-- later real link. `post` keeps an optional pandoc link title
-			-- (`media/x.png "caption"`). Guarded on "![" so the ~99% of lines
-			-- with no image pay one plain-text find and nothing else.
-			if l:find("![", 1, true) then
-				local pieces, keep, from = {}, 1, 1
-				while true do
-					local _, stop, dest, dstart = md_link(l, from, true)
-					if not stop then
-						break
-					end
-					local url, post = dest:match("^(%S*)(.*)$")
-					if url ~= "" and not url:match("^%a[%w+.-]*://") and not url:match("^data:") and url:sub(1, 1) ~= "/" then
-						url = vim.fs.normalize(dir .. "/" .. (url:gsub("^%./", "")))
-					end
-					pieces[#pieces + 1] = l:sub(keep, dstart - 1) -- through the "("
-					pieces[#pieces + 1] = url .. post
-					keep, from = stop, stop + 1 -- next chunk resumes at the ")"
-				end
-				if #pieces > 0 then
-					pieces[#pieces + 1] = l:sub(keep)
-					l = table.concat(pieces)
-				end
-			end
+			l = M._abs_images(l, dir)
 		end
 		if l:match("^%s*not %(.-or.-%)%s*$") or l:match("You are looking at unreleased.-documentation") then
 			return nil -- Sphinx only:: residue / unreleased banner
@@ -1519,7 +1793,7 @@ local function clean_markdown(lines, dir)
 	while out[1] and out[1]:match("^%s*$") do
 		table.remove(out, 1)
 	end
-	return out
+	return M._figures(out)
 end
 M._clean_markdown = clean_markdown
 M._strip_frontmatter = strip_frontmatter
@@ -1608,6 +1882,14 @@ M._is_mkdocs = function(path)
 	return hit
 end
 M._conv_from = function(path)
+	-- A Ghidra release's GhidraDocs page (.html/.htm/.md): ghidra_docs_convert.py
+	-- (docsbuild's pipeline: real tables, fenced code, entities decoded).
+	if path:find("/ghidra/Ghidra_[^/]+/GhidraDocs/") and have("python3") and have("pandoc") then
+		local e = (path:match("%.([%w]+)$") or ""):lower()
+		if e == "html" or e == "htm" or e == "md" then
+			return "ghidra"
+		end
+	end
 	-- markdown written for MkDocs: mkdocs_md.py's pre-pass (md_convert.py)
 	if path:sub(-3):lower() == ".md" then
 		return M._is_mkdocs(path) and have("python3") and "mkdocs" or nil
@@ -1644,6 +1926,10 @@ M._conv_key = function(path)
 			k = k .. ":" .. h
 		end
 	end
+	if from == "ghidra" then
+		k = k .. ":ghidra" .. vim.fn.getftime(tools_src .. "/ghidra_docs_convert.py")
+			.. ":" .. vim.fn.getftime(tools_src .. "/webextract.py") .. ":" .. vim.fn.getftime(tools_src .. "/mdnorm.py")
+	end
 	return convcache_dir .. "/" .. vim.fn.sha256(k) .. ".md"
 end
 M._conv_anc = function(path)
@@ -1663,6 +1949,9 @@ M._conv_argv = function(path, anc)
 	end
 	if conv then
 		return { "python3", conv, base, anc }
+	end
+	if from == "ghidra" then
+		return { "python3", tools_src .. "/ghidra_docs_convert.py", base, anc }
 	end
 	if from == "pod" or from == "mediawiki" or from == "mkdocs" then
 		-- md_convert.py: perl's Pod::Simple::XHTML or pandoc's MediaWiki
@@ -1741,6 +2030,8 @@ M._shown = function(path, lines, ft)
 	if ft == "markdown" and vim.fn.filereadable((path:gsub("%.[%w]+$", ".anc"))) ~= 1
 		and not (converted and M._conv_from(path) == "rst" and select(4, M._rst_tools())) then
 		lines = clean_markdown(strip_frontmatter(lines), vim.fs.dirname(path))
+	elseif ft == "markdown" then
+		lines = M._abs_images_all(lines, vim.fs.dirname(path))
 	end
 	return lines, ft
 end
@@ -1792,12 +2083,100 @@ local function open_file(path)
 	end)
 end
 
+-- Footnotes, both ways: gd on a reference goes to its definition, gd on a
+-- definition's marker to the first reference. GFM writes `[^id]` / `[^id]:`
+-- (no link at all, so gd did nothing); ruling 1's site-labelled citations
+-- show as `[N]` (reference) and a line starting `[N]` (definition), whose
+-- #targets the page may not record. Returns the line to go to, or nil.
+M._footnote_target = function(lines, lnum, col)
+	-- markers are shown escaped (`\[1\]`, M._escape_shortcuts): match them
+	-- without the escapes, the cursor column moved to match
+	local raw = lines[lnum] or ""
+	local before = 0
+	for p in raw:gmatch("()\\[%[%]]") do
+		if p <= col then
+			before = before + 1
+		end
+	end
+	col = col - before
+	lines = vim.tbl_map(function(l) return (l:gsub("\\([%[%]])", "%1")) end, lines)
+	local line = lines[lnum] or ""
+	local marker
+	for _, pat in ipairs({ "()(%[%^[^%]]+%])()", "()(%[%d+%])()", "()(%[[%a][%w_%-]*%])()" }) do
+		for a, m, b in line:gmatch(pat) do
+			if col + 1 >= a and col + 1 < b then
+				marker = m
+				break
+			end
+		end
+		if marker then
+			break
+		end
+	end
+	if not marker then
+		return nil
+	end
+	local esc = vim.pesc(marker)
+	local function is_def(l)
+		return l:match("^[%s>]*" .. esc .. ":") or (not marker:find("^%[%^") and l:match("^[%s>]*" .. esc .. "%s"))
+	end
+	if is_def(line) and line:find(esc) == (line:find("[^%s>]") or 1) and col + 1 <= (line:find(esc) + #marker) then
+		-- on a definition's own marker: the first reference
+		for i, l in ipairs(lines) do
+			if i ~= lnum and l:find(esc) and not is_def(l) then
+				return i
+			end
+		end
+		return nil
+	end
+	for i, l in ipairs(lines) do
+		if i ~= lnum and is_def(l) then
+			return i
+		end
+	end
+end
+
 -- gd: follow the Markdown/rst link under the cursor to another doc in this set.
 follow_link = function()
+	-- a page this opens is a step <C-o> walks back over (M._page_history)
+	M._link_nav = true
+	vim.defer_fn(function() M._link_nav = false end, 120000)
 	local dir = vim.b.docs_dir -- nil on a page rendered without a directory
 	local line = vim.api.nvim_get_current_line()
 	local cur = vim.api.nvim_win_get_cursor(0)
 	local col = cur[2]
+	local function footnote()
+		local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+		local t = M._footnote_target(lines, cur[1], col)
+		if not t then
+			-- A DocBook footnote: the reference is a link whose text is just
+			-- its number ("platforms1", #FTN.AEN32) and the definition a line
+			-- that starts with a link of that same number. When the page's
+			-- anchors lack the id, the numbers still pair them.
+			local spans = (M._links[vim.api.nvim_get_current_buf()] or {})
+			local here
+			for _, sp in ipairs(spans[cur[1]] or {}) do
+				if col + 1 >= sp[1] and col + 1 <= sp[2] then
+					here = line:sub(sp[1], sp[2])
+				end
+			end
+			if here and here:match("^%d+$") then
+				for i, l in ipairs(lines) do
+					local first = (spans[i] or {})[1]
+					local lead = #(l:match("^[%s>]*") or "")
+					if i ~= cur[1] and first and first[1] == lead + 1 and l:sub(first[1], first[2]) == here then
+						t = i
+						break
+					end
+				end
+			end
+		end
+		if t then
+			vim.cmd("normal! m'")
+			vim.api.nvim_win_set_cursor(0, { t, 0 })
+			return true
+		end
+	end
 	local pick, first
 	-- Links whose destination was lifted out of the text (M._delink).
 	local spans = (M._links[vim.api.nvim_get_current_buf()] or {})[cur[1]]
@@ -1869,6 +2248,12 @@ follow_link = function()
 		end
 		url = url or firsturl
 	end
+	if not url or (not pick and line:find("[^", 1, true)) then
+		-- a GFM footnote marker is not a link: the cursor on one jumps
+		if footnote() then
+			return
+		end
+	end
 	if not url then
 		return vim.notify("No link on this line", vim.log.levels.INFO)
 	end
@@ -1890,12 +2275,19 @@ follow_link = function()
 	-- cross-navigate offline instead of dead-ending at "External link".
 	-- Cache key is sha256 of the URL without its #fragment.
 	local function external(target)
+		-- a pydoc page's link to another module: rendered on demand
+		if target:match("^pydoc://") and M._pydoc_link and M._pydoc_link(target) then
+			return
+		end
 		local u = target:gsub("#.*$", "")
 		-- a site's pages are cached under the URL the index gave, which may
 		-- differ from the link by a trailing slash or ".html"
 		-- (first a page rendered on the fly through the recipe converter,
 		-- cached under its URL plus M._web_rev)
-		for _, cand in ipairs({ u .. M._web_rev, u, u .. "/", (u:gsub("/$", "")), u .. ".html", (u:gsub("%.html$", "")) }) do
+		-- (and the other format of the same page: the source of a blog links
+		-- `tcg_p1.md#...` where the site publishes tcg_p1.html)
+		for _, cand in ipairs({ u .. M._web_rev, u, u .. "/", (u:gsub("/$", "")), u .. ".html", (u:gsub("%.html$", "")),
+			(u:gsub("%.md$", ".html")), (u:gsub("%.html$", ".md")) }) do
 			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(cand) .. ".txt")
 			if cf then
 				local lines = vim.fn.readfile(cf, "", 1)
@@ -1945,7 +2337,7 @@ follow_link = function()
 	-- A link into this page, or into another page at a given place.
 	local frag = url:match("#(.+)$")
 	if url:sub(1, 1) == "#" then
-		if not (frag and M._goto_anchor(frag)) then
+		if not (frag and M._goto_anchor(frag)) and not footnote() then
 			vim.notify("No such place on this page: #" .. (frag or ""), vim.log.levels.INFO)
 		end
 		return
@@ -2155,6 +2547,12 @@ require("config.docs.search").setup(M, {
 	providers = function() return M._search_providers() end,
 })
 docs_grep, docs_file = M._docs_grep, M._docs_file
+-- :DocsPython, the pydoc entry's package browser: lua/config/docs/pydoc.lua
+require("config.docs.pydoc").setup(M, {
+	data_root = data_root, tools_src = tools_src, shq = shq, have = have, fzf = fzf,
+	docs_fzf_exec = function(...) return docs_fzf_exec(...) end,
+	set_last_picker = function(f) last_picker = f end,
+})
 
 -- ── :DocsRust: rustdoc, crate by crate ───────────────────────────────────
 -- The crates with rustdoc on this machine: the toolchain's (std, core, alloc,
@@ -3545,6 +3943,8 @@ local function make_versioned(name, spec)
 					-- spec.book_tree: list the tree as M._pick_book_tree does (an
 					-- mdBook in SUMMARY order, then the other docs), not by path.
 					local function browse(d)
+						-- a version's symbol index from its own files (spec.symbols)
+						M._clone_symbols(spec, d)
 						if spec.book_tree then
 							return M._pick_book_tree(d .. spec.browse, spec.book_tree, spec.prompt)
 						end
@@ -3643,6 +4043,13 @@ local function make_versioned(name, spec)
 				any = any or st ~= nil
 				rows[i] = v .. "\t" .. (st == "ready" and "✓" or st == "partial" and "◌" or "")
 			end
+			-- spec.top_rows: sets of the project that have no version (QEMU
+			-- Internals, python-qemu-qmp), above the versions
+			local top = {}
+			for i, x in ipairs(spec.top_rows or {}) do
+				top[x.label] = x.run
+				table.insert(rows, i, x.label .. "\t")
+			end
 			docs_fzf_exec(rows, {
 				prompt = (spec.label or name) .. " version> ",
 				fzf_opts = {
@@ -3652,7 +4059,11 @@ local function make_versioned(name, spec)
 				actions = {
 					["default"] = function(sel)
 						if sel and sel[1] then
-							menu(sel[1]:match("^[^\t]+"))
+							local v = sel[1]:match("^[^\t]+")
+							if top[v] then
+								return top[v]()
+							end
+							menu(v)
 						end
 					end,
 				},
@@ -3894,8 +4305,22 @@ gs_source = function(dir)
 		lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
 		ft = vim.bo[buf].filetype,
 		title = vim.api.nvim_buf_get_name(buf):match("([^/]+)$") or "doc",
+		src = vim.b[buf].docs_src,
+		line = vim.api.nvim_win_get_cursor(0)[1],
 	}
 	require("config.src").open(srcname, url, function()
+		-- Back from the source: the page reopened from its stored file, so it
+		-- has its links again (re-rendering the shown lines, links already
+		-- lifted out, left a page where gd followed nothing), at the line the
+		-- reader left. A page with no stored file is redrawn as it was.
+		if restore.src and vim.fn.filereadable(restore.src) == 1 then
+			pending_grep_jump = { lnum = restore.line, exact = true, path = restore.src }
+			M._expire_jump(pending_grep_jump)
+			if restore.src:find("/.webcache/", 1, true) then
+				return M._page(restore.src, dir, restore.title)
+			end
+			return open_file(restore.src)
+		end
 		render_lines(restore.lines, restore.ft, dir, restore.title)
 	end, excl, ref, gs_sub, gs_sparse)
 end
@@ -4094,6 +4519,10 @@ M._render_cached = function(lines, ft, title, key, set)
 end
 -- Open one index row { title, key, ft, cmd, set }: render_shell does the rest.
 M._fly_open = function(row)
+	-- a name of pydoc's name index: its module's page, at the name
+	if row.key and row.key:match("^pydoc:@") and M._pydoc_fly_open and M._pydoc_fly_open(row) then
+		return
+	end
 	-- the recipe converter (M._web_render_cmd) gets the time a big page needs
 	local secs = row.cmd and row.cmd:find("docsbuild.py", 1, true) and 300 or nil
 	return render_shell(row.cmd, row.title, row.ft ~= "" and row.ft or nil, row.key, row.set or row.fly_set, secs)
@@ -4157,11 +4586,11 @@ M._man_row = function(section, name, desc, set)
 		set = set or ("man " .. section),
 	}
 end
+-- (a module of the first interpreter :DocsPython knows: lua/config/docs/pydoc.lua)
 M._pydoc_row = function(mod)
-	return {
-		title = "pydoc " .. mod, label = mod, key = "pydoc:" .. mod, ft = "text",
-		cmd = "python3 -m pydoc " .. shq(mod) .. " 2>&1", set = "pydoc",
-	}
+	local py = M._pydoc_pythons()[1]
+	local idx = py and M._pydoc_index(py.exe)
+	return idx and M._pydoc_fly_row(py.exe, idx, mod) or nil
 end
 -- The indexes that need no network, (re)built when missing or a week old:
 -- the apropos list of every man section, the importable Python modules, the
@@ -4185,13 +4614,13 @@ M._fly_local = function()
 			return out
 		end
 	end
+	-- every module of every distribution of each interpreter :DocsPython
+	-- knows (lua/config/docs/pydoc.lua), and the standard library's
 	rows["pydoc"] = function()
 		if not have("python3") then
 			return {}
 		end
-		local py = "import pkgutil,sys; print(chr(10).join(sorted(set([m.name for m in pkgutil.iter_modules()] + list(sys.builtin_module_names)))))"
-		local r = vim.system({ "python3", "-c", py }, { text = true, timeout = 30000 }):wait()
-		return vim.tbl_map(M._pydoc_row, vim.split(r.stdout or "", "\n", { trimempty = true }))
+		return M._pydoc_index_rows()
 	end
 	rows["binutils"] = function()
 		return vim.tbl_map(function(t)
@@ -6162,8 +6591,47 @@ M._ghidra.MENU = {
 	"Explore source",
 }
 -- The flat menu of one version.
+-- Nothing is downloaded or built for a version that is not on disk without
+-- asking first (typing a version name used to clone it silently).
+M._ghidra.confirm = function(tag, what, yes)
+	docs_fzf_exec({ what .. "?  Yes", "No" }, {
+		prompt = "Not on disk> ", -- (the row names the version; a long prompt is cut)
+		fzf_opts = { ["--no-multi"] = true },
+		actions = {
+			["default"] = function(sel)
+				if sel and sel[1] and sel[1]:match("Yes$") then
+					yes()
+				end
+			end,
+		},
+	})
+end
 M._ghidra.menu = function(tag)
 	local dir = M._ghidra.dir(tag)
+	local function api_row(s)
+		M._ghidra.ensure_api(tag, function(api)
+			if not api then
+				return
+			end
+			if s:match("^API reference") then
+				return M._site_browse("ghidra", tag, api)
+			end
+			local saved = vim.b.docs_dir
+			vim.b.docs_dir = api
+			M.symbols()
+			vim.b.docs_dir = saved
+		end)
+	end
+	local function browse()
+		return M._ghidra.fetch_docs(tag, function(ok)
+			if ok then
+				-- Docs only (md/html/txt): the GhidraClass tutorials and the
+				-- manuals, incl. GhidraDocs/languages (the SLEIGH/p-code manual).
+				-- (the *_withNotes.html presenter wrappers have no text of their own)
+				pick_files(dir .. "/GhidraDocs", "-e md -e html -e txt --exclude *_withNotes.html", "Ghidra " .. tag .. " docs> ")
+			end
+		end)
+	end
 	local function run()
 		last_picker = run
 		docs_fzf_exec(M._ghidra.MENU, {
@@ -6178,34 +6646,26 @@ M._ghidra.menu = function(tag)
 					if s == "Explore source" then
 						return require("config.src").open("ghidra/" .. tag, M._ghidra.repo, nil, nil, tag)
 					elseif s == "Browse documentation" then
-						return M._ghidra.fetch_docs(tag, function(ok)
-							if ok then
-								-- Docs only (md/html/txt): the GhidraClass tutorials and the
-								-- manuals, incl. GhidraDocs/languages (the SLEIGH/p-code manual).
-								pick_files(dir .. "/GhidraDocs", "-e md -e html -e txt", "Ghidra " .. tag .. " docs> ")
-							end
-						end)
+						if vim.fn.isdirectory(dir .. "/GhidraDocs") == 1 then
+							return browse()
+						end
+						return M._ghidra.confirm(tag, "Download the Ghidra " .. tag .. " docs (GhidraDocs, sparse clone, about 16 MB)", browse)
 					elseif s == "Search this version" then
 						return docs_grep({ scope = dir })
 					end
-					M._ghidra.ensure_api(tag, function(api)
-						if not api then
-							return
-						end
-						if s:match("^API reference") then
-							return M._site_browse("ghidra", tag, api)
-						end
-						local saved = vim.b.docs_dir
-						vim.b.docs_dir = api
-						M.symbols()
-						vim.b.docs_dir = saved
-					end)
+					if vim.fn.filereadable(dir .. "/api/index.tsv") == 1 then
+						return api_row(s)
+					end
+					M._ghidra.confirm(tag, "Build the Ghidra " .. tag
+						.. " Java API reference (about 60 MB of javadoc from the release, then minutes of conversion)",
+						function() api_row(s) end)
 				end,
 			},
 		})
 	end
 	run()
 end
+
 local function pick_ghidra()
 	M._ghidra.tags(function(tags)
 		local rows = {}
@@ -6261,24 +6721,9 @@ end
 -- ── pydoc: docs for any installed Python package (pexpect, requests, …) ───
 -- Lazily covers third-party packages that the cpython stdlib docs don't have.
 local function pick_pydoc()
-	if not have("python3") then
-		return vim.notify("python3 needed for pydoc", vim.log.levels.WARN)
-	end
-	-- Fuzzy list of every importable top-level module (stdlib + site-packages,
-	-- e.g. pexpect, requests, numpy) so third-party packages are discoverable.
-	-- Streamed into fzf; collecting it first blocked the UI for ~35 ms.
-	local py = "import pkgutil,sys; print(chr(10).join(sorted(set([m.name for m in pkgutil.iter_modules()] + list(sys.builtin_module_names)))))"
-	docs_fzf_exec("python3 -c " .. shq(py), {
-		prompt = "pydoc> ",
-		fzf_opts = { ["--no-multi"] = true },
-		actions = {
-			["default"] = function(sel)
-				if sel and sel[1] then
-					M._fly_open(M._pydoc_row(sel[1])) -- cached, so :DocsGrep finds it
-				end
-			end,
-		},
-	})
+	-- every installed distribution -> its modules -> the page; source and
+	-- online docs per package (lua/config/docs/pydoc.lua)
+	return M._pydoc_browser()
 end
 
 -- man-page / web providers rendered inline (no clone).
@@ -6353,7 +6798,7 @@ end
 -- (a MoinMoin wiki on sourceware, opened in the browser rather than frozen).
 local GDB_SRC_URL = "https://sourceware.org/git/binutils-gdb.git"
 local function pick_gdb()
-	docs_fzf_exec({ "User Manual (PDF)", "Internals Manual (wiki)", "Explore source (by version)" }, {
+	docs_fzf_exec({ "User Manual (PDF)", "Python API (gdb module)", "Internals Manual (wiki)", "Explore source (by version)" }, {
 		prompt = "GDB> ",
 		fzf_opts = { ["--no-multi"] = true },
 		actions = {
@@ -6363,6 +6808,9 @@ local function pick_gdb()
 				end
 				if sel[1]:match("^User Manual") then
 					return pick_pdf("gdb-manual", "GDB Manual> ")
+				end
+				if sel[1]:match("^Python API") then
+					return M._gdbpy.pick() -- lua/config/docs/gdbpy.lua
 				end
 				if sel[1]:match("^Internals") then
 					local url = "https://sourceware.org/gdb/wiki/Internals"
@@ -6391,6 +6839,17 @@ local function pick_gdb()
 	})
 end
 VERSIONED_PICK.gdb = pick_gdb
+-- GDB's Python API manual, a frozen set per release (gdb-python-<version>):
+-- version picker -> nodes / API index / search. lua/config/docs/gdbpy.lua
+require("config.docs.gdbpy").setup(M, {
+	frozen_root = frozen_root,
+	docs_fzf_exec = function(...) return docs_fzf_exec(...) end,
+	set_last_picker = function(f) last_picker = f end,
+	frozen_nested = frozen_nested_provider,
+})
+for _, v in ipairs(M._gdbpy.versions()) do
+	VERSIONED_PICK["gdb-python-" .. v] = function() return M._gdbpy.pick() end -- :V on a page
+end
 
 -- ── GCC manuals ───────────────────────────────────────────────────────────
 -- The published HTML of the newest release (gcc.gnu.org/onlinedocs/gcc-X.Y.Z:
@@ -7944,6 +8403,15 @@ M._site_browse = function(name, version, site)
 		docs_fzf_exec(rows, {
 			prompt = (M._sites[name] and M._sites[name].label or name) .. " " .. version .. "> ",
 			fzf_opts = { ["--no-multi"] = true, ["--delimiter"] = "\t", ["--tabstop"] = "4" },
+			-- the section's page as open_file shows it: a one-page section (a
+			-- Source API header, `drivers/base/firmware_loader/builtin`) opens
+			-- straight from this row, so this is that very page; a bigger one
+			-- previews its first page
+			previewer = M._previewer_spec(function(row)
+				local items = secs[row:match("^[^\t]*")]
+				local it = items and items[1]
+				return it and { path = site .. "/" .. it.rel, listed = true, lnum = 1 } or nil
+			end),
 			actions = { ["default"] = function(sel)
 				local sec = sel and sel[1] and sel[1]:match("^[^\t]*")
 				if not sec then return end
@@ -7951,8 +8419,26 @@ M._site_browse = function(name, version, site)
 				if items and #items == 1 then
 					return open_file(site .. "/" .. items[1].rel)
 				end
+				-- The page list starts empty (the query stays with this menu,
+				-- for ctrl-g): "developer" picked "Developer Information"
+				-- and then filtered its 84 pages to 4. When the text typed
+				-- was a page's name rather than the section's ("log" found
+				-- "Overview" by its "-d log items"), that one page opens.
 				local ok, q = pcall(function() return fzf().get_last_query() end)
-				pick_page(sec, ok and type(q) == "string" and q ~= "" and q or nil)
+				q = ok and type(q) == "string" and vim.trim(q):lower() or ""
+				if q ~= "" and not sec:lower():find(q, 1, true) then
+					local hit
+					for _, it in ipairs(items or {}) do
+						if it.title:lower():find(q, 1, true) then
+							if hit then hit = nil break end
+							hit = it
+						end
+					end
+					if hit then
+						return open_file(site .. "/" .. hit.rel)
+					end
+				end
+				pick_page(sec)
 			end },
 		})
 	end
@@ -8045,11 +8531,43 @@ M._site_versions = function(name, extra)
 		local spec = M._sites[name]
 		local function run()
 			last_picker = run
-			docs_fzf_exec(spec.versions, {
+			-- the same marks and order as every other version picker
+			-- (make_versioned): versions on disk that the fixed list lacks
+			-- first, ✓ opens now (site built), ◌ on disk but needs a build,
+			-- the mark in an unmatched second column
+			local list, seen = {}, {}
+			for _, v in ipairs(spec.versions) do
+				seen[v] = true
+			end
+			local front = {}
+			for _, dd in ipairs(vim.fn.glob(data_root .. "/" .. name .. "/*", false, true)) do
+				local v = vim.fs.basename(dd):gsub("~", "/")
+				if vim.fn.isdirectory(dd) == 1 and not seen[v] and not v:match("^%.") then
+					front[#front + 1] = v
+				end
+			end
+			table.sort(front)
+			vim.list_extend(list, front)
+			vim.list_extend(list, spec.versions)
+			local rows, any = {}, false
+			for i, v in ipairs(list) do
+				local st
+				if vim.fn.filereadable(M._site_dir(name, v) .. "/index.tsv") == 1 then
+					st = "✓"
+				elseif vim.fn.isdirectory(data_root .. "/" .. name .. "/" .. (v:gsub("/", "~"))) == 1 then
+					st = "◌"
+				end
+				any = any or st ~= nil
+				rows[i] = v .. "\t" .. (st or "")
+			end
+			docs_fzf_exec(rows, {
 				prompt = spec.label .. " version> ",
-				fzf_opts = { ["--no-multi"] = true },
+				fzf_opts = {
+					["--no-multi"] = true, ["--delimiter"] = "\t", ["--nth"] = "1", ["--tabstop"] = "2",
+					["--header"] = any and "✓ opens now  ◌ on disk, needs a build  ctrl-g: back" or nil,
+				},
 				actions = { ["default"] = function(sel)
-					local v = sel and sel[1]
+					local v = sel and sel[1] and sel[1]:match("^[^\t]+")
 					if not v then return end
 					M._ensure_site(name, v, function(site, why)
 						if why == "declined" then
@@ -8107,14 +8625,18 @@ local providers = {
 		extra_menu = {
 			-- include/**/*.h doc comments + the -d log items, at this tag
 			{ label = "Source API (include/ headers, -d log items)", run = function(v) M._qemu_api(v) end },
-			{ label = "QEMU Internals (Airbus Seclab deep dive)", run = function() pick_qemu_internals() end },
 			{ label = "python-qemu-qmp (qmp-shell, the qemu.qmp library)", run = function() frozen_nested_provider("qemu-qmp", "qemu.qmp> ")() end },
+		},
+		-- the QMP library above the versions: it does not depend on one.
+		-- (QEMU Internals, the Airbus Seclab series, is a book: Books only.)
+		top_rows = {
+			{ label = "python-qemu-qmp (qmp-shell, qemu.qmp) — not versioned", run = function() frozen_nested_provider("qemu-qmp", "qemu.qmp> ")() end },
 		},
 	}) },
 	-- python-qemu-qmp (qemu.readthedocs.io/projects/python-qemu-qmp): the
 	-- qmp-shell / qmp-shell-wrap commands and the qemu.qmp API, frozen.
 	{ name = "QEMU QMP Python library (qmp-shell, qemu.qmp)", key = "qemu-qmp", run = frozen_nested_provider("qemu-qmp", "qemu.qmp> ") },
-	{ name = "QEMU Internals (Airbus Seclab deep dive)", key = "qemu-internals", run = pick_qemu_internals },
+	{ name = "QEMU Internals (Airbus Seclab)", key = "qemu-internals", run = pick_qemu_internals },
 	{ name = "ns-3 (network simulator)", key = "ns3", run = pick_ns3 },
 	{ name = "Ansible (guides per release + collections reference)", key = "ansible", run = pick_ansible },
 	{ name = "glibc (manual + per-version source)", key = "glibc", run = pick_glibc },
@@ -8209,7 +8731,7 @@ local providers = {
 	{ name = "SDL2", key = "sdl2", run = register_versioned("sdl2", { src_url = "https://github.com/libsdl-org/SDL", tagre = "release-2\\.[0-9]+\\.[0-9]+", diskpat = "^release%-2", label = "SDL2", docs_mode = "latest", docs_fn = make_simple("sdl2", simple.sdl2) }) },
 	{ name = "SDL3", key = "sdl3", run = register_versioned("sdl3", { src_url = "https://github.com/libsdl-org/SDL", tagre = "release-3\\.[0-9]+\\.[0-9]+", diskpat = "^release%-3", label = "SDL3", docs_mode = "latest", docs_fn = make_simple("sdl3", simple.sdl3) }) },
 	{ name = "OpenGL", key = "opengl", run = make_simple("opengl", simple.opengl) },
-	{ name = "AFL++", key = "aflpp", run = register_versioned("aflpp", vspec(simple.aflpp, "v[0-9]+\\.[0-9]+[a-z]?", { label = "AFL++", submodules = true })) },
+	{ name = "AFL++", key = "aflpp", run = register_versioned("aflpp", vspec(simple.aflpp, "v[0-9]+\\.[0-9]+[a-z]?", { label = "AFL++", submodules = true, symbols = "aflpp_symbols.py" })) },
 	-- AFL++ vendored submodules, each also reachable on its own. The three that
 	-- publish release tags get a version picker (source-only, docs_mode "none");
 	-- the branch-tracked rest open source at their default branch.
@@ -8309,7 +8831,7 @@ local providers = {
 	{ name = "OSDev wiki", key = "osdev", run = pick_osdev },
 	{ name = "systemd (man pages, directives, systemd.io, blog)", key = "systemd", run = frozen_nested_provider("systemd", "systemd> ") },
 	{ name = "LKL (Linux Kernel Library: docs, API, source, fuzzers)", key = "lkl", run = pick_lkl },
-	{ name = "Docker (Dockerfile, CLI, Compose, networking)", key = "docker", run = frozen_nested_provider("docker", "Docker> ") },
+	{ name = "Docker (Dockerfile, CLI, Compose, build, storage)", key = "docker", run = frozen_nested_provider("docker", "Docker> ") },
 	{ name = "Podman (docs.podman.io + Python SDK)", key = "podman", run = pick_podman },
 	{ name = "herdtools7 (cat models, litmus tests)", key = "herdtools7", run = make_simple("herdtools7", simple.herdtools7) },
 	{ name = "NetBSD kernel internals (man 9)", key = "nbsd9", run = function() pick_nbsd(9) end },
@@ -8752,9 +9274,10 @@ local providers = {
 	{ name = "GCC internals + manuals", key = "gcc", run = pick_gcc },
 	{ name = "binutils (readelf/objdump/nm/…)", key = "binutils", run = pick_binutils },
 	{ name = "GDB (manual + internals + per-version source)", key = "gdb", run = pick_gdb },
+	{ name = "GDB Python API (gdb module, versioned)", key = "gdb-python", run = function() return M._gdbpy.pick() end },
 	{ name = "ELF (TIS) specification", key = "elf-tis", run = pick_elf_tis },
 	{ name = "Bash (man bash)", key = "bash", run = man_provider("man bash", "bash(1)") },
-	{ name = "pydoc (any Python pkg)", key = "pydoc", run = pick_pydoc },
+	{ name = "Python packages (pydoc: every installed distribution, its modules and source)", key = "pydoc", run = pick_pydoc },
 	{ name = "List all sources (offline status)", key = "list", run = function()
 		pick_list()
 	end },
@@ -8871,7 +9394,7 @@ M._root_groups = {
 	{ name = "AFL++ / Nyx companion repos (qemuafl, libnyx, ...)", key = "aflpp-repos", prompt = "AFL++ repos> ",
 		members = { "qemuafl", "unicornafl", "qemu-nyx", "libnyx", "nyx-packer", "qemu-libafl-bridge", "coresight-trace", "grammar-mutator", "kvm-nyx" } },
 }
-M._root_hidden = { ["qemu-qmp"] = true, ["qemu-internals"] = true }
+M._root_hidden = { ["qemu-qmp"] = true, ["qemu-internals"] = true, ["gdb-python"] = true } -- gdb-python: a row of the GDB menu
 ;(function() -- a function, not a do-block: the main chunk is at Lua's 200-local cap
 	local by_key, grouped = {}, {}
 	for _, p in ipairs(providers) do

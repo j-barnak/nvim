@@ -10,7 +10,8 @@ class asserts:
   inventory   the upstream inventory could be read (no inventory error)
   missing     zero pages the upstream site publishes are missing from :Docs
   coverage    every compared page holds >= 99% of the upstream article's
-              words, in order
+              words, in order (or >= 99.5% of them when a deliberate
+              restructuring moved some: "reordered")
   code        no upstream code block is missing, changed or left unfenced
   pages       no page failed to compare (upstream unavailable, our file gone)
 
@@ -29,6 +30,9 @@ SCRATCH = os.environ.get("DOCS_PARITY_DIR") or \
     "/tmp/claude-1000/-home-jared--config-nvim/d8d8ee9e-3384-44e1-9293-0c6e8c88c297/scratchpad"
 RESULTS = os.path.join(SCRATCH, "parity")
 THRESH = 0.99
+# all words present but some moved (a revision marker put before its text):
+# reordered, not lost
+BAG_OK = 0.995
 
 # target -> {"missing": {url: reason}, "coverage": {url: reason},
 #            "code": {url: reason}, "pages": {url: reason}}
@@ -65,7 +69,29 @@ def _load():
     return out
 
 
-RESULTS_BY_TARGET = _load()
+# Round 3 scope: the focus entries (frozen sets, site providers, git trees).
+# DOCS_PARITY_ALL=1 tests every target with results.
+FOCUS_SETS = {"pwntools-docs", "lief-docs", "angr-docs", "frida-docs", "capstone-docs",
+              "unicorn-articles", "triton-docs", "miasm-docs", "dynamorio-docs", "qemu-internals",
+              "qemu-qmp", "cppreference", "rust-std", "rust-books", "osdev", "docker", "nasm-docs",
+              "kafl-docs", "syzkaller-articles", "elf-series", "aflpp-articles", "libafl-api",
+              "fuzzing-101-libafl", "maskray-linker"}
+FOCUS_PROVIDERS = {"qemu", "linux", "python", "llvm", "clang", "lldb", "lld", "libbpf", "cmake",
+                   "ghidra", "rust", "bcc", "ebpf", "cilium", "bpftrace", "aflpp", "libafl", "nyx",
+                   "kvm-nyx", "libnyx", "nyx-packer", "qemu-nyx", "syzkaller", "unicornafl",
+                   "qemu-libafl-bridge", "coresight-trace", "grammar-mutator", "qemuafl",
+                   "capstone", "unicorn", "keystone"}
+
+
+def _in_focus(target):
+    if os.environ.get("DOCS_PARITY_ALL"):
+        return True
+    if ":" in target:
+        return target.split(":", 1)[1].split("/", 1)[0] in FOCUS_PROVIDERS
+    return target in FOCUS_SETS
+
+
+RESULTS_BY_TARGET = {t: r for t, r in _load().items() if _in_focus(t)}
 
 
 def _allow(target, kind):
@@ -93,7 +119,8 @@ class _Parity(object):
         allow = _allow(self.target, "coverage")
         low = ["%s %.4f (%d words)" % (p["url"], p["coverage"], p.get("words", 0))
                for p in self.r["pages"]
-               if "coverage" in p and p["coverage"] < THRESH and p["url"] not in allow]
+               if "coverage" in p and p["coverage"] < THRESH and p.get("bag", 0) < BAG_OK
+               and p["url"] not in allow]
         self.assertEqual(low, [], "%s: %d pages below %.0f%% word coverage:\n  %s" % (
             self.target, len(low), THRESH * 100, "\n  ".join(low[:60])))
 

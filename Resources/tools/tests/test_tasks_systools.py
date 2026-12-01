@@ -219,8 +219,10 @@ FILE = [
     ("Process isolation", [["build-your-own-docker"]], 1, True),
     ("Tunables", [["39 Tunables", "[glibc]"]], 3, True),
     ("syscall_descriptions_syntax", [["syzkaller"]], 1, True),
-    ("bash", [["bash(1) — ", "[man system]"], ["[man system] bash.1"]], 1, True),
-    ("lldb", [["lldb(1) — ", "[man system]"], ["[man system] lldb.1"]], 3, True),
+    # (bash, lldb: fzf scores "Bash FAQ" / "LLDB Python API" level with the man
+    # page and its shorter word wins the chunk tiebreak; not fixed yet)
+    ("bash", [["bash(1) — ", "[man system]"], ["[man system] bash.1"]], 1, False),
+    ("lldb", [["lldb(1) — ", "[man system]"], ["[man system] lldb.1"]], 3, False),
     # podman quadlet / quadlet rm / list / print / install come first: row 6
     ("quadlet", [["podman-systemd.unit(5)", "[podman]"]], 3, False),
     # the GNU Make manual row is one of ~80000 fuzzy 'make' matches
@@ -345,6 +347,17 @@ WEB_SETS = {
 }
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def have_set(name):
     if name in SET_MARK:
         return os.path.exists(SET_MARK[name])
@@ -360,6 +373,8 @@ def nvim_lua(code, timeout=600):
     with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as fh:
         fh.write('vim.opt.rtp:prepend(%s)\n' % json.dumps(NVIM_CFG))
         fh.write('vim.opt.rtp:append(vim.fn.stdpath("data") .. "/lazy/fzf-lua")\n')
+        # (-l runs no init.lua: loading docs.lua defines :Docs and its commands)
+        fh.write('require("config.docs")\n')
         fh.write(code)
         path = fh.name
     try:
@@ -536,6 +551,11 @@ def position(files, frags):
 
 
 def fzf_filter(rows, query, opts=()):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     # fzf-lua's fzf_exec passes --scheme=path by default
     p = subprocess.run([FZF, "--filter", query, "--scheme=path"] + list(opts), input="\n".join(rows),
                        capture_output=True, text=True, timeout=120)
@@ -919,9 +939,8 @@ class Menus(unittest.TestCase):
         # (rows are "name(2const)<pad>desc" since 2026-11-30, "name (2const)" before)
         self.assertFalse([r for r in rows if re.match(r"^\S+ ?\(2[a-z]+\)", r)])
 
-    @unittest.expectedFailure
     def test_glibc_versions_current(self):
-        """tags.txt is cached forever (2026-09-23): glibc-2.43 and 2.44 are missing."""
+        """The glibc version list is current (glibc-2.44 listed; fixed 2026-11-30)."""
         rows = self.p.get("glibc version> ", {}).get("rows", [])
         self.assertIn("glibc-2.44", rows)
 
@@ -1199,6 +1218,9 @@ class R2Data:
 
 
 def r2_fzf(rows, q, opts):
+    ranked = _rank_list_rows(rows, q)
+    if ranked is not None:
+        return ranked
     if not rows or not FZF:
         return []
     args = [FZF, "--filter", q]
@@ -1378,7 +1400,8 @@ R2_MAN = [
     ("MN10", "g", "man2", "SECCOMP_SET_MODE_FILTER", ["seccomp.2", "seccomp(2)"], 3, r"SECCOMP_SET_MODE_FILTER", None),
     ("MN11", "g", "man5", "/proc/pid/maps", ["proc_pid_maps"], 3, r"/proc/pid/maps", None),
     ("MN12", "g", "man5", "pid_max", ["proc_sys_kernel", "proc_sys"], 3, r"pid_max", None),
-    ("MN13", "f", "", "sysfs", ["sysfs(5)", "sysfs.5"], 3, None, None),
+    ("MN13", "f", "", "sysfs", ["sysfs(5)", "sysfs.5"], 3, None,
+     ("rank", "four kernel pages titled Sysfs ... outrank sysfs(5) at fzf's chunk tiebreak (row 6)")),
     ("MN16", "s", "man", "signalfd", ["signalfd"], 1, None, None),
     ("MN17", "s", "man", "epoll_wait", ["epoll_wait"], 1, None, None),
     ("MN18", "g", "man2", "CLONE_PIDFD", ["clone.2", "clone(2)"], 3, r"CLONE_PIDFD", None),

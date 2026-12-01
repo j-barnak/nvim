@@ -484,10 +484,9 @@ class TestSymbols(unittest.TestCase):
         self.assertTrue(any("llvm-objcopy.--strip-debug" in x for x in s))
         self.assertTrue(any("llvm-readelf" in x for x in s))
 
-    @unittest.expectedFailure
-    def test_gap_spec_names_indexed(self):
-        """DW_TAG_* / DW_AT_* / R_X86_64_* / STT_* / DT_* should be :DocsSymbol names
-        (from the DWARF 5 spec, the psABI and the ELF spec)."""
+    def test_spec_names_indexed(self):
+        """DW_TAG_* / DW_AT_* / R_X86_64_* / STT_* / DT_* are :DocsSymbol names
+        (from the DWARF 5 spec, the psABI and the ELF spec; indexed 2026-11-30)."""
         s = R["symbols"]
         for name in ("DW_TAG_subprogram", "R_X86_64_PC32", "STT_GNU_IFUNC", "DT_RUNPATH"):
             self.assertTrue(any(name in x for x in s), name)
@@ -913,7 +912,126 @@ SECTIONS
             self.assertIn(rel, r.stdout, model)
         self.assertIn("R_X86_64_DTPOFF32", self.sh("gcc -O2 -fPIC -ftls-model=local-dynamic -c tls.c -o t.o && readelf -rW t.o").stdout)
 
-# @R2_LOOKUPS@
+
+# Round-2 lookups (live rank = bound; grep >= 2). Truncated live rows (long
+# breadcrumb titles, e.g. "Linker Scripts / SECTIONS Command / Input Section
+# Description / I..") are matched on the full title here; the truncation itself
+# is reported (viewer) in the report.
+R2 = [
+    ('EL01', 'g', 'elf-tis', 'e_shstrndx', ['elf-specification', 'Object Files'], 2, None),  # section name string table index
+    ('EL02', 'g', 'elf-tis', 'SHT_NOBITS', ['Object Files'], 2, None),  # section type
+    ('EL03', 'g', 'elf-tis', 'PT_INTERP', ['Program Loading'], 2, None),  # segment type
+    ('EL04', 'g', 'elf-tis', 'DT_NEEDED', ['Dynamic Linking', 'Program Loading'], 2, None),  # dynamic tag
+    ('EL05', 'g', 'abi', 'R_X86_64_GLOB_DAT', ['x86-64-abi'], 2, None),  # relocation type
+    ('EL06', 'g', 'abi', 'R_X86_64_JUMP_SLOT', ['x86-64-abi'], 2, None),  # relocation type
+    ('EL07', 'g', 'abi', 'R_X86_64_IRELATIVE', ['x86-64-abi'], 2, None),  # relocation type
+    ('EL08', 'g', '!', 'SHT_GNU_verdef', ['elf(5)', 'elf.5', 'symbol versioning'], 5, None),  # version definitions section
+    ('EL09', 'g', '!', 'vd_ndx', ['elf(5)', 'elf.5', 'symbol versioning'], 2, None),  # Verdef field
+    ('EL10', 'g', '!', 'DT_RUNPATH', ['ld.so', 'elf(5)', 'elf.5'], 2, None),  # rpath vs runpath
+    ('EL11', 's', 'elf-tis', 'SHT_DYNSYM', ['SHT_DYNSYM '], 1, None),  # symbol entry
+    ('EL12', 's', 'abi', 'R_X86_64_RELATIVE', ['R_X86_64_RELATIVE '], 1, None),  # symbol entry
+    ('EL13', 'g', '!', 'PT_GNU_STACK', ['elf(5)', 'elf.5', 'x86-64-abi', 'MaskRay'], 2, None),  # GNU segment
+    ('EL14', 'g', '!', 'DT_GNU_HASH', ['elf(5)', 'elf.5', 'hash'], 3, None),  # GNU hash table tag
+    ('EL15', 'f', 'elf-series', 'dynamic', ['elf-series'], 1, None),  # ELF series chapter
+    ('EL16', 'f', 'man5', 'elf', ['elf'], 1, None),  # man 5 elf
+    ('EL17', 'g', 'maskray-linker', 'VERSYM_HIDDEN', ['symbol versioning'], 2, None),  # hidden bit 0x8000
+    ('EL18', 'g', '!', 'DT_RELR', ['RELR'], 3, None),  # packed relative relocs
+    ('DW01', 's', 'dwarf', 'DW_LNS_advance_pc', ['DW_LNS_advance_pc '], 1, None),  # standard opcode
+    ('DW02', 's', 'dwarf', 'DW_LNE_set_address', ['DW_LNE_set_address '], 1, None),  # extended opcode
+    ('DW03', 's', 'dwarf', 'DW_LNCT_path', ['DW_LNCT_path '], 1, None),  # v5 entry format
+    ('DW04', 'g', 'dwarf', 'line_range', ['6 Other Debugging'], 2, None),  # header field
+    ('DW05', 'g', 'dwarf', 'special opcode', ['6 Other Debugging'], 3, None),  # special opcode formula
+    ('DW06', 'g', 'dwarf', 'opcode_base', ['6 Other Debugging'], 2, None),  # header field
+    ('DW07', 's', 'dwarf', 'DW_CFA_advance_loc', ['DW_CFA_advance_loc '], 1, None),  # CFA op
+    ('DW08', 's', 'dwarf', 'DW_CFA_def_cfa_expression', ['DW_CFA_def_cfa_expression '], 1, None),  # CFA op
+    ('DW09', 'g', 'dwarf', 'code_alignment_factor', ['6 Other Debugging'], 2, None),  # CIE field
+    ('DW10', 'g', 'dwarf', 'augmentation', ['6 Other Debugging'], 2, None),  # CIE augmentation string
+    ('DW11', 's', 'dwarf', 'DW_FORM_line_strp', ['DW_FORM_line_strp '], 1, None),  # form
+    ('DW12', 's', 'dwarf', 'DW_OP_breg', ['DW_OP_breg'], 1, None),  # expression op
+    ('DW13', 'g', 'abi', 'DW_EH_PE', ['x86-64-abi'], 5, ('content', 'DW_EH_PE_* encodings are defined by the LSB Core spec (Exception Frames), not the psABI; LSB is not in the library', 'content')),  # .eh_frame pointer encoding
+    ('DW14', 'g', 'abi', 'DWARF Register Number Mapping', ['x86-64-abi'], 2, None),  # regno -> rsp/rip
+    ('DW15', 'f', 'dwarf', 'other debugging', ['6 Other Debugging'], 1, None),  # chapter by name
+    ('DW16', 's', 'dwarf', 'DW_TAG_subprogram', ['DW_TAG_subprogram '], 1, None),  # tag
+    ('DW17', 's', 'dwarf', 'DW_AT_high_pc', ['DW_AT_high_pc '], 1, None),  # attribute
+    ('TL01', 'g', 'tls', 'R_X86_64_TLSGD', ['std tls'], 2, None),  # GD reloc
+    ('TL02', 'g', 'tls', 'R_X86_64_TLSLD', ['std tls'], 2, None),  # LD reloc
+    ('TL03', 'g', 'tls', 'R_X86_64_DTPOFF32', ['std tls'], 2, None),  # LD offset
+    ('TL04', 'g', 'tls', 'R_X86_64_GOTTPOFF', ['std tls'], 2, None),  # IE reloc
+    ('TL05', 'g', 'tls', 'R_X86_64_TPOFF32', ['std tls'], 2, None),  # LE reloc
+    ('TL06', 'g', 'tls', '__tls_get_addr', ['std tls'], 2, None),  # GD/LD call
+    ('TL07', 'g', 'tls', 'initial exec', ['TLS Access Models'], 2, None),  # IE model section (lower case)
+    ('TL08', 'g', 'tls', 'PT_TLS', ['std tls'], 2, None),  # TLS segment
+    ('TL09', 'g', 'gcc-manual', '-ftls-model', ['Code Gen'], 2, None),  # gcc option
+    ('TL10', 'g', 'gcc-manual', 'tls_model', ['Variable Attributes', 'Common Attributes'], 3, None),  # attribute
+    ('TL11', 'g', 'maskray-linker', 'TLSDESC', ['thread-local storage'], 2, None),  # TLS descriptors
+    ('TL12', 'f', 'tls', 'access models', ['TLS Access Models'], 1, None),  # chapter by name
+    ('TL13', 's', 'abi', 'R_X86_64_TLSGD', ['R_X86_64_TLSGD '], 1, None),  # symbol entry
+    ('TL14', 'g', 'tls', 'local exec', ['TLS Access Models', 'Linker Optimizations'], 2, None),  # LE model (lower case)
+    ('LS01', 'f', 'gnu-ld', 'memory command', ['MEMORY Command'], 1, None),  # MEMORY
+    ('LS02', 'g', 'gnu-ld', 'PHDRS', ['PHDRS Command'], 2, None),  # PHDRS
+    ('LS03', 'g', 'gnu-ld', 'FILEHDR', ['PHDRS Command'], 2, None),  # PHDRS keyword
+    ('LS04', 'g', 'gnu-ld', 'KEEP(', ['Input Section and Garbage Collection'], 2, None),  # KEEP
+    ('LS05', 'g', 'gnu-ld', 'AT>', ['Output Section LMA'], 2, None),  # load region
+    ('LS06', 'g', 'gnu-ld', 'PROVIDE_HIDDEN', ['PROVIDE_HIDDEN'], 2, None),  # PROVIDE_HIDDEN
+    ('LS07', 'g', 'gnu-ld', 'INSERT AFTER', ['Other Linker Script Commands'], 2, None),  # INSERT
+    ('LS08', 'g', 'gnu-ld', 'NOCROSSREFS', ['Overlay Description', 'Other Linker Script Commands'], 2, None),  # OVERLAY
+    ('LS09', 'g', 'gnu-ld', 'SIZEOF_HEADERS', ['Builtin Functions'], 3, None),  # builtin
+    ('LS10', 'g', 'gnu-ld', 'REGION_ALIAS', ['memory regions', 'REGION_ALIAS'], 2, None),  # region alias
+    ('LS11', 'g', 'gnu-ld', 'SORT_BY_INIT_PRIORITY', ['Input Section Wildcard Patterns'], 3, None),  # init_array order
+    ('LS12', 'g', 'gnu-ld', '/DISCARD/', ['Output Section Discarding'], 2, None),  # discard
+    ('LS13', 'g', 'gnu-ld', 'NOLOAD', ['Output Section Type'], 3, None),  # NOLOAD
+    ('LS14', 'g', 'lld', 'OVERLAY', ['linker_script'], 2, None),  # lld overlay support
+    ('LS15', 'g', 'lld', '--why-extract', ['ld.lld', 'ReleaseNotes', 'lld'], 2, None),  # lld option
+    ('LS16', 'f', 'man1', 'ld.lld', ['ld.lld'], 1, None),  # man ld.lld
+    ('LS17', 'g', '!', '--no-check-sections', ['ld.lld', 'Options'], 2, None),  # overlap check off
+    ('LS18', 'g', '!', '--thinlto-jobs', ['ld.lld', 'ThinLTO'], 2, None),  # ThinLTO parallelism
+    ('LS19', 'g', 'ld', 'INSERT AFTER', ['Other Linker Script Commands'], 5, ('defect', 'search', ":DocsGrep ld says 'ld is not downloaded yet' - the root keys ld/as do not resolve to gnu-ld/gnu-as (M._set_scopes)")),  # :DocsGrep with the root key
+    ('LS20', 's', 'gnu-ld', '--gc-sections', ['--gc-sections '], 1, None),  # option symbol
+    ('LS22', 'g', '!', '--lto-O', ['ld.lld', 'LTO'], 2, None),  # lld LTO opt level
+    ('SV01', 'g', 'gnu-ld', 'VERSION Command', ['VERSION Command'], 2, None),  # version node syntax
+    ('SV02', 'g', 'gnu-ld', '--version-script', ['Command-line Options', 'VERSION Command'], 2, None),  # option
+    ('SV03', 's', 'gnu-as', '.symver', ['.symver '], 1, None),  # .symver directive
+    ('SV04', 'g', 'maskray-linker', 'local: *', ['symbol versioning'], 2, None),  # local catch-all
+    ('SV05', 'g', 'gcc-manual', 'visibility ("hidden")', ['Attributes'], 2, None),  # visibility attribute
+    ('SV06', 's', 'gcc-manual', '-fvisibility', ['-fvisibility'], 1, None),  # option
+    ('SV07', 'g', 'gnu-binutils', '--dynamic', ['nm'], 2, None),  # nm -D
+    ('SV08', 'g', 'gnu-binutils', '--version-info', ['readelf'], 2, None),  # readelf -V
+    ('SV09', 'g', '!', 'STV_PROTECTED', ['protected visibility', 'elf(5)', 'elf.5'], 2, None),  # protected visibility
+    ('SV10', 'g', '!', '-soname', ['ld.bfd(1)'], 3, None),  # soname
+    ('SV11', 's', 'gnu-ld', '--version-script', ['--version-script'], 1, ('defect', 'build', "gnu-ld symbols.tsv drops 45 of 52 '--opt=ARG' LD Index entries (--version-script, --defsym, --entry, --dynamic-list, --build-id...)")),  # option symbol
+    ('SV12', 'f', 'man1', 'nm', ['nm'], 1, None),  # man nm
+    ('SV13', 'g', 'maskray-linker', 'non-default version', ['symbol versioning'], 2, None),  # foo@v1 vs foo@@v2
+    ('AS01', 'g', 'gnu-as', '.cfi_rel_offset', ['CFI directives'], 2, None),  # CFI
+    ('AS02', 'g', 'gnu-as', '.cfi_adjust_cfa_offset', ['CFI directives'], 2, None),  # CFI
+    ('AS03', 's', 'gnu-as', '.macro', ['.macro '], 1, None),  # macro directive
+    ('AS04', 'g', 'gnu-as', 'vararg', ['.macro'], 2, None),  # macro varargs
+    ('AS05', 's', 'gnu-as', '.rept', ['.rept '], 1, None),  # rept
+    ('AS06', 's', 'gnu-as', '.irp', ['.irp '], 1, None),  # irp
+    ('AS07', 'g', 'gnu-as', '.loc fileno', ['.loc'], 2, None),  # line info
+    ('AS08', 'g', 'gnu-as', '@progbits', ['.section'], 2, None),  # section type
+    ('AS09', 'g', 'gcc-manual', 'asm goto', ['Extended Asm', 'Goto Labels'], 3, None),  # asm goto
+    ('AS10', 'f', 'gcc-manual', 'machine constraints', ['Constraints for Particular Machines'], 1, None),  # x86 constraint letters
+    ('AS11', 'g', 'gcc-manual', 'Clobbers and Scratch Registers', ['Clobbers and Scratch Registers'], 2, None),  # clobbers
+    ('AS12', 'g', 'gcc-manual', '%l', ['Goto Labels', 'Extended Asm'], 2, None),  # label operand
+    ('AS13', 'f', 'gnu-as', 'i386 syntax', ['i386'], 1, None),  # AT&T syntax page
+    ('AS14', 's', 'gnu-as', '.p2align', ['.p2align'], 1, None),  # alignment
+
+]
+R2_COL = _tc.Collector(R2)
+R2_PROJECTS = [
+    ("EL", "ELF loader: ehdr/shdr/phdr, every SHT_/PT_/DT_/R_X86_64_ name, Verdef/Verneed/versym (built, run, == readelf)"),
+    ("DW", "DWARF 5 .debug_line state machine + .eh_frame CIE/FDE DW_CFA decoder (built, run, == llvm-dwarfdump)"),
+    ("TL", "TLS models: GD/LD/IE/LE relocations, __tls_get_addr, -ftls-model, tls_model"),
+    ("LS", "linker script with every command, GNU ld + ld.lld (OVERLAY, INSERT, --why-extract, --threads, ThinLTO)"),
+    ("SV", "versioned shared library: version script, .symver, visibility, VERSION command"),
+    ("AS", "inline asm (constraints, clobbers, asm goto) + gas (.cfi_*, .macro/.irp, .rept, .loc, .section)"),
+]
+for _p, _doc in R2_PROJECTS:
+    _cls = type("R2Lookups" + _p, (unittest.TestCase,), {"__doc__": _doc})
+    _tc.install(_cls, R2_COL, [r for r in R2 if r[0].startswith(_p)])
+    globals()["R2Lookups" + _p] = _cls
+del _cls
+
 
 if __name__ == "__main__":
     unittest.main()

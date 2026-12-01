@@ -1,6 +1,6 @@
 -- Proves the search finds every documented name.
 --
---   nvim --headless -l Resources/tools/docs_grep_audit.lua [set ...]
+--   nvim --headless -l Resources/tools/docs_grep_audit.lua [set | set@version ...]
 --
 -- For each built site on disk (or the ones named), every row of its symbol
 -- index (the project's own objects.inv: every function, class, method, macro,
@@ -20,8 +20,18 @@ local docs = require("config.docs")
 -- NVIM_DOCS_DATA / NVIM_DOCS_FROZEN override the library (staged copies, tests).
 local data_root = (vim.env.NVIM_DOCS_DATA and vim.env.NVIM_DOCS_DATA ~= "") and vim.fs.normalize(vim.env.NVIM_DOCS_DATA)
 	or (vim.fn.stdpath("data") .. "/docs")
-local want = {}
-for _, a in ipairs(arg or {}) do want[a] = true end
+-- a set name audits every version on disk; "linux@v7.2" one version only
+local want, want_ver = {}, {}
+for _, a in ipairs(arg or {}) do
+	local p, v = a:match("^([^@]+)@(.+)$")
+	if p then
+		want[p] = true
+		want_ver[p] = want_ver[p] or {}
+		want_ver[p][v] = true
+	else
+		want[a] = true
+	end
+end
 
 local function sh(cmd)
 	return vim.fn.system({ "sh", "-c", cmd })
@@ -212,7 +222,7 @@ for prov, pt in vim.fs.dir(data_root) do
 			-- every symbol index of the version: the built site's, the
 			-- generated API reference's (api/), a clone's own (wdkddi)
 			local vdir = data_root .. "/" .. prov .. "/" .. ver
-			if vt == "directory" then
+			if vt == "directory" and (not want_ver[prov] or want_ver[prov][ver]) then
 				for _, sub in ipairs({ "site", "api", "" }) do
 					local dir = sub == "" and vdir or (vdir .. "/" .. sub)
 					if vim.fn.filereadable(dir .. "/symbols.tsv") == 1 then
@@ -295,6 +305,13 @@ local function audit_frozen(set, symf)
 		-- A one- or two-character member (MemLeak.b, option -a) is not a
 		-- meaningful text search; its anchor landing in the page is the proof.
 		if page(r):find(short, 1, true) or (#short <= 2 and r.line > 1) then
+			inpage[r] = true
+		end
+		-- A name expanded from a pattern the page writes (NASM's JNE from the
+		-- `Jcc` family row): its kind names the family, e.g. "nasm:insn-cc(Jcc)",
+		-- and the page must contain that family name instead.
+		local fam = not inpage[r] and r.kind and r.kind:match("%-cc%((.-)%)$")
+		if fam and page(r):find(fam:lower(), 1, true) then
 			inpage[r] = true
 		end
 	end

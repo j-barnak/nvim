@@ -107,9 +107,18 @@ return function(H, A)
 		local ready = H.page_ready(seq)
 		local t0 = hr()
 		local ok, err = pcall(fn)
+		-- a provider that declines to build / fetch says so in an INFO note
+		local function declined()
+			for i = nn + 1, #R.notes do
+				local m = R.notes[i].msg
+				if m:find("not built yet", 1, true) or m:find("without asking", 1, true) or m:find("not downloaded", 1, true) then
+					return m
+				end
+			end
+		end
 		local function changed()
 			return #R.captures > nc or ready() or #R.blocked > nb or #R.src_opens > ns
-				or (#R.notes > nn and R.notes[#R.notes].level >= vim.log.levels.WARN)
+				or (#R.notes > nn and R.notes[#R.notes].level >= vim.log.levels.WARN) or declined() ~= nil
 		end
 		local timed_out = false
 		if ok and not changed() then
@@ -121,6 +130,7 @@ return function(H, A)
 		local out = { err = (not ok) and tostring(err) or nil, notes = {}, ms = ms, timed_out = timed_out }
 		for i = nn + 1, #R.notes do out.notes[#out.notes + 1] = R.notes[i].msg end
 		if #R.blocked > nb then out.blocked = R.blocked[#R.blocked].why end
+		if not out.blocked and declined() then out.blocked = "declined: " .. declined():sub(1, 120) end
 		if #R.src_opens > ns then out.src = R.src_opens[#R.src_opens] end
 		if ready() then out.page = true end
 		if #R.captures > nc then out.capture = R.captures[#R.captures] end

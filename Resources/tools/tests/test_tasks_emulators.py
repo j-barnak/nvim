@@ -165,10 +165,12 @@ L = [
      "dom0less.pandoc / overlay.txt / console.txt mention the phrase"),
     # ── Xen: hypercalls, event channels, grant tables (Source API) ──────────
     ("xen", "grep", "xen", "HYPERVISOR_event_channel_op", ["api/event_channel.h"], 1, r"HYPERVISOR_event_channel_op", None),
-    ("xen", "grep", "xen", "EVTCHNOP_alloc_unbound", ["api/event_channel.h"], 1, r"EVTCHNOP_alloc_unbound", None),
+    # (the generated api/ row of a bare #define - "#define EVTCHNOP_alloc_unbound 6",
+    # no doc comment - follows the hand-written sentence that names it, by design)
+    ("xen", "grep", "xen", "EVTCHNOP_alloc_unbound", ["api/event_channel.h"], 2, r"EVTCHNOP_alloc_unbound", None),
     ("xen", "grep", "xen", "evtchn_alloc_unbound", ["api/event_channel.h"], 1, r"evtchn_alloc_unbound", None),
     ("xen", "grep", "xen", "GNTTABOP_setup_table", ["api/grant_table.h"], 1, r"GNTTABOP_setup_table", None),
-    ("xen", "grep", "xen", "__HYPERVISOR_xen_version", ["api/xen.h"], 1, r"__HYPERVISOR_xen_version", None),
+    ("xen", "grep", "xen", "__HYPERVISOR_xen_version", ["api/xen.h"], 2, r"__HYPERVISOR_xen_version", None),
     ("xen", "grep", "xen", "XENVER_version", ["api/version.h"], 1, r"XENVER_version", None),
     ("xen", "grep", "xen", "hypercall_page", ["hypercall-abi.rst"], 2, r"hypercall_page", None),
     ("xen", "sym", "xen", "evtchn_send", ["evtchn_send"], 1, r"evtchn_send", None),
@@ -260,6 +262,9 @@ fz.fzf_live = function() end
 local d = require("config.docs")
 local req = vim.json.decode(table.concat(vim.fn.readfile(arg[1]), "\n"))
 local function fzf_filter(lines, q, o)
+  -- (symbol / file rows: the list pickers' own ranking, docs_grep_fmt.rank_list)
+  local ranked = d._rank_rows and d._rank_rows(lines, q)
+  if ranked then return ranked end
   local args = { "fzf", "--filter", q }
   local fo = (o and o.fzf_opts) or {}
   for _, k in ipairs({ "--delimiter", "--with-nth", "--nth", "--tiebreak", "--scheme" }) do

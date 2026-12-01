@@ -34,6 +34,18 @@ import oracle_common as C  # noqa: E402
 
 DEPS = ("oracle_common.py", "oracle_run.py")
 
+# Round 3 verifies the focus entries only (ROUND3_PLAN.md); the other
+# projects' oracle tests run with ORACLE_ALL=1.
+FOCUS = {
+    "libbpf", "ebpf", "bpftrace", "bcc",
+    "aflpp", "libafl", "kafl", "libnyx", "nyx", "syzkaller", "unicornafl", "libnyx_readme", "nyx_packer",
+    "qemuafl", "qemu_nyx",
+    "qemu_libafl_bridge", "coresight_trace", "grammar_mutator", "kvm_nyx",
+    "frida", "miasm", "triton", "angr", "capstone", "unicorn", "lief", "pwntools", "dynamorio",
+    "ghidra_11_3_2", "ghidra_11_4_3", "ghidra_12_0_4", "ghidra_12_1_4", "ghidra_12_2",
+    "clang", "lld", "llvm", "lldb", "elf", "dwarf", "psabi", "tls", "nasm", "gdb",
+}
+
 
 def _module(project):
     for f in os.listdir(ORACLE):
@@ -89,6 +101,8 @@ def make_tests(project, min_counts=()):
         return cache["rows"]
 
     def guard(self):
+        if project not in FOCUS and not os.environ.get("ORACLE_ALL"):
+            self.skipTest("%s: not a round-3 focus entry (ORACLE_ALL=1 runs it)" % project)
         if "docs" not in cache:
             cache["docs"] = have_docs()
         if not cache["docs"]:

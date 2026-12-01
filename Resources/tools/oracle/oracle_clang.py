@@ -131,10 +131,19 @@ def _vis(stmt, lets):
     return "ClangOption"
 
 
+# ClangOptionDocs.td: IgnoreFlags = ["HelpHidden", "Unsupported", "Ignored"]
+# (IgnoredGCCCompat / InternalDriverOpt / InternalDebugOpt carry HelpHidden)
+HIDE = re.compile(r"HelpHidden|Unsupported|\bIgnored\b|IgnoredGCCCompat|InternalDriverOpt|InternalDebugOpt")
+HIDDEN_GROUPS = set()
+
+
 def _hidden(stmt, lets):
-    if "HelpHidden" in stmt:
+    if HIDE.search(stmt):
         return True
-    return any(re.search(r"Flags\s*=\s*\[[^\]]*HelpHidden", l) for l in lets)
+    g = re.search(r"\bGroup<(\w+)>", stmt)
+    if g and g.group(1) in HIDDEN_GROUPS:
+        return True
+    return any(re.search(r"Flags\s*=\s*\[[^\]]*(HelpHidden|Unsupported|Ignored)", l) for l in lets)
 
 
 def extract(tree):
@@ -143,7 +152,12 @@ def extract(tree):
     if not os.path.exists(od):
         od = os.path.join(tree, "clang", "include", "clang", "Driver", "Options.td")
     rel = os.path.relpath(od, tree)
-    for stmt, lets, line in _records(open(od, errors="replace").read()):
+    recs_td = _records(open(od, errors="replace").read())
+    for stmt, lets, line in recs_td:
+        gm = re.match(r"def\s+(\w+)\s*:\s*OptionGroup\b", stmt)
+        if gm and HIDE.search(stmt):
+            HIDDEN_GROUPS.add(gm.group(1))
+    for stmt, lets, line in recs_td:
         m = re.match(r"(?:let [^;{]*?in\s+)?def\s+(\w+)\s*:\s*(Flag|Joined|Separate|JoinedOrSeparate|CommaJoined|"
                      r"JoinedAndSeparate|MultiArg|KeyPathAndMacro)\w*\s*<\s*\[([^\]]*)\]\s*,\s*\"([^\"]+)\"", stmt, re.S)
         if m:
@@ -154,19 +168,36 @@ def extract(tree):
             driver = any(v in vis for v in DRIVER_VIS)
             if nm not in seen:
                 seen.add(nm)
+                al = re.search(r"\bAlias<(\w+)>", stmt)
                 rows.append({"name": nm, "kind": "option", "where": "%s:%d" % (rel, line),
-                             "visible": driver and not _hidden(stmt, lets)})
+                             "visible": driver and not _hidden(stmt, lets), "rec": m.group(1),
+                             "alias": al.group(1) if al else None})
             continue
         m = re.match(r"defm\s+(\w+)\s*:\s*(\w+)\s*<\s*\"([^\"]+)\"", stmt)
         if m and m.group(2) in MULTI:
             pos, neg = MULTI[m.group(2)]
             hidden = _hidden(stmt, lets)
+            vis = {pos: True, neg: True}
+            if m.group(2).startswith("Bool"):
+                # Bool*Option: each side is driver-visible only when its
+                # PosFlag/NegFlag (or BothFlags) lists ClangOption/CLOption
+                both = re.search(r"BothFlags<\s*\[[^\]]*\]\s*,\s*\[([^\]]*)\]", stmt)
+                bv = bool(both and re.search(r"ClangOption|CLOption", both.group(1)))
+                for side, key in ((pos, "Pos"), (neg, "Neg")):
+                    f = re.search(r"%sFlag<\s*\w+\s*,\s*\[[^\]]*\]\s*(?:,\s*\[([^\]]*)\])?" % key, stmt)
+                    vis[side] = bv or bool(f and f.group(1) and re.search(r"ClangOption|CLOption", f.group(1)))
             for p in (pos, neg):
                 nm = "-" + p + m.group(3)
                 if nm not in seen:
                     seen.add(nm)
                     rows.append({"name": nm, "kind": "option", "where": "%s:%d" % (rel, line),
-                                 "visible": not hidden})
+                                 "visible": vis[p] and not hidden})
+    # an alias is documented with (and hidden like) the option it aliases
+    recs = {r["rec"]: r for r in rows if r.get("rec")}
+    for r in rows:
+        t = recs.get(r.get("alias") or "")
+        if t is not None and not t["visible"]:
+            r["visible"] = False
     at = os.path.join(tree, "clang", "include", "clang", "Basic", "Attr.td")
     for stmt, lets, line in _records(open(at, errors="replace").read()):
         m = re.match(r"def\s+(\w+)\s*:\s*(\w*Attr)\b", stmt)
@@ -177,8 +208,12 @@ def extract(tree):
             continue
         doc = re.search(r"let Documentation\s*=\s*\[(.*?)\]", stmt, re.S)
         documented = bool(doc) and "Undocumented" not in doc.group(1)
-        for s in re.findall(r'"([A-Za-z_]\w*)"', sp.group(1)):
-            if s in ("gnu", "clang", "msvc", "omp", "riscv", "_Clang") or s in seen:
+        names = []
+        for sm in re.finditer(r'\w+<\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?', sp.group(1)):
+            # CXX11<"ns", "name">: the second string is the name, the first its namespace
+            names.append(sm.group(2) if sm.group(2) is not None else sm.group(1))
+        for s in names:
+            if not re.match(r"^[A-Za-z_]\w*$", s) or s in seen:
                 continue
             seen.add(s)
             rows.append({"name": s, "kind": "attribute", "where": "clang/include/clang/Basic/Attr.td:%d (%s)" % (line, m.group(1)),

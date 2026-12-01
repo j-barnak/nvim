@@ -27,7 +27,7 @@ def tree():
 
 
 def version():
-    return "felixcloutier.com/x86 index (fetched %s)" % __import__("time").strftime(
+    return "felixcloutier x86 index fetched %s" % __import__("time").strftime(
         "%Y-%m-%d", __import__("time").localtime(os.path.getmtime(os.path.join(tree(), "index.html"))))
 
 

@@ -152,6 +152,10 @@ def markdown_words(md):
     """The same word stream for markdown: link destinations dropped (a URL is
     not page text), everything else kept."""
     md = re.sub(r"\]\((?:[^()\s]|\([^()]*\))*\)", "]", md)
+    # A callout marker stands for the label the page shows (ruling 3: a
+    # "Note" admonition becomes `> [!NOTE]`), so it counts as that word.
+    md = re.sub(r"\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]",
+                lambda m: m.group(1).capitalize(), md)
     return re.findall(r"[^\W_]+", md, re.UNICODE)
 
 

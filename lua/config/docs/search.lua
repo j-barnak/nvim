@@ -30,8 +30,16 @@ function S.setup(M, E)
 		windriver = "kmdf wdm driver", sel4 = "camkes microkernel",
 		manpages = "man man1 man2 man3 man4 man5 man6 man7 man8 syscall syscalls library posix",
 		qemu = "emulator virtualization", xen = "hypervisor", bochs = "emulator",
+		-- (fuzz: every fuzzer entry, the companion repos and the Books menu,
+		-- which holds the fuzzing books)
+		aflpp = "fuzz fuzzer fuzzing", ["aflpp-repos"] = "fuzz fuzzer fuzzing qemuafl libnyx unicornafl",
+		libafl = "fuzz fuzzer fuzzing", syzkaller = "fuzz fuzzer fuzzing kernel",
+		kafl = "fuzz fuzzer fuzzing", nyx = "fuzz fuzzer fuzzing snapshot", wtf = "fuzz fuzzer fuzzing snapshot",
+		books = "fuzzing",
 	}
-	M._docs_winopts = { preview = { layout = "horizontal", horizontal = "right:50%" } }
+	-- (no wrap in the preview: a page hard-wrapped at 80 columns, wrapped
+	-- again in a narrower pane, was unreadable)
+	M._docs_winopts = { preview = { layout = "horizontal", horizontal = "right:50%", wrap = false } }
 
 	-- ── every docs picker's matching (docs_fzf_exec in docs.lua delegates here)
 
@@ -66,7 +74,8 @@ function S.setup(M, E)
 		-- Enter opened it (M._picker_link); a picker opened fresh (:Docs,
 		-- :DocsGrep, ...) has none and goes to the :Docs root instead. The
 		-- caller's own ctrl-g (the old "to the root" binding) is replaced.
-		M._stack_actions(opts.actions, opts.root)
+		M._stack_actions(opts.actions, opts.root, opts.back, opts.leaf)
+		opts.back, opts.leaf = nil, nil
 		if not opts.root then
 			opts.fzf_opts = opts.fzf_opts or {}
 			if opts.fzf_opts["--header"] == nil then
@@ -82,6 +91,7 @@ function S.setup(M, E)
 		-- versions keeps its own (newest-first) order instead of shortest-first,
 		-- or `0.1` would put 0.1.0 above 0.16.1.
 		opts.fzf_opts = M._list_fzf_opts(entries, opts.fzf_opts)
+		M._fit_prompt(opts)
 		opts.winopts = vim.tbl_deep_extend("keep", opts.winopts or {}, M._docs_winopts)
 		entries = M._typo_rows(entries, opts)
 		return fzf().fzf_exec(entries, opts)
@@ -122,13 +132,20 @@ function S.setup(M, E)
 	end
 	-- Make `actions` one level of the stack (the live pickers, which do not
 	-- go through docs_fzf_exec, call it on their own actions). Returns them.
-	M._stack_actions = function(actions, is_root)
+	-- `back`: the picker's own ctrl-g (the TOC closes onto its page); `leaf`:
+	-- its actions open no picker, so it is nobody's parent.
+	M._stack_actions = function(actions, is_root, back, leaf)
 		local rec = { root = is_root and true or nil }
-		rec.parent = not rec.root and M._take_parent() or nil
+		rec.parent = not rec.root and not back and M._take_parent() or nil
 		actions["ctrl-g"] = nil
-		M._picker_link(rec, actions)
+		if not leaf then
+			M._picker_link(rec, actions)
+		end
 		actions["ctrl-g"] = function()
 			M._parent_cand = nil
+			if back then
+				return back()
+			end
 			local p = rec.parent
 			if p and p.snap and M._resume(p.snap) then
 				return
@@ -164,6 +181,81 @@ function S.setup(M, E)
 	end
 	M._strip_typo = function(row)
 		return type(row) == "string" and M._typo_back[row] or row
+	end
+	-- How a generated API page (api/*.md) presents the entry at `lnum`:
+	-- 0 documented (prose before the next heading) or defined (a body: a
+	-- struct's fields, a macro's expansion), 2 a bare declaration (a
+	-- prototype, "struct file_operations;"), 1 anything else.
+	local api_lines = {}
+	M._api_entry_rank = function(path, lnum)
+		local lines = api_lines[path]
+		if not lines then
+			local ok, l = pcall(vim.fn.readfile, path)
+			lines = ok and l or {}
+			api_lines[path] = lines
+		end
+		local h = lines[lnum or 0]
+		if not (h and h:match("^%s*#+%s")) then
+			return 1
+		end
+		local inside, code, codeline = false, 0, nil
+		for i = lnum + 1, math.min(#lines, lnum + 400) do
+			local l = lines[i]
+			if l:match("^%s*```") or l:match("^%s*~~~") then
+				inside = not inside
+			elseif inside then
+				code = code + 1
+				codeline = codeline or l
+			elseif l:match("^%s*#+%s") then
+				break
+			elseif l:match("%S") and not l:match("^%s*%[source%]%(") then
+				return 0
+			end
+		end
+		if code > 1 or (codeline and not codeline:match(";%s*$")) then
+			return 0
+		end
+		return 2
+	end
+	-- A file a docs tree carries that is not a page to read: a version
+	-- stamp, a linker map, a licence, a dotfile, test output, data.
+	local DOC_EXT = { md = true, markdown = true, rst = true, txt = true, adoc = true, asciidoc = true, html = true,
+		htm = true, texi = true, texinfo = true, pod = true, org = true, tex = true, ["1"] = true, ["2"] = true,
+		["3"] = true, ["4"] = true, ["5"] = true, ["6"] = true, ["7"] = true, ["8"] = true, ["9"] = true, man = true,
+		mdx = true, ipynb = true, dox = true, h = true, hpp = true, inc = true }
+	local DOC_NAMES = { README = true, INSTALL = true, NEWS = true, CHANGES = true, CHANGELOG = true, ChangeLog = true,
+		TODO = true, FAQ = true, HACKING = true, CONTRIBUTING = true, USAGE = true, AUTHORS = false }
+	M._non_doc_file = function(base, path)
+		if base:sub(1, 1) == "." or path:find("/test/output/", 1, true) or path:find("/tests?/.*/outputs?/") then
+			return true
+		end
+		local stem, ext = base:match("^(.-)%.([%w]+)$")
+		if not ext then
+			return not DOC_NAMES[base] -- QEMUAFL_VERSION, LICENSE, NOTICE, Makefile
+		end
+		if stem:match("^[Rr][Ee][Aa][Dd][Mm][Ee]") then
+			return false
+		end
+		return not DOC_EXT[ext:lower()]
+	end
+	-- A long prompt ("Docs files (libafl 0.16.1 + libafl-api, +source)> ")
+	-- pushed fzf's match counter out of the input line: the prompt is cut to
+	-- 32 columns and the counter kept at the line's right end; and a long
+	-- row is not scrolled sideways to its match (that hid the file name at
+	-- the row's start).
+	M._fit_prompt = function(opts)
+		local p = opts.prompt
+		if type(p) == "string" and vim.fn.strdisplaywidth(p) > 32 then
+			opts.prompt = vim.fn.strcharpart(p, 0, 29) .. "\u{2026}> "
+		end
+		opts.fzf_opts = opts.fzf_opts or {}
+		if opts.fzf_opts["--info"] == nil then
+			opts.fzf_opts["--info"] = "inline-right"
+		end
+		if opts.fzf_opts["--no-hscroll"] == nil and opts.fzf_opts["--with-nth"] then
+			opts.fzf_opts["--no-hscroll"] = true
+		end
+		return opts
 	end
 	M._typo_rows = function(entries, opts)
 		if type(entries) ~= "table" then
@@ -293,7 +385,7 @@ function S.setup(M, E)
 		-- that are not text, plus ripgrep's own notion of "source code" types,
 		-- cannot hide a document it has never heard of.
 		local GREP_SKIP_GLOBS = {
-			"!**/.git/**", "!**/.stamps/**", "!**/.convcache/**", "!*.anc", "!*.tsv", "!tags.txt",
+			"!**/.git/**", "!**/.stamps/**", "!**/.convcache/**", "!*.anc", "!*.tsv", "!tags.txt", "!.srctags*", "!tags",
 			"!source.txt", "!*.inv", "!*.complete",
 			-- build staging (ghidra/.../api.new.2650896): never searched or listed
 			"!**/*.new/**", "!**/*.new.*/**", "!**/*.tmp/**", "!**/.stage*/**",
@@ -598,6 +690,11 @@ function S.setup(M, E)
 				local slug = scope:sub(5)
 				local pages, set = fly_pages(slug)
 				table.insert(pages, 1, M._fly_dir .. "/" .. slug .. ".txt")
+				-- (pydoc: the names of every module, rendered or not)
+				local nsym = slug == "pydoc" and M._pydoc_names_index and M._pydoc_names_index()
+				if nsym then
+					table.insert(pages, 2, nsym)
+				end
 				return pages, set
 			end
 			if scope then
@@ -832,8 +929,11 @@ function S.setup(M, E)
 					-- A DocBook / HTML source closes and opens elements there:
 					-- "with <emphasis>x</emphasis> and".
 					-- (":ref:`offsets<offset>` will": the target with no space before it.)
-					out[#out + 1] = "(?:<[^>\\n]*>`_{0,2})?(?:</[a-zA-Z][\\w:.-]*>)*[*_`]*(?:\\]\\([^)\\n]*\\))?[*_`]*" .. ws
+					local sp = "(?:<[^>\\n]*>`_{0,2})?(?:</[a-zA-Z][\\w:.-]*>)*[*_`]*(?:\\]\\([^)\\n]*\\))?[*_`]*" .. ws
 						.. "(?:<[^>\\n]*>`_{0,2}" .. ws .. ")?(?::[a-z][\\w:+-]*:)?[*_`\\[]*(?:<[a-zA-Z][^>\\n]*>)*"
+					-- two plain words also match joined ("work queue" finds
+					-- "workqueue", "page cache" "pagecache" or "page-cache")
+					out[#out + 1] = q:match("^%a%a+ %a%a+$") and ("(?:" .. sp .. "|[-_]?)") or sp
 					multiline = true
 				elseif c == "-" and chars[i + 1] == "-" and i == 1 and chars[i + 2] and chars[i + 2]:match("^[%w_]$") then
 					-- a long option: QEMU (and others) accept and document both
@@ -868,6 +968,27 @@ function S.setup(M, E)
 					-- are word-boundary assertions in ripgrep's regex, so an
 					-- escaped `vector<int>` could never match.
 					out[#out + 1] = "\\\\?" .. c
+				elseif c == "." and i > 1 and i < #chars and chars[i - 1]:match("^[%w_]$") and chars[i + 1]:match("^[%w_]$") then
+					-- a dotted name also as a path of another language: ELF.got, ELF::got
+					out[#out + 1] = "(?:\\\\?\\.|::)"
+				elseif c == "(" and i == #chars and i > 1 and chars[i - 1]:match("^[%w_]$") then
+					-- "printf(" ends a function's name: also the name alone, as a
+					-- reference heads its entry ("### printf")
+					out[#out + 1] = "(?:\\\\?\\(\\[?|\\b)"
+				elseif c == "_" and chars[i + 1] == "_" and (i == 1 or not chars[i - 1]:match("^[%w_]$")) and chars[i + 2]
+					and (chars[i + 2] == "?" or chars[i + 2]:match("^%w$")) then
+					-- NASM's __?NASM_VER?__ is also spelled __NASM_VER__ (the manual
+					-- says so once): either spelling finds the other
+					out[#out + 1] = "\\\\?\\_\\\\?\\_\\??"
+					i = i + (chars[i + 2] == "?" and 2 or 1)
+				elseif c == "?" and chars[i + 1] == "_" and chars[i + 2] == "_" and i > 1 and chars[i - 1]:match("^[%w_]$")
+					and not (chars[i + 3] and chars[i + 3]:match("^[%w_]$")) then
+					out[#out + 1] = "\\??\\\\?\\_\\\\?\\_"
+					i = i + 2
+				elseif c == "_" and chars[i + 1] == "_" and i > 1 and chars[i - 1]:match("^%w$")
+					and not (chars[i + 2] and chars[i + 2]:match("^[%w_]$")) then
+					out[#out + 1] = "\\??\\\\?\\_\\\\?\\_"
+					i = i + 1
 				elseif c:match("^[_%*%[%]#|~`!%$%^=%+%.%(%){}&]$") then
 					-- Punctuation pandoc may have escaped; all of it is also regex
 					-- syntax, so it is escaped for the pattern either way.
@@ -1100,6 +1221,49 @@ function S.setup(M, E)
 			-- (typographic quotes shown plain, so they can be typed; the title
 			-- field keeps the page's own)
 			disp = M._typo_plain(disp)
+			-- A title that opens with a quoted name ("'virt' generic virtual
+			-- platform"): the name unquoted, so it starts the row the way the
+			-- name typed matches best (fzf scores a match at a word start after
+			-- a quote below one after a space: "AMD Versal Virt" won "arm virt")
+			disp = disp:gsub("^['\"`]([%w_.:-]+)['\"`]", "%1", 1)
+			-- A directory's README is named by its directory ("qemu_mode/README.md
+			-- High-performance ..."), so typing the directory finds it first;
+			-- a file that is no document (QEMUAFL_VERSION, frida.map, LICENSE,
+			-- .gitignore, test output) is marked and listed after the pages
+			-- whose name starts the same (fzf ranks a match at the row's start
+			-- first)
+			do
+				local p = info.path or ""
+				local base = p:match("([^/]+)$") or ""
+				local parent = p:match("([^/]+)/[^/]+$")
+				local filerow = disp:find("  [", 1, true) ~= nil -- (a :DocsFile row, not a symbol's name)
+				if not filerow then
+					-- (symbol rows keep their name as it is)
+				elseif p:sub(1, #data_root + 1) == data_root .. "/" and p:sub(#data_root + 2):match("^[^/]+/[^/]+/api/")
+					and not disp:match("^API: ") then
+					-- a generated API page ("API: monitor/hmp.h"): after the guides
+					-- whose title starts the same ("QEMU Monitor" for monitor)
+					disp = "API: " .. disp
+				elseif parent and (base:match("^[Rr][Ee][Aa][Dd][Mm][Ee]") or base:match("^index%.")) and disp:sub(1, #base) == base then
+					disp = parent .. "/" .. disp
+				elseif kind == "f" and M._non_doc_file(base, p) and disp:sub(1, #base) == base then
+					disp = "\u{00b7} " .. disp
+				end
+			end
+			-- A page titled with its file's name in words ("TTY Buffer" for
+			-- tty_buffer.md) also shows the name as it is typed in code
+			do
+				local stem = (info.path or ""):match("([^/]+)%.[%w]+$")
+				local t0 = disp:match("^(.-)  %[") or info.title or ""
+				if stem and stem:find("[_-]") and t0 ~= "" and not t0:find(stem, 1, true)
+					and stem:gsub("[_-]", " "):lower() == vim.trim(t0):lower() then
+					local at = disp:find("  [", 1, true)
+					-- (after a space, dim: fzf scores a word start after a space
+					-- above one after "/", so it is not outranked by the path)
+					local tag = "  \27[90m" .. stem .. "\27[0m"
+					disp = at and (disp:sub(1, at - 1) .. tag .. disp:sub(at)) or (disp .. tag)
+				end
+			end
 			-- A title of three or more capitalised words also shows its initials
 			-- ("Interrupt Descriptor Table  ·IDT"): what people type for it.
 			local t = vim.trim((info.title or disp:match("^(.-)  ") or ""):match("([^/]+)$") or "")
@@ -1227,7 +1391,7 @@ function S.setup(M, E)
 					end
 					if info.fly and not info.path then
 						-- listed from its own index, never rendered: say what opening does
-						return entry_of(M._fly_placeholder(info), "")
+						return entry_of(info.lines or M._fly_placeholder(info), "")
 					end
 					if not info.path then
 						return {}
@@ -1365,6 +1529,18 @@ function S.setup(M, E)
 			return f
 		end
 
+		-- The library's page-title map (seconds to build the first time) is
+		-- needed only when a search reaches the web pages; an on-the-fly set
+		-- (its index, its rendered pages in .webcache/local: titles from
+		-- rendered.tsv) and pydoc's name index never do.
+		local function map_for(paths)
+			for _, p in ipairs(paths or {}) do
+				if not (p:find("/.flyidx/", 1, true) or p:find("/.webcache/local/", 1, true)) then
+					return write_grep_map()
+				end
+			end
+			return ""
+		end
 		local function grep_ctx(label, scoped, paths, code_docs, header)
 			-- Named by content under the cache dir (not tempname(): the shell
 			-- pipeline may outlive a headless nvim's temp dir), so the same scope
@@ -1395,7 +1571,7 @@ function S.setup(M, E)
 			local ctx = {
 				scope_map = scope_map,
 				frozen_root = frozen_root, data_root = data_root, fly_dir = M._fly_dir,
-				map = write_grep_map(), scope_shas = scope_file, label = label, scoped = scoped and true or false,
+				map = map_for(paths), scope_shas = scope_file, label = label, scoped = scoped and true or false,
 				regex = grep_state.regex, source = grep_state.source, versions = grep_state.versions,
 				translations = grep_state.translations,
 				paths = paths, rg_args = rg_base_args(code_docs),
@@ -1531,7 +1707,7 @@ function S.setup(M, E)
 					end)
 				end
 			end
-			fzf().fzf_live(grep_live_cmd(ctxfile), {
+			fzf().fzf_live(grep_live_cmd(ctxfile), M._fit_prompt({
 				prompt = "Docs grep (" .. (label or "all") .. ", " .. table.concat(flags, " ") .. ")> ",
 				query = o.query,
 				exec_empty_query = false,
@@ -1572,8 +1748,9 @@ function S.setup(M, E)
 					["ctrl-t"] = toggle("translations"),
 					["ctrl-s"] = toggle("source"),
 				}),
-			})
+			}))
 		end
+
 
 		-- :DocsFile / <leader>ff: the file-finder twin of docs_grep (what <leader>ff
 		-- is to <leader>fg). Same scope rules, same previewer, same open path, but
@@ -2076,6 +2253,93 @@ function S.setup(M, E)
 		-- lists, and a stale cache is shown at once while a headless nvim
 		-- rebuilds it in the background.
 		local FILE_CACHE_DIR = vim.fn.stdpath("cache") .. "/docs-files"
+		-- :DocsSymbol <set> and :DocsFile: the list is a file of rows, and every
+		-- keystroke ranks it in docs_grep_fmt.py (list mode: rank_list, the one
+		-- rule the tests call too): a name equal to what was typed first, then
+		-- its short form (the last component, bash for bash(1), docker exec for
+		-- docker container exec), then names that start with it, then the rest,
+		-- the list's own order (shortest name first) breaking ties. fzf alone
+		-- could not: it ranks without knowing which row IS the name typed.
+		-- The rows a list picker shows for `query`, ranked as the picker ranks
+		-- them: kind "sym" (:DocsSymbol <set>, set nil = all) or "file"
+		-- (:DocsFile <set>). The one entry point for the tests and for
+		-- docs_verify_all.py; returns a list of rows (tab-separated fields).
+		-- rows already in hand (a harness's captured list) -> the list
+		-- pickers' ranking for `query`; nil when they are not symbol / file
+		-- rows (menus: fzf ranks those)
+		M._rank_rows = function(rows, query)
+			local tmp = vim.fn.tempname()
+			vim.fn.writefile(rows, tmp)
+			local res = vim.system({ "python3", "-I", "-W", "ignore", "-c",
+				"import sys; sys.path.insert(0, sys.argv[1]); import docs_grep_fmt as f; "
+				.. "rows = open(sys.argv[2], encoding='utf-8', errors='replace').read().split('\\n'); "
+				.. "rows = [r for r in rows if r]; r = f.rank_rows_auto(rows, sys.argv[3]); "
+				.. "sys.stdout.write('NOTLIST' if r is None else ''.join(x + '\\n' for x in r))",
+				vim.fs.dirname(GREP_FMT), tmp, query }, { text = true }):wait()
+			os.remove(tmp)
+			if (res.stdout or "") == "NOTLIST" then
+				return nil
+			end
+			return vim.split(res.stdout or "", "\n", { trimempty = true })
+		end
+		M._ranked_rows = function(kind, set, query)
+			local got
+			M._list_capture = function(file, k) got = { file = file, kind = k } end
+			local ok = pcall(function()
+				if kind == "sym" then
+					M.symbols(set)
+				else
+					docs_file(set and M._set_scope_arg(set) or nil, set == nil)
+				end
+			end)
+			M._list_capture = nil
+			if not (ok and got) then
+				return {}
+			end
+			local res = vim.system({ "python3", "-I", "-W", "ignore", GREP_FMT, "list", got.file, got.kind, query or "" },
+				{ text = true }):wait()
+			return vim.split(res.stdout or "", "\n", { trimempty = true })
+		end
+		M._list_live = function(entries, kind, opts)
+			local file = type(entries) == "string" and entries:match("^cat '(.*)'$")
+			if not file then
+				local rows = type(entries) == "table" and entries or {}
+				local key = vim.fn.sha256(#rows .. ";" .. table.concat(rows, "\n", 1, math.min(#rows, 50))
+					.. ";" .. table.concat(rows, "\n", math.max(1, #rows - 50), #rows))
+				file = FILE_CACHE_DIR .. "/list-" .. key:sub(1, 20) .. ".tsv"
+				if not vim.uv.fs_stat(file) then
+					vim.fn.mkdir(FILE_CACHE_DIR, "p")
+					pcall(vim.fn.writefile, rows, file .. ".tmp")
+					vim.uv.fs_rename(file .. ".tmp", file)
+				end
+			end
+			if M._list_capture then
+				return M._list_capture(file, kind, opts)
+			end
+			M._last_list = { file = file, kind = kind }
+			if #vim.api.nvim_list_uis() == 0 then
+				-- (headless, as the task harnesses run it: the plain list; they
+				-- rank it with docs_grep_fmt.rank_list themselves)
+				return docs_fzf_exec("cat " .. shq(file), opts)
+			end
+			local fo = opts.fzf_opts or {}
+			return fzf().fzf_live("python3 -I -W ignore " .. shq(GREP_FMT) .. " list " .. shq(file) .. " " .. kind
+				.. " <query> 2>/dev/null", M._fit_prompt({
+				prompt = opts.prompt,
+				query = opts.query,
+				exec_empty_query = true,
+				file_icons = false,
+				git_icons = false,
+				previewer = opts.previewer,
+				winopts = vim.tbl_deep_extend("keep", opts.winopts or {}, M._docs_winopts),
+				fzf_opts = {
+					["--no-multi"] = true, ["--ansi"] = true, ["--no-sort"] = true, ["--delimiter"] = "\t",
+					["--with-nth"] = kind == "sym" and "1,2" or (fo["--with-nth"] or "1"), ["--tabstop"] = "1",
+					["--header"] = fo["--header"] or "ctrl-g: back",
+				},
+				actions = M._stack_actions(opts.actions or {}),
+			}))
+		end
 		local function file_cache_stamp()
 			local parts = {}
 			local function st(p)
@@ -2109,7 +2373,7 @@ function S.setup(M, E)
 			end
 			st(data_root .. "/.webcache/rendered.tsv")
 			st(data_root .. "/.webcache/local/rendered.tsv")
-			return vim.fn.sha256("rows-v22;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v27;" .. table.concat(parts, ";"))
 		end
 		local function file_cache_paths()
 			return FILE_CACHE_DIR .. "/all-docs.tsv", FILE_CACHE_DIR .. "/all-source.tsv", FILE_CACHE_DIR .. "/stamp"
@@ -2178,12 +2442,24 @@ function S.setup(M, E)
 			-- (a row is "name<TAB>  (kind)  [set] page<TAB>hidden fields": field
 			-- 1 is the name (matched), 1-2 what is shown)
 			["--exact"] = true, ["--no-multi"] = true, ["--delimiter"] = "\t", ["--with-nth"] = "1,2",
-			["--nth"] = "1,2", ["--tiebreak"] = "begin,index", ["--tabstop"] = "1",
+			-- (ties: list order alone, shortest name first. "begin" put the
+			-- shallower path where the text merely starts earlier first:
+			-- libafl::inputs::BytesInputConverter's 70 members above
+			-- libafl::inputs::bytes::BytesInput)
+			["--nth"] = "1,2", ["--tiebreak"] = "index", ["--tabstop"] = "1",
 		}
 		M._SYMBOL_FZF = SYMBOL_FZF
 
 		docs_file = function(scope_arg, all, keep)
 			M.root_picker = M.root_picker or M.open
+			if type(scope_arg) == "string" and not scope_arg:find("[/:]") then
+				-- a set's name ("linux", "nasm"), as :DocsFile takes it, not a directory
+				local sc = M._set_scope_arg(scope_arg)
+				if not sc then
+					return M._unknown_set(scope_arg)
+				end
+				scope_arg = sc
+			end
 			if not keep then
 				file_state.source = false -- each new :DocsFile starts without source files
 			end
@@ -2209,7 +2485,7 @@ function S.setup(M, E)
 					return vim.notify("Docs: nothing to search (is Resources/docs present?)", vim.log.levels.WARN)
 				end
 				opts.prompt = "Docs files (all" .. (file_state.source and ", +source" or "") .. ")> "
-				return docs_fzf_exec("cat " .. shq(file_cache(file_state.source)), opts)
+				return M._list_live("cat " .. shq(file_cache(file_state.source)), "file", opts)
 			end
 			local scopes = type(scope) == "table" and scope or { scope }
 			local lab = vim.fs.basename(scopes[1]:gsub("/site$", ""))
@@ -2217,13 +2493,13 @@ function S.setup(M, E)
 				.. (file_state.source and ", +source" or "") .. ")> "
 			local cachef, rows, label = M._scope_file_cache(scope, file_state.source)
 			if cachef then
-				return docs_fzf_exec("cat " .. shq(cachef), opts)
+				return M._list_live("cat " .. shq(cachef), "file", opts)
 			end
 			if #rows == 0 then
 				return vim.notify("Docs: nothing to list here", vim.log.levels.WARN)
 			end
 			opts.prompt = "Docs files (" .. (label or "all") .. (file_state.source and ", +source" or "") .. ")> "
-			docs_fzf_exec(rows, opts)
+			M._list_live(rows, "file", opts)
 		end
 		-- A big set (the kernel: 26,000 rows, 0.7 s to build) is cached on disk
 		-- per scope, keyed by the mtimes of what it lists (and prebuilt for the
@@ -2231,9 +2507,17 @@ function S.setup(M, E)
 		-- -> (cache file) when cached, else (nil, rows, label)
 		M._scope_file_cache = function(scope, source, build_only)
 			local scopes = type(scope) == "table" and scope or { scope }
-			local parts = { "scope-v15", tostring(source) }
+			local parts = { "scope-v20", tostring(source) }
 			for _, sc in ipairs(scopes) do
 				parts[#parts + 1] = sc
+				if sc:match("^fly:") then
+					-- an on-the-fly set: its index and the pages rendered from it
+					for _, f in ipairs({ M._fly_dir .. "/" .. sc:sub(5) .. ".tsv", data_root .. "/.webcache/rendered.tsv",
+						data_root .. "/.webcache/local/rendered.tsv" }) do
+						local st = vim.uv.fs_stat(f)
+						parts[#parts + 1] = st and (st.mtime.sec .. "." .. st.mtime.nsec .. "." .. st.size) or "-"
+					end
+				end
 				local vdir = sc:gsub("/site$", "")
 				for _, f in ipairs({ sc, sc .. "/index.tsv", sc .. "/symbols.tsv", vdir, vdir .. "/api/index.tsv", vdir .. "/api/symbols.tsv" }) do
 					local st = vim.uv.fs_stat(f)
@@ -2281,7 +2565,7 @@ function S.setup(M, E)
 			local parts = {}
 			local files = vim.fn.globpath(frozen_root, "*/symbols.tsv", false, true)
 			vim.list_extend(files, vim.fn.globpath(data_root, "*/*/site/symbols.tsv", false, true))
-			for _, d in ipairs({ frozen_root .. "/.webcache", data_root .. "/.webcache" }) do
+			for _, d in ipairs({ frozen_root .. "/.webcache", data_root .. "/.webcache", data_root .. "/.webcache/local/symbols.tsv" }) do
 				files[#files + 1] = d
 			end
 			for n, t in vim.fs.dir(data_root) do
@@ -2293,7 +2577,7 @@ function S.setup(M, E)
 				local st = vim.uv.fs_stat(f)
 				parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.size) or "-")
 			end
-			return vim.fn.sha256("rows-v22;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v27;" .. table.concat(parts, ";"))
 		end
 		M._symbol_cache_build = function()
 			vim.fn.mkdir(FILE_CACHE_DIR, "p")
@@ -2334,6 +2618,12 @@ function S.setup(M, E)
 				end
 				label = set and set ~= "" and set or (vim.fs.basename(scopes[1]))
 			end
+			-- a set whose names are a live search of its own index files
+			-- (pydoc: half a million names of every installed package)
+			local live_paths = scopes and not _build and M._fly_symbol_paths and M._fly_symbol_paths(scopes)
+			if live_paths then
+				return M._symbols_live(nil, live_paths, label, function() M.symbols(set) end)
+			end
 			if want_site == nil and not _build and not M._symbols_fzf_all then
 				-- every index of the library (600,000 names): a live search of the
 				-- index files, ranked by the formatter (exact name, then names
@@ -2353,7 +2643,7 @@ function S.setup(M, E)
 					end
 				end
 				E.set_last_picker(function() M.symbols(set) end)
-				return docs_fzf_exec("cat " .. shq(f), {
+				return M._list_live("cat " .. shq(f), "sym", {
 					prompt = "Docs symbols (all)> ",
 					previewer = grep_previewer_spec(),
 					fzf_opts = SYMBOL_FZF,
@@ -2364,8 +2654,16 @@ function S.setup(M, E)
 			-- disk, keyed by the mtimes of the indexes it reads
 			local symcache
 			if scopes and not _build then
-				local parts = { "sym-v5", label, tostring(grep_state.translations) }
+				local parts = { "sym-v10", label, tostring(grep_state.translations) }
 				for _, sc in ipairs(scopes) do
+					if sc:match("^fly:") then
+						-- an on-the-fly set changes as its pages are rendered
+						for _, f in ipairs({ M._fly_symbol_index and M._fly_symbol_index(sc:sub(5)) or "-",
+							M._fly_dir .. "/" .. sc:sub(5) .. ".tsv" }) do
+							local st = vim.uv.fs_stat(f)
+							parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.mtime.nsec .. "." .. st.size) or "-")
+						end
+					end
 					local vdir = sc:gsub("/site$", "")
 					for _, f in ipairs({ sc, sc .. "/symbols.tsv", vdir .. "/symbols.tsv", vdir .. "/api/symbols.tsv",
 						vdir .. "/site/symbols.tsv", data_root .. "/man/index.tsv" }) do
@@ -2376,7 +2674,7 @@ function S.setup(M, E)
 				symcache = FILE_CACHE_DIR .. "/sym-" .. vim.fn.sha256(table.concat(parts, ";")):sub(1, 20) .. ".tsv"
 				if vim.uv.fs_stat(symcache) then
 					E.set_last_picker(function() M.symbols(set) end)
-					return docs_fzf_exec("cat " .. shq(symcache), {
+					return M._list_live("cat " .. shq(symcache), "sym", {
 						prompt = "Docs symbols (" .. label .. ")> ",
 						previewer = grep_previewer_spec(),
 						fzf_opts = SYMBOL_FZF,
@@ -2405,7 +2703,12 @@ function S.setup(M, E)
 					name = name or disp
 					n = n + 1
 					local r = file_row(name, info)
-					keyed[n] = { #name, name, (r:gsub("^[^\t]*", function(f1) return f1 .. "\t" .. (rest or ""):gsub("\t", " ") end, 1)) }
+					-- (one name, two rows: the definition before a bare typedef of
+					-- it, "typedef struct MachineClass MachineClass;" in typedefs.h)
+					-- (and a CMake variable before the environment variable of that name)
+					local kr = ((rest or ""):match("^  %(c:type%)") or (rest or ""):match("^  %([%w]+:envvar%)")) and 1 or 0
+					keyed[n] = { #name, name, (r:gsub("^[^\t]*", function(f1) return f1 .. "\t" .. (rest or ""):gsub("\t", " ") end, 1)), kr, n,
+						info.path, info.lnum }
 				end
 			end
 			local function translation(rel)
@@ -2417,8 +2720,11 @@ function S.setup(M, E)
 				for _, ln in ipairs(vim.fn.readfile(symf)) do
 					local sym, kind, rel, lnum = ln:match("^([^\t]+)\t([^\t]*)\t([^\t]+)\t(%d+)$")
 					if sym and kind ~= "c:functionParam" and not translation(rel) and not rel:match("^https?://") then
-						add(string.format("%s  (%s)  [%s] %s%s", sym, kind, name, relpfx or "", rel),
-							{ path = dir .. "/" .. rel, webcache = false, lnum = tonumber(lnum), col = 1, text = sym })
+						-- (a page rendered on the fly, beside its index: pydoc's)
+						local meta = rel:match("^%x+%.txt$") and dir:match("/%.webcache/local$") and M._rendered()[rel:sub(1, -5)]
+						add(string.format("%s  (%s)  [%s] %s%s", sym, kind, name, relpfx or "", meta and meta.title or rel),
+							{ path = dir .. "/" .. rel, webcache = meta and true or false, title = meta and meta.title or nil,
+								lnum = tonumber(lnum), col = 1, text = sym })
 					end
 				end
 			end
@@ -2452,10 +2758,21 @@ function S.setup(M, E)
 					add_index(symf, vim.fs.basename(vim.fs.dirname(symf)))
 				end
 				add_man_names(nil)
+				-- the names on pages rendered on the fly (pydoc's modules)
+				local fsym = M._fly_symbol_index and M._fly_symbol_index(nil)
+				if fsym then
+					add_index(fsym, "pydoc")
+				end
 			else
 				for _, sc in ipairs(scopes or {}) do
 					if sc:match("^fly:") then
-						-- an on-the-fly set: its index rows' names
+						-- an on-the-fly set: the names on its rendered pages
+						-- (pydoc: every class, function, method ...), then its
+						-- index rows' names
+						local fsym = M._fly_symbol_index and M._fly_symbol_index(sc:sub(5))
+						if fsym then
+							add_index(fsym, sc:sub(5))
+						end
 						for _, r in pairs(M._fly_set_rows(sc:sub(5))) do
 							local nm = (r.label or r.title):match("^(%S+)") or r.title
 							local cf = M._render_cache(r.key)
@@ -2532,6 +2849,11 @@ function S.setup(M, E)
 										also[#also + 1] = table.concat(p2, "::")
 									end
 								end
+								-- NASM's __?NASM_VER?__ is also __NASM_VER__ (never written so)
+								local inner = sym:match("^__%?([%w_]-)%?__$")
+								if inner then
+									also[#also + 1] = "__" .. inner .. "__"
+								end
 								add(string.format("%s  (%s)  [%s] %s%s", sym, kind, fset, ptitle ~= sym and ptitle or "",
 									#also > 0 and ("  (also " .. table.concat(also, ", ") .. ")") or ""), {
 									path = cf, webcache = true, provider = fset, title = sym, frag = frag,
@@ -2548,6 +2870,21 @@ function S.setup(M, E)
 			-- shortest name first; names equal but for case: lowercase first,
 			-- so `-b` (typed lowercase, matched case-insensitively) is not
 			-- listed after `-B`; a query with the capital matches only `-B`
+			-- One name in several headers of a generated API reference: where
+			-- it is documented or defined (devres.c's kernel-doc, fs.h's struct
+			-- body) before a bare prototype or a forward declaration
+			-- ("struct file_operations;" in cdev.h and 40 more)
+			do
+				local count = {}
+				for _, k in ipairs(keyed) do
+					count[k[2]] = (count[k[2]] or 0) + 1
+				end
+				for _, k in ipairs(keyed) do
+					if count[k[2]] > 1 and k[6] and k[6]:find("/api/", 1, true) then
+						k[4] = k[4] + M._api_entry_rank(k[6], k[7])
+					end
+				end
+			end
 			table.sort(keyed, function(a, b)
 				if a[1] ~= b[1] then
 					return a[1] < b[1]
@@ -2556,7 +2893,13 @@ function S.setup(M, E)
 				if la ~= lb then
 					return la < lb
 				end
-				return a[2] > b[2]
+				if a[2] ~= b[2] then
+					return a[2] > b[2]
+				end
+				if a[4] ~= b[4] then
+					return a[4] < b[4]
+				end
+				return a[5] < b[5]
 			end)
 			for i, k in ipairs(keyed) do
 				rows[i] = k[3]
@@ -2570,7 +2913,7 @@ function S.setup(M, E)
 				vim.uv.fs_rename(symcache .. ".tmp", symcache)
 			end
 			E.set_last_picker(function() M.symbols(set) end)
-			docs_fzf_exec(rows, {
+			M._list_live(rows, "sym", {
 				prompt = "Docs symbols (" .. label .. ")> ",
 				previewer = grep_previewer_spec(),
 				fzf_opts = SYMBOL_FZF,
@@ -2591,14 +2934,26 @@ function S.setup(M, E)
 			elseif vim.fn.filereadable(data_root .. "/man/index.tsv") == 1 then
 				files[#files + 1] = data_root .. "/man/index.tsv"
 			end
+			-- (pydoc's rendered pages' names, and every installed package's)
+			local fsym = M._fly_symbol_index and M._fly_symbol_index(nil)
+			if fsym then
+				files[#files + 1] = fsym
+			end
+			local nsym = M._pydoc_names_index and M._pydoc_names_index()
+			if nsym then
+				files[#files + 1] = nsym
+			end
 			return files
 		end
-		M._symbols_ctx = function()
+		-- (`paths`, `label`: a set's own symbol files instead of every index:
+		-- pydoc's name index, M._fly_symbol_paths)
+		M._symbols_ctx = function(paths, label)
 			local dir = vim.fn.stdpath("cache") .. "/docs-grep"
 			vim.fn.mkdir(dir, "p")
 			local ctx = {
-				frozen_root = frozen_root, data_root = data_root, fly_dir = M._fly_dir, map = write_grep_map(),
-				label = "every symbol index", scoped = false, paths = M._symbol_index_files(),
+				frozen_root = frozen_root, data_root = data_root, fly_dir = M._fly_dir,
+				map = paths and map_for(paths) or write_grep_map(),
+				label = label or "every symbol index", scoped = paths ~= nil, paths = paths or M._symbol_index_files(),
 				rg_args = { "--line-number", "--column", "--no-heading", "--with-filename", "--hidden", "--no-ignore" },
 			}
 			local js = vim.json.encode(ctx)
@@ -2609,13 +2964,13 @@ function S.setup(M, E)
 			return ctxfile
 		end
 		-- (the live command, with fzf-lua's <query> placeholder)
-		M._symbols_live_cmd = function()
-			return "python3 -I -W ignore " .. shq(GREP_FMT) .. " symbols " .. shq(M._symbols_ctx()) .. " <query> 2>/dev/null"
+		M._symbols_live_cmd = function(paths, label)
+			return "python3 -I -W ignore " .. shq(GREP_FMT) .. " symbols " .. shq(M._symbols_ctx(paths, label)) .. " <query> 2>/dev/null"
 		end
-		M._symbols_live = function(query)
-			E.set_last_picker(function() M.symbols() end)
-			fzf().fzf_live(M._symbols_live_cmd(), {
-				prompt = "Docs symbols (all)> ",
+		M._symbols_live = function(query, paths, label, reopen)
+			E.set_last_picker(reopen or function() M.symbols() end)
+			fzf().fzf_live(M._symbols_live_cmd(paths, label), {
+				prompt = "Docs symbols (" .. (label or "all") .. ")> ",
 				query = query,
 				exec_empty_query = false,
 				file_icons = false,
@@ -2715,7 +3070,7 @@ function S.setup(M, E)
 	M._SCOPE_ALIAS = {
 		kernel = { "linux" }, linux = { "linux" },
 		dwarf = { "std/dwarf5" }, dwarf5 = { "std/dwarf5" }, abi = { "std/x86-64-abi" }, ["x86-64-abi"] = { "std/x86-64-abi" },
-		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "std/gdb-manual" }, ["gdb-manual"] = { "std/gdb-manual" },
+		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "std/gdb-manual", "gdb-python" }, ["gdb-manual"] = { "std/gdb-manual" },
 		cstd = { "std/c-draft" }, ["c-draft"] = { "std/c-draft" }, cppstd = { "std/cpp-draft" }, ["cpp-draft"] = { "std/cpp-draft" },
 		spdm = { "std/spdm" }, ["elf-tis"] = { "books/books-compilers/elf-specification" },
 		libafl = { "libafl", "libafl-api" }, ["u-boot"] = { "uboot" },
@@ -2796,6 +3151,36 @@ function S.setup(M, E)
 		for _, d in ipairs({ frozen_root .. "/" .. name, data_root .. "/" .. name }) do
 			if vim.fn.filereadable(d .. "/index.tsv") == 1 then
 				return d
+			end
+		end
+		-- a family of frozen sets, one per release (gdb-python ->
+		-- gdb-python-18.1, gdb-python-17.1): the newest release
+		do
+			local best, bkey
+			for _, f in ipairs(vim.fn.glob(frozen_root .. "/" .. name .. "-[0-9]*/index.tsv", false, true)) do
+				local v = vim.fs.basename(vim.fs.dirname(f)):sub(#name + 2)
+				if v:match("^%d+[%d.]*$") then
+					local k = {}
+					for n in v:gmatch("%d+") do
+						k[#k + 1] = tonumber(n)
+					end
+					local better = bkey == nil
+					for i = 1, math.max(#k, bkey and #bkey or 0) do
+						if better or not bkey then
+							break
+						end
+						if (k[i] or 0) ~= (bkey[i] or 0) then
+							better = (k[i] or 0) > (bkey[i] or 0)
+							break
+						end
+					end
+					if better then
+						best, bkey = vim.fs.dirname(f), k
+					end
+				end
+			end
+			if best then
+				return best
 			end
 		end
 		if name:find("/") then
@@ -2995,6 +3380,12 @@ function S.setup(M, E)
 			for _, e in ipairs(list or {}) do
 				if e.key == name then
 					M._last_ambiguous = nil
+					if vim.fn.isdirectory(data_root .. "/" .. name) == 1 then
+						-- on disk with no pages to search (qemuafl, libnyx: a source
+						-- checkout): where its text is
+						return vim.notify("Docs: " .. name .. " is source only (no pages to search): use :Docs " .. name
+							.. " > Explore source, or ctrl-s (include source files) in :DocsGrep", vim.log.levels.WARN)
+					end
 					return vim.notify("Docs: " .. name .. " is not downloaded yet: open it once with :Docs " .. name
 						.. " (it is fetched then), and :DocsGrep " .. name .. " searches it", vim.log.levels.WARN)
 				end
@@ -3047,6 +3438,34 @@ function S.setup(M, E)
 		end
 		M.symbols(o.fargs[1])
 	end, { nargs = "?", complete = M._complete_sets, desc = "Find a documented API by name, from each built site's own index" })
+
+	-- The first picker of a session paid for cold caches (1.7 s for the first
+	-- :DocsSymbol / :DocsGrep, 7-300 ms after): once Neovim is idle after
+	-- startup, read the cached lists into the OS page cache and run the
+	-- formatter once over the symbol indexes, all in the background (no UI
+	-- work; nothing is built that is not already on disk).
+	M._warm = function()
+		if M._warmed then
+			return
+		end
+		M._warmed = true
+		local dir = vim.fn.stdpath("cache") .. "/docs-files"
+		local files = vim.fn.glob(dir .. "/*.tsv", false, true)
+		if #files > 0 then
+			pcall(vim.system, { "sh", "-c", "cat -- \"$@\" > /dev/null", "warm", unpack(files) }, { detach = false })
+		end
+		local ok, cmd = pcall(M._symbols_live_cmd)
+		if ok and type(cmd) == "string" then
+			pcall(vim.system, { "sh", "-c", (cmd:gsub("<query>", "zzwarmzz")) .. " > /dev/null" }, { detach = false })
+		end
+	end
+	if vim.v.vim_did_enter == 1 then
+		vim.defer_fn(function() pcall(M._warm) end, 1500)
+	else
+		vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = function()
+			vim.defer_fn(function() pcall(M._warm) end, 1500)
+		end })
+	end
 end
 
 return S

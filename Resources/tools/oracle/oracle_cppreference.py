@@ -44,9 +44,13 @@ def extract(tree):
             name, link = el.get("name"), el.get("link")
             if not name or link is None:
                 continue
+            # "std::experimental::promise (Concurrency TS)": the index's
+            # disambiguation note is not part of the name
+            name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
+            own = link.rsplit("/", 1)[-1] == name.split("::")[-1]
             rows.append({"name": name, "kind": "%s:%s" % (lang, el.tag), "where": "%s %s" % (fname, link),
                          "cls": "documented", "need": "def", "cf": _cf(link), "link": link,
-                         "file": name if el.tag in ("class", "function", "enum", "typedef", "const") else "",
+                         "file": name if own and el.tag in ("class", "function", "enum", "typedef", "const") else "",
                          "evidence": BASE + link})
             for m in el:
                 mn = m.get("name")

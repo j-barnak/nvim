@@ -198,6 +198,88 @@ class SourceApiSets(unittest.TestCase):
         self.assertGreater(checked, 0, "no QEMU source tree to check the plugin API against")
 
 
+LINUX_REPOS = os.path.join(os.path.expanduser("~/.cache/nvim/docs-html"), "repos", "linux-api")
+
+
+class SourceApiRows(unittest.TestCase):
+    """docscheck's rule for API trees: a symbols.tsv row's line shows its
+    name, and a name is an identifier declared there."""
+
+    def test_every_row_line_shows_its_name(self):
+        import re
+        import docsbuild as B
+        bad = []
+        for project in EXPECT:
+            for api in api_dirs(project):
+                cache = {}
+                for name, kind, rel, line in read_symbols(api):
+                    if rel not in cache:
+                        if len(cache) > 256:
+                            cache.clear()
+                        with open(os.path.join(api, rel), encoding="utf-8", errors="replace") as fh:
+                            cache[rel] = fh.read().split("\n")
+                    ls = cache[rel]
+                    text = ls[line - 1] if 1 <= line <= len(ls) else ""
+                    if B._short(name).lower() not in B._plain(text) or (
+                            kind.startswith("c:") and not re.fullmatch(r"[A-Za-z_]\w*", name)):
+                        bad.append("%s: %s (%s) -> %s:%d %r" % (os.path.relpath(api, DATA), name, kind, rel, line, text[:60]))
+        self.assertEqual([], bad[:10], "%d rows on a line without their name" % len(bad))
+
+    def test_kernel_doc_name_differs_from_declaration(self):
+        """"ecc_aloc_point() - Allocate ECC point." above ecc_alloc_point()
+        (fixed upstream later): the row is the declaration's, the stated
+        name an alias on a line that shows it; prose ("... (SFS)") is not
+        a name."""
+        checked = 0
+        for api in api_dirs("linux"):
+            tag = os.path.basename(os.path.dirname(api))
+            src = os.path.join(LINUX_REPOS, tag, "include", "crypto", "internal", "ecc.h")
+            rows = {}
+            for r in read_symbols(api):
+                rows.setdefault(r[0], []).append(r)
+            self.assertNotIn("SFS", rows, api)
+            if not os.path.exists(src):
+                continue
+            with open(src, encoding="utf-8", errors="replace") as fh:
+                typo = "ecc_aloc_point()" in fh.read()
+            with self.subTest(tag=tag):
+                self.assertIn("ecc_alloc_point", rows)
+                self.assertEqual(rows["ecc_alloc_point"][0][1], "c:function")
+                if typo:
+                    self.assertIn("ecc_aloc_point", rows)
+                    rel, line = rows["ecc_aloc_point"][0][2], rows["ecc_aloc_point"][0][3]
+                    with open(os.path.join(api, rel), encoding="utf-8") as fh:
+                        self.assertIn("ecc_aloc_point", fh.read().split("\n")[line - 1])
+                    checked += 1
+        self.assertGreater(checked, 0, "no Linux version with the ecc_aloc_point comment to check")
+
+
+class SourceApiLinks(unittest.TestCase):
+    """No page of any API set has a link with an empty or "#"-only target
+    (kernel-doc's "pr_err[_once/_ratelimited]()" read as a link)."""
+
+    def test_no_empty_links(self):
+        import re
+        empty = re.compile(r"\[[^\]\n]*\]\(\s*#?\s*\)")
+        bad = []
+        for project in EXPECT:
+            for api in api_dirs(project):
+                for path in glob.glob(os.path.join(api, "**", "*.md"), recursive=True):
+                    fence = None
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        for no, ln in enumerate(fh, 1):
+                            m = re.match(r"^(`{3,})", ln)
+                            if m and (fence is None or m.group(1) == fence):
+                                fence = None if fence else m.group(1)
+                                continue
+                            if fence:
+                                continue
+                            prose = re.sub(r"(`+)[^`]*\1", "", ln)
+                            if empty.search(prose):
+                                bad.append("%s:%d: %s" % (os.path.relpath(path, DATA), no, ln.strip()[:100]))
+        self.assertEqual([], bad[:10], "%d empty links" % len(bad))
+
+
 class SourceApiPages(unittest.TestCase):
     """What the pages look like (ruling 12 and the generic C-library rules)."""
 

@@ -183,7 +183,7 @@ def have_libelf(cc):
     return p.returncode == 0
 
 
-def record_arch(tree, arch, jobs, suf, real_cc, force, yes, logdir):
+def record_arch(tree, arch, jobs, suf, real_cc, force, yes, logdir, gcc=False):
     obj = os.path.join(tree, ".cdb", arch)
     os.makedirs(obj, exist_ok=True)
     done = os.path.join(obj, ".cdb-done")
@@ -198,7 +198,14 @@ def record_arch(tree, arch, jobs, suf, real_cc, force, yes, logdir):
     with open(wrap, "w") as fh:
         fh.write(RECORDER)
     os.chmod(wrap, 0o755)
-    base = ["make", "-C", tree, "O=" + obj, "ARCH=" + arch, "LLVM=" + (suf or "1")]
+    if gcc:
+        # older trees whose scripts cannot parse today's LLVM versions
+        # (5.x's lld-version.sh): the host's gcc, native arch only
+        real_cc = shutil.which("gcc")
+        base = ["make", "-C", tree, "O=" + obj, "ARCH=" + arch, "HOSTCC=gcc"]
+        info["toolchain"] = "gcc"
+    else:
+        base = ["make", "-C", tree, "O=" + obj, "ARCH=" + arch, "LLVM=" + (suf or "1")]
     env = dict(os.environ, KCDB_REAL=real_cc, KCDB_LOG=jl, KCDB_REAL_HOST=real_cc)
     if not have_libelf(real_cc):
         hw = os.path.join(tree, ".cdb", "host-recorder")
@@ -230,7 +237,7 @@ def record_arch(tree, arch, jobs, suf, real_cc, force, yes, logdir):
         info[cfgname + "_record_secs"] = s
     n = sum(1 for _ in open(jl)) if os.path.isfile(jl) else 0
     info["recorded"] = n
-    if n == 0:
+    if n < 200:  # a handful from prepare only: the walk itself failed
         info["error"] = "record build logged nothing (see %s)" % logf
         return None, info
     open(done, "w").close()
@@ -319,10 +326,34 @@ def merge(tree, logs, order):
                 f = norm_file(e)
                 if f in best or not os.path.isfile(f):
                     continue
-                args = [a for a in e["arguments"] if not a.startswith(("-Wp,-MMD,", "-Wp,-MD,"))]
+                # warnings and dependency-file flags do not change the AST
+                # (and clangd's diagnostics are off in the :Docs trees);
+                # dropping them halves the database
+                args = [a for a in e["arguments"]
+                        if not (a.startswith("-W") and not a.startswith(("-Wa,", "-Wl,")))]
                 best[f] = {"directory": e["directory"], "file": f, "arguments": args}
                 arch_of[f] = arch
     return best, arch_of
+
+
+def tools_entry(tree, rel):
+    """tools/ is user space (perf, bpftool, selftests, objtool...): kernel
+    flags would hide libc. Its own include tree, the tool's dirs, libc."""
+    parts = rel.split("/")
+    host = SRC_ARCH_DIR.get(os.uname().machine.replace("aarch64", "arm64"), "x86")
+    incs = ["tools/include", "tools/include/uapi", "tools/arch/%s/include" % host,
+            "tools/arch/%s/include/uapi" % host, "tools/lib"]
+    if len(parts) > 2:
+        tool = "/".join(parts[:2])
+        incs += [tool, tool + "/include", tool + "/util", tool + "/lib"]
+    incs.append(os.path.dirname(rel))
+    absf = os.path.join(tree, rel)
+    args = ["clang", "-std=gnu11", "-D_GNU_SOURCE", "-D__EXPORTED_HEADERS__"]
+    args += ["-I" + os.path.join(tree, d) for d in incs if os.path.isdir(os.path.join(tree, d))]
+    if rel.endswith(".S"):
+        args += ["-x", "assembler-with-cpp"]
+    args += ["-c", absf]
+    return {"directory": tree, "file": absf, "arguments": args}
 
 
 def synthesize(tree, best, arch_of, files, order):
@@ -350,6 +381,10 @@ def synthesize(tree, best, arch_of, files, order):
     for rel in files:
         absf = os.path.join(tree, rel)
         if absf in best:
+            continue
+        if rel.startswith("tools/"):
+            out[absf] = tools_entry(tree, rel)
+            src[absf] = "(user-space tools/ flags)"
             continue
         d = os.path.dirname(rel)
         tmpl = None
@@ -432,6 +467,10 @@ def main(argv):
         for arch in order:
             t = time.time()
             jl, info = record_arch(tree, arch, a.jobs, suf, paths["clang"], a.force, a.yes, logdir)
+            if not jl and SRC_ARCH_DIR.get(arch) == SRC_ARCH_DIR.get(os.uname().machine.replace("aarch64", "arm64")) \
+                    and shutil.which("gcc"):
+                log("%s: LLVM walk failed; again with gcc" % arch)
+                jl, info = record_arch(tree, arch, a.jobs, suf, paths["clang"], True, a.yes, logdir, gcc=True)
             info["secs"] = round(time.time() - t, 1)
             rep["arches"][arch] = info
             log("%s: %s entries recorded in %.0fs%s" % (arch, info.get("recorded", "resumed"), info["secs"],
@@ -446,6 +485,14 @@ def main(argv):
         return 1
     log("merging %d arches" % len(logs))
     best, arch_of = merge(tree, logs, order)
+    gcc_entries = [e for e in best.values() if "gcc" in os.path.basename(e["arguments"][0])]
+    if gcc_entries:
+        sys.path.insert(0, HERE)
+        from src_prepare import unknown_flags
+        bad = unknown_flags(gcc_entries, paths["clang"])
+        rep["stripped_gcc_flags"] = sorted(bad)
+        for e in gcc_entries:
+            e["arguments"] = [x for x in e["arguments"] if x not in bad]
     files = walk(tree)
     synth, synth_from = synthesize(tree, best, arch_of, files, order)
     per, tot = report_dirs(tree, files, best, synth)

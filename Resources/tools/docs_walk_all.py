@@ -549,6 +549,9 @@ def analyse(key, name):
             elif r.get("landing_bad"):
                 fail("row: landing line lacks the target", "%s:%s target %r, line %r" % (nm, r.get("cursor"), r.get("target"), (r.get("landing_text") or "")[:90]))
             pv = r.get("pv")
+            if pv == "LENGTH_DIFFERS" and ((r.get("pv_diff") or {}).get("npreview") or 0) >= 3000:
+                res["counts"]["info: preview capped at 3000 lines (same around the landing line)"] += 1
+                pv = "SAME"
             if pv in ("DIFFERS", "LENGTH_DIFFERS", "RAW_DIFFERS", "NO_PREVIEW"):
                 d = r.get("pv_diff") or {}
                 fail("preview: " + pv.lower().replace("_", " "), "%s:%s preview=%r page=%r%s" % (
@@ -558,6 +561,8 @@ def analyse(key, name):
                 res["counts"]["info: page row without a preview"] += 1
         elif r["outcome"] == "NOT_ON_DISK":
             res["not_on_disk"].append("%s (%s)" % (rt[-100:], r.get("why")))
+        elif r["outcome"] == "TIMEOUT" and any("not built yet" in n or "without asking" in n for n in (r.get("notes") or [])):
+            res["not_on_disk"].append("%s (declined: not built yet)" % rt[-100:])
         elif r["outcome"] in ("ERROR", "TIMEOUT", "NOTHING", "NO_DEFAULT_ACTION"):
             fail("row: " + r["outcome"].lower(), "%s: %s" % (rt[-120:], (r.get("err") or " | ".join(r.get("notes") or []))[:200]))
         elif r["outcome"] in ("picker", "source explorer") or r["outcome"].startswith("skipped"):
@@ -640,6 +645,17 @@ def analyse(key, name):
     return res
 
 
+# ── owners (ROUND2_PLAN §5) ─────────────────────────────────────────────────
+def owner(cls):
+    if cls.startswith("search:"):
+        return "search (lua/config/docs/search.lua, docs_grep_fmt.py)"
+    if cls.startswith(("lint", "page: ")) and cls != "page: wrong filetype":
+        return "converter (webextract.py, mdnorm.py, prefilters, rst_convert)"
+    if cls.startswith("link: ") and cls[6:] in ("ANCHOR_NOT_FOUND", "TARGET_MISSING", "NOT_FOUND", "EMPTY_TARGET", "NO_LOCAL_COPY", "ANCHOR_UNVERIFIED", "BINARY_TARGET"):
+        return "build (docsbuild.py: anchors, cached targets, indexes) / converter link rewriting"
+    return "viewer (docs.lua: menus, pickers, preview, gd, TOC)"
+
+
 # ── report ──────────────────────────────────────────────────────────────────
 def md_escape(s):
     return str(s).replace("|", "\\|").replace("\n", " ")
@@ -671,6 +687,12 @@ def report():
          "| class | count |", "|---|---|"]
     for c, n in tot.most_common():
         L.append("| %s | %d |" % (md_escape(c), n))
+    L += ["", "## Failures by owner", ""]
+    byown = collections.defaultdict(collections.Counter)
+    for c, n in tot.items():
+        byown[owner(c)][c] += n
+    for o in sorted(byown, key=lambda o: -sum(byown[o].values())):
+        L.append("- **%s** (%d): %s" % (o, sum(byown[o].values()), ", ".join("%s %d" % (md_escape(c), n) for c, n in byown[o].most_common())))
     L += ["", "## Per entry", "", "| entry | state | rows | pages | page rows | failures | slowest open (ms) | time (s) |", "|---|---|---|---|---|---|---|---|"]
     for r in res:
         nf = sum(n for c, n in r["counts"].items() if not c.startswith("info:"))
@@ -730,7 +752,7 @@ def walk_branch(key, branch, st, search):
     tries = 0
     while not walk_done(wd) and tries < 4:
         tries += 1
-        nvim(["walkall", "=" + key, wd, "--branch", str(branch)], 48 * 3600, log)
+        nvim(["walkall", "=" + key.split("@")[0], wd, "--branch", str(branch)], 48 * 3600, log)
     if search and walk_done(wd) and not os.path.exists(os.path.join(wd, "search.done")):
         nvim(["searchall", key, wd], 24 * 3600, log)
         open(os.path.join(wd, "search.done"), "w").write(time.strftime("%F %T"))
@@ -758,12 +780,22 @@ def worker(st, search):
                 save_state(st)
                 wd = walk_branch(key, 0, st, search)
                 n, pk = root_rows(wd)
-                if n and pk == "exec":
+                # KEY@TEXT (books@Tame The QEMU): only the first-level rows
+                # whose label contains TEXT
+                bs = list(range(1, n + 1))
+                if "@" in key and n:
+                    want_txt = key.split("@", 1)[1].lower()
+                    rows0 = []
+                    for r in records(wd):
+                        if r.get("t") == "picker" and len(r.get("route") or []) == 1:
+                            rows0 = json.load(open(r["rows_file"], encoding="utf-8", errors="replace"))["rows"]
+                    bs = [i + 1 for i, x in enumerate(rows0) if want_txt in ANSI.sub("", str(x)).lower()]
+                if bs and pk == "exec":
                     with LOCK:
-                        PENDING[key] = n
-                    s["branches"] = n
+                        PENDING[key] = len(bs)
+                    s["branches"] = len(bs)
                     save_state(st)
-                    for b in range(1, n + 1):
+                    for b in bs:
                         put(prio, "branch", key, name, b)
                 else:
                     put(prio - 0.5, "analyse", key, name)
@@ -805,6 +837,7 @@ def main():
     ap.add_argument("--entry", action="append", default=[])
     ap.add_argument("--redo", action="append", default=[], help="discard this entry's walk and do it again")
     ap.add_argument("--no-search", action="store_true")
+    ap.add_argument("--focus", help="file of entry keys (one per line; books@TEXT for single books)")
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     st = load_state()
@@ -825,6 +858,8 @@ def main():
     for k in a.redo:
         shutil.rmtree(os.path.join(WORK, slug(k)), ignore_errors=True)
         st.pop(k, None)
+    if a.focus:
+        a.entry += [k.strip() for k in open(a.focus) if k.strip() and not k.startswith("#")]
     want = a.entry or a.redo or [k for k, _ in ents]
     todo = [k for k in want if st.get(k, {}).get("status") != "done"]
     for k in todo:

@@ -136,6 +136,26 @@ for _, q in ipairs(req.greps) do
   end
   out.grep[q] = list
 end
+-- a version that is not on disk: its rows ask before downloading or building
+local sys0, started = vim.system, {}
+vim.system = function(cmd, o, cb)
+  started[#started + 1] = type(cmd) == "table" and table.concat(cmd, " ") or tostring(cmd)
+  return sys0({ "true" }, o, cb)
+end
+captured = nil
+d._ghidra.menu("Ghidra_12.1.3_build")
+local m_act = cap_opts.actions["default"]
+out.absent = {}
+for _, row in ipairs({ "Browse documentation", "API reference (Java, javadoc)", "API index (every documented name)" }) do
+  captured = nil
+  m_act({ row })
+  local rows = vim.tbl_map(plain, rows(captured))
+  out.absent[row] = { rows = rows, prompt = cap_opts and cap_opts.prompt }
+  -- "No" does nothing
+  if cap_opts and cap_opts.actions then cap_opts.actions["default"]({ "No" }) end
+end
+out.absent_started = started
+vim.system = sys0
 vim.fn.writefile({ vim.json.encode(out) }, arg[2])
 ''')
 
@@ -310,6 +330,16 @@ class Pickers(unittest.TestCase):
     def test_version_menu(self):
         self.assertEqual(self.r["menu"], MENU)
         self.assertEqual(self.r["menu_prompt"], "Ghidra %s> " % NEWEST)
+
+    def test_absent_version_asks_first(self):
+        for row, r in self.r["absent"].items():
+            self.assertEqual(r["prompt"], "Not on disk> ", row)
+            self.assertIn("Ghidra_12.1.3_build", r["rows"][0])
+            self.assertEqual(len(r["rows"]), 2, row)
+            self.assertTrue(r["rows"][0].endswith("?  Yes"), row)
+            self.assertEqual(r["rows"][1], "No")
+        self.assertEqual(self.r["absent_started"], [])
+        self.assertFalse(os.path.exists(os.path.join(GH, "Ghidra_12.1.3_build")))
 
     def test_api_reference_browser(self):
         secs = [r.split("\t")[0] for r in self.r["api_ref"]]   # (a row: section, then its pages)

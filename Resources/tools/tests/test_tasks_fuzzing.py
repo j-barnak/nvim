@@ -107,7 +107,8 @@ AFL_CORE = [
     ('A22', 'g', 'aflpp', 'afl-system-config', ['fuzzing_in_depth.md', 'INSTALL.md'], 2, None),
     ('A23', 'g', 'aflpp', 'AFL_LLVM_INSTRUMENT', ['env_variables.md'], 2, None),
     ('A24', 'G', '*', 'AFL_TMPDIR', ['aflpp/v5.03c/docs/env_variables.md', 'aflpp/v5.03c/docs/fuzzing_in_depth.md'], 3, None),
-    ('A25', 's', 'aflpp', 'AFL_MAP_SIZE', ['AFL_MAP_SIZE'], 1, ('build', 'no :DocsSymbol index for AFL++: the 300+ env vars of include/envs.h and the afl_custom_* API have no symbol rows')),
+    # aflpp_symbols.py (2026-11-30): env vars, afl_custom_* API, tools and options
+    ('A25', 's', 'aflpp', 'AFL_MAP_SIZE', ['AFL_MAP_SIZE'], 1, None),
 ]
 
 AFL_BINONLY = [
@@ -135,11 +136,12 @@ AFL_BINONLY = [
 
 AFL_CUSTOM = [
     ('C01', 'f', 'aflpp', 'custom mutators', ['docs/custom_mutators.md'], 1, None),
-    ('C02', 'g', 'aflpp', 'afl_custom_fuzz', ['docs/custom_mutators.md'], 1, ('search', 'a passing mention in env_variables.md:711 ranks above the prototype block in docs/custom_mutators.md')),
+    # C02-C06: the AFL++ symbol index (aflpp_symbols.py) puts the API row first
+    ('C02', 'g', 'aflpp', 'afl_custom_fuzz', ['docs/custom_mutators.md'], 1, None),
     ('C03', 'g', 'aflpp', 'afl_custom_init', ['docs/custom_mutators.md'], 1, None),
-    ('C04', 'g', 'aflpp', 'afl_custom_post_process', ['docs/custom_mutators.md'], 1, ('search', 'qemu_mode/README.md and Changelog.md rank above the API list in docs/custom_mutators.md:54')),
-    ('C05', 'g', 'aflpp', 'afl_custom_queue_get', ['docs/custom_mutators.md'], 1, ('search', "Changelog.md:396 ('fix for afl_custom_queue_get') ranks above the API list in docs/custom_mutators.md:60")),
-    ('C06', 'g', 'aflpp', 'afl_custom_describe', ['docs/custom_mutators.md'], 1, ('search', 'Changelog.md:1155 ranks above the API list in docs/custom_mutators.md:53')),
+    ('C04', 'g', 'aflpp', 'afl_custom_post_process', ['docs/custom_mutators.md'], 1, None),
+    ('C05', 'g', 'aflpp', 'afl_custom_queue_get', ['docs/custom_mutators.md'], 1, None),
+    ('C06', 'g', 'aflpp', 'afl_custom_describe', ['docs/custom_mutators.md'], 1, None),
     ('C07', 'g', 'aflpp', 'AFL_CUSTOM_MUTATOR_LIBRARY', ['docs/custom_mutators.md', 'env_variables.md', 'custom_mutators/README.md', 'fuzzing_in_depth.md'], 3, None),
     ('C08', 'g', 'aflpp', 'AFL_CUSTOM_MUTATOR_ONLY', ['docs/custom_mutators.md', 'env_variables.md'], 2, None),
     ('C09', 'g', 'aflpp', 'AFL_PYTHON_MODULE', ['docs/custom_mutators.md', 'env_variables.md'], 2, None),
@@ -459,9 +461,12 @@ class Negative(unittest.TestCase):
     def test_source_only_env_var_is_not_in_the_docs(self):
         """AFL_NYX_HANDLE_INVALID_WRITE / AFL_NYX_LOG are in include/envs.h
         (afl_environment_variables[]) but no AFL++ doc names them: genuinely
-        source-only. The search must return nothing, cleanly (Explore source
-        is where they live)."""
-        self.assertEqual(raw_rows("source_only_env"), [])
+        source-only. Since 2026-11-30 the AFL++ symbol index lists them as
+        "env (source-only)" at their line of include/envs.h (in the :Src
+        clone), so the search shows that one row and no doc page."""
+        rows = raw_rows("source_only_env")
+        self.assertTrue(rows, rows)
+        self.assertFalse([r for r in rows if "include/envs.h" not in r], rows)
 
     # root menu ----------------------------------------------------------------
     def root(self, key):

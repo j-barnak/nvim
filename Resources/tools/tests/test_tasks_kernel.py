@@ -81,7 +81,8 @@ GREP = [
     ("T3", "linux", "pcim_enable_device", ["driver-api/pci/pci.md"], 3),
     ("T3", "linux", "pci_iomap", ["driver-api/pci/pci.md", "driver-api/device-io.md"], 3),
     ("T3", "linux", "PCI_IRQ_MSIX", ["PCI/msi-howto.md"], 3),
-    ("T3", "linux", "MODULE_DEVICE_TABLE", ["PCI/pci.md"], 5),
+    ("T3", "linux", "MODULE_DEVICE_TABLE", ["PCI/pci.md", "api/include/linux/module.h"], 5),  # (module.h: the macro's own kernel-doc)
+    ("T4", "linux", "tasklet_setup", ["api/include/linux/interrupt.h"], 3),
     ("T3", "linux", "dma_alloc_coherent", ["core-api/dma-api.md", "core-api/dma-api-howto.md"], 3),
     ("T3", "linux", "dma_set_mask_and_coherent", ["core-api/dma-api-howto.md"], 3),
     ("T3", "linux", "dma_map_single", ["core-api/dma-api.md", "core-api/dma-api-howto.md"], 3),
@@ -150,7 +151,8 @@ GREP = [
 # Lookups whose answer the library does not have (content gaps). The test
 # asserts the gap exists today (so the report stays true) - flip when filled.
 GREP_ABSENT = [
-    ("T4", "linux", "tasklet_setup", "include/linux/interrupt.h (no kernel-doc page; LDD3/LKMPG cover tasklets)"),
+    # (tasklet_setup: found since 2026-11-30, linux/v7.2/api lists every public
+    # declaration; now in GREP)
     ("T6", "linux", "scheduling while atomic", "the BUG text from kernel/sched/core.c; no doc mentions it"),
 ]
 
@@ -184,6 +186,8 @@ SYM_PRESENT = [
     ("T8", "printk", "core-api/printk-basics.md"),
     ("T8", "dev_err_probe", "driver-api/infrastructure.md"),
     ("T9", "remap_pfn_range", "core-api/mm-api.md"),
+    ("T4", "tasklet_setup", "api/include/linux/interrupt.h"),
+    ("T8", "dev_dbg", "api/include/linux/dev_printk.h"),
 ]
 # Names with kernel-doc in the kernel's include/ headers (checked against
 # linux-headers 7.0) that no published page renders -> not in symbols.tsv.
@@ -206,7 +210,8 @@ SYM_PROSE_ONLY = [
     # (2026-11-30: the generated API reference (linux/v7.2/api) indexes the
     # header/source kernel-doc, so copy_to_user, file_operations, devm_kzalloc,
     # dma_map_single, spin_lock_irqsave, MODULE_LICENSE, ... moved out of here)
-    ("T4", "tasklet_setup"), ("T8", "dev_dbg"),
+    # (tasklet_setup, dev_dbg: the API reference lists every public declaration
+    # since 2026-11-30: now in SYM_PRESENT)
 ]
 
 # fzf ranking of exact names in :DocsSymbol linux: the exact name should be row 1.
@@ -280,6 +285,17 @@ _CMDS = {}
 _TITLES = None
 _PICKERS = None
 
+
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
 
 def have_kernel():
     return os.path.isfile(os.path.join(KSITE, "symbols.tsv"))
@@ -473,6 +489,11 @@ def sym_rows():
 
 
 def fzf_filter(rows, query, opts=()):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     p = subprocess.run([FZF, "--filter", query] + list(opts), input="\n".join(rows),
                        capture_output=True, text=True, timeout=120)
     return p.stdout.splitlines()
@@ -1343,7 +1364,7 @@ DRV1 = [
     DL("uart", "sym", "uart_get_baud_rate", "uart_get_baud_rate (c:function)", "uart_get_baud_rate", 2, "set_termios"),
     DL("uart", "sym", "ns16550a", "ns16550a (dt:compatible)", "ns16550a", 1, "similar UART binding"),
     # (row 11 at 11:50 on 2026-11-30: the ten tty_buffer_* symbol rows sorted first; fixed by the search owner)
-    DL("uart", "file", "tty_buffer", "TTY Buffer [linux v7.2] driver-api/tty/tty_buffer", "TTY Buffer", 2, "flip buffers"),
+    DL("uart", "file", "tty_buffer", "TTY Buffer  tty_buffer [linux v7.2] driver-api/tty/tty_buffer", "TTY Buffer", 2, "flip buffers"),
     # ── watchdog ──
     DL("wdt", "file", "watchdog-kernel-api", "watchdog/watchdog-kernel-api", "The Linux WatchDog Timer Driver Core kernel API", 2,
        "watchdog core guide"),
@@ -1378,16 +1399,56 @@ DRV1 = [
     DL("rtc", "sym", "dev_pm_set_wake_irq", "dev_pm_set_wake_irq (c:function)", "dev_pm_set_wake_irq", 1, "wake IRQ"),
     DL("rtc", "sym", "device_init_wakeup", "device_init_wakeup (c:function)", "device_init_wakeup", 1, "wakeup source"),
     DL("rtc", "sym", "nxp,pcf8563", "nxp,pcf8563 (dt:compatible)", "nxp,pcf8563", 1, "similar RTC binding"),
-    # ── Source API (kernel-doc by directory) ──
-    DL("i2c", "srcapi:include/linux", "i2c.h", "include/linux/i2c.h", "include/linux/i2c.h", 1, "browse i2c.h's kernel-doc"),
-    DL("wdt", "srcapi:include/linux", "watchdog.h", "include/linux/watchdog.h", "include/linux/watchdog.h", 1, "watchdog.h"),
-    DL("rtc", "srcapi:include/linux", "rtc.h", "include/linux/rtc.h", "include/linux/rtc.h", 1, "rtc.h's kernel-doc"),
+    # ── Source API: rows are "dir  file (names) · file ..."; type the header's path, Enter on its
+    #    directory, then the file name (srcapi:<path typed at the top level>) ──
+    DL("i2c", "srcapi:include/linux/i2c.h", "i2c.h", "include/linux/i2c.h", "include/linux/i2c.h", 1, "browse i2c.h's API"),
+    DL("wdt", "srcapi:include/linux/watchdog.h", "watchdog.h", "include/linux/watchdog.h", "include/linux/watchdog.h", 1,
+       "watchdog.h"),
+    DL("rtc", "srcapi:include/linux/rtc.h", "rtc.h", "include/linux/rtc.h", "include/linux/rtc.h", 1, "rtc.h's API"),
     DL("rtc", "grep", "rtc_class_ops", "struct rtc_class_ops", "struct rtc_class_ops", 2, "ops struct via grep"),
     DL("rtc", "version", "devm_rtc_register_device", "devm_rtc_register_device", "devm_rtc_register_device", 3,
        "Search this version (v7.2 menu)"),
     DL("pci", "version", "MSI-X", "The MSI Driver Guide HOWTO", "MSI-X", 3, "Search this version (v7.2 menu)"),
-    DL("uart", "srcapi:drivers/tty/serial", "serial_core.c", "drivers/tty/serial/serial_core.c", "drivers/tty/serial/serial_core.c", 1,
-       "serial_core.c's exported functions"),
+    DL("uart", "srcapi:drivers/tty/serial/serial_core.c", "serial_core.c", "drivers/tty/serial/serial_core.c",
+       "drivers/tty/serial/serial_core.c", 1, "serial_core.c's exported functions"),
+    DL("gpio", "srcapi", "include/linux", "include/linux ", "include/linux", 1,
+       "the directory by its own name at the Source API top level",
+       "viewer: the Source API rows now carry each directory's file list, so with --tiebreak length the "
+       "directory 'include/linux' (the longest row) is row 159 of 159 for its own name; "
+       "include/linux/soc/actions etc. come first (drivers/tty/serial: row 2)"),
+    # ── round 3 (2026-11-30 evening): the generated API reference lists every public declaration, so
+    #    the names that had no kernel-doc have :DocsSymbol rows of their own ──
+    DL("misc", "sym", "miscdevice", "miscdevice (c:struct) [linux v7.2] api/include/linux/miscdevice.h", "struct miscdevice", 1,
+       "struct miscdevice fields"),
+    DL("misc", "sym", "module_misc_device", "module_misc_device (c:macro)", "module_misc_device", 1, "registration macro"),
+    DL("misc", "sym", "MISC_DYNAMIC_MINOR", "MISC_DYNAMIC_MINOR (c:macro)", "MISC_DYNAMIC_MINOR", 1, "dynamic minor"),
+    DL("misc", "sym", "poll_wait", "poll_wait (c:function) [linux v7.2] api/include/linux/poll.h", "poll_wait", 1, "fops->poll"),
+    DL("plat", "sym", "of_device_id", "of_device_id (c:struct) [linux v7.2] api/include/linux/device-id/of.h", "of_device_id", 1,
+       "of_match_table entries"),
+    DL("i2c", "sym", "i2c_device_id", "i2c_device_id (c:struct) [linux v7.2] api/include/linux/device-id/i2c.h", "i2c_device_id", 1,
+       "id_table type"),
+    DL("spi", "sym", "spi_device_id", "spi_device_id (c:struct) [linux v7.2] api/include/linux/device-id/spi.h", "spi_device_id", 1,
+       "id_table type"),
+    DL("gpio", "sym", "GPIOD_OUT_LOW", "GPIOD_OUT_LOW (c:enumerator)", "GPIOD_OUT_LOW", 1, "gpiod_flags value"),
+    DL("gpio", "sym", "spin_lock_init", "spin_lock_init (c:macro) [linux v7.2] api/include/linux/spinlock.h", "spin_lock_init", 1,
+       "the lock initialiser every driver uses",
+       "build: '# define' (a space after '#', inside #ifdef) is not indexed: spin_lock_init's only row is "
+       "spinlock_rt.h (PREEMPT_RT only), raw_spin_lock_init has none"),
+    DL("gpio", "sym", "raw_spin_lock_init", "raw_spin_lock_init (c:macro)", "raw_spin_lock_init", 1, "raw lock init",
+       "build: '# define raw_spin_lock_init' in include/linux/spinlock.h is not indexed (see spin_lock_init)"),
+    DL("input", "sym", "KEY_ENTER", "KEY_ENTER (c:macro) [linux v7.2] api/include/uapi/linux/input-event-codes.h", "KEY_ENTER", 1,
+       "key code (uapi)",
+       "build: the symlink include/dt-bindings/input/linux-event-codes.h -> uapi/linux/input-event-codes.h is "
+       "indexed as a second page and its row sorts first (the uapi row is 2nd)"),
+    DL("uart", "sym", "uart_add_one_port", "uart_add_one_port (c:function)", "uart_add_one_port", 1, "add the port"),
+    DL("wdt", "sym", "watchdog_info", "watchdog_info (c:struct) [linux v7.2] api/include/uapi/linux/watchdog.h", "watchdog_info", 1,
+       "uapi struct"),
+    DL("rtc", "sym", "devm_rtc_allocate_device", "devm_rtc_allocate_device (c:function)", "devm_rtc_allocate_device", 1,
+       "allocate"),
+    DL("rtc", "sym", "rtc_tm_to_time64", "rtc_tm_to_time64 (c:function)", "rtc_tm_to_time64", 1, "convert back"),
+    DL("rtc", "sym", "RTC_FEATURE_ALARM", "RTC_FEATURE_ALARM (c:macro)", "RTC_FEATURE_ALARM", 1, "feature bit (uapi)"),
+    DL("rtc", "sym", "RTC_RD_TIME", "RTC_RD_TIME (c:macro)", "RTC_RD_TIME", 1, "uapi ioctl"),
+    DL("rtc", "grep", "rtc_tm_to_time64", "api/include/linux/rtc.h", "rtc_tm_to_time64", 2, "was 'No match' before round 3"),
 ]
 
 # Names a driver needs that have NO kernel-doc in v7.2 (so no :DocsSymbol
@@ -1511,13 +1572,15 @@ def drv1_rows(spec):
         rows, opts = _DRV1_MENUS[key]
         out = fzf_filter(rows, q, opts)
         return [r.split("\t")[0] for r in out], out
-    if via.startswith("menu:") or via == "dt" or via.startswith("srcapi:"):
+    if via.startswith("menu:") or via == "dt" or via.startswith("srcapi"):
         if via == "dt":
             steps, prompt = ["Devicetree bindings"], "DT bindings v7.2> "
         elif via.startswith("menu:"):
             steps, prompt = ["Browse documentation", via[5:]], via[5:] + "> "
+        elif via == "srcapi":
+            steps, prompt = ["Source API"], "Linux kernel v7.2> "
         else:
-            steps, prompt = ["Source API", via[7:]], via[7:] + "> "
+            steps, prompt = ["Source API", via[7:]], via[7:].rsplit("/", 1)[0] + "> "
         key = "\x00".join(steps)
         if key not in _DRV1_MENUS:
             _DRV1_MENUS[key] = _drv1_menu_start(steps, prompt)
@@ -1540,8 +1603,8 @@ def drv1_rank(spec):
 # :DocsGrep linux answers "No match". Per ROUND2_PLAN §1 a source-only name's
 # No-match header must point at Source API / Explore source, where it lives.
 DRV1_NOMATCH = [
-    ("rtc_tm_to_time64", "drivers/rtc/lib.c: '/*' comment, not kernel-doc"),
-    ("RTC_FEATURE_ALARM", "include/uapi/linux/rtc.h: no comment"),
+    # (rtc_tm_to_time64 and RTC_FEATURE_ALARM were here until the round-3 API reference indexed them)
+    ("raw_spin_lock_init", "include/linux/spinlock.h: '# define' inside #ifdef, not indexed"),
 ]
 
 
@@ -1629,14 +1692,18 @@ class Drv1Source(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(self._has(rel, rx), "%s: %s has no %r" % (name, rel, rx))
 
-    def test_source_only_not_in_symbol_index(self):
-        """They really have no :DocsSymbol row of their own (so the report's
-        'source-only' class stays true; flips when kernel-doc is rendered for them)."""
+    def test_source_only_names_are_in_the_source_api(self):
+        """Names without kernel-doc have a :DocsSymbol row of their own since
+        2026-11-30: the generated API reference (linux/v7.2/api) lists every
+        public declaration, the header the tree defines it in."""
         rows, opts = sym_rows()
-        for name, _rel, _rx in DRV1_SOURCE_ONLY:
+        for name, rel, _rx in DRV1_SOURCE_ONLY:
             with self.subTest(name=name):
                 exact = [r for r in fzf_filter(rows, name, opts) if sym_name(r) == name]
-                self.assertEqual(exact, [], "%s now has a symbol row: move it to DRV1" % name)
+                self.assertTrue(exact, "%s has no symbol row" % name)
+                # (the header that declares it, or the .c that defines it)
+                self.assertTrue(any("] api/" in display(r) for r in exact),
+                                "%s: no Source API row: %s" % (name, [display(r) for r in exact[:3]]))
 
     def test_gd_targets_exist(self):
         for rel, word, where in DRV1_SRC_GD:
@@ -1696,8 +1763,8 @@ class Drv1Negative(unittest.TestCase):
 # drv1_drive(pane, spec) types the lookup into the real picker exactly as a
 # person would and records: open latency (command/menu Enter -> picker),
 # first-row latency (last keystroke -> first row for the typed text), count,
-# rank of the right row, the preview's title, where Enter lands, and what D
-# brings back. The pane is test_navigation.Pane (nvim --listen + helper).
+# rank of the right row, the preview's title, where Enter lands, and what
+# ctrl-g brings back. The pane is test_navigation.Pane (nvim --listen + helper).
 
 def _drv1_pane_mod():
     import importlib
@@ -1748,6 +1815,12 @@ def _drv1_choose(p, text, rec, timeout=60):
     p.keys("Enter")
     nxt, dt = _drv1_wait(p, lambda: _drv1_picker(p, not_prompt=prompt), timeout)
     rec.setdefault("menu_ms", []).append([text, round(dt * 1000)])
+    if nxt and nxt.get("query"):
+        # the child picker opened with the text typed in its parent (seen in round 3 for the
+        # Browse documentation sections): recorded, then cleared as a person would (ctrl-u)
+        rec.setdefault("leaked_query", []).append([nxt["prompt"], nxt["query"]])
+        p.keys("C-u")
+        nxt = _drv1_wait(p, lambda: (lambda k: k if k and not k["query"] else None)(_drv1_picker(p)), 10)[0] or nxt
     if not nxt:
         rec.setdefault("errors", []).append("menu %r: Enter on %r opened no picker within %ds (notes %s)"
                                             % (prompt, text, timeout, p.notes(3)))
@@ -1785,6 +1858,8 @@ def drv1_open(p, spec, rec):
         steps = ["Devicetree bindings"]
     elif via == "version":
         steps = ["Search this version"]
+    elif via == "srcapi":
+        steps = ["Source API"]
     elif via.startswith("srcapi:"):
         steps = ["Source API", via[7:]]
     else:
@@ -1885,14 +1960,14 @@ def drv1_drive(p, spec):
 
 def via_is_page(spec):
     v = spec["via"]
-    return v == "file" or v.startswith(("bookfile:", "menu:", "srcapi:")) or v == "dt"
+    return v == "file" or v.startswith(("bookfile:", "menu:", "srcapi")) or v == "dt"
 
 
 @unittest.skipUnless(os.environ.get("DOCS_TMUX_TESTS") and shutil.which("tmux"),
                      "set DOCS_TMUX_TESTS=1 to drive the real pickers in tmux")
 class Drv1Tmux(unittest.TestCase):
     """Every DRV1 lookup typed into the real picker (one nvim, in tmux): the
-    right row within n, Enter lands on it, D comes back to that picker.
+    right row within n, Enter lands on it, ctrl-g comes back to that picker.
     DRV1_TMUX_ONLY=misc,pci limits the driver types. Latency is recorded in
     the report (the machine is shared); bounds are not asserted here."""
 
@@ -1928,33 +2003,39 @@ class Drv1Tmux(unittest.TestCase):
                     self.assertTrue(r.get("land_ok"), "landed %s" % r.get("landed"))
 
     def test_back_from_symbol_and_file_hits(self):
-        """D from a :DocsSymbol / :DocsFile hit reopens that picker."""
+        """ctrl-g from a :DocsSymbol / :DocsFile hit reopens that picker."""
         for i, r in sorted(self.recs.items()):
             if r["via"] in ("sym", "file") and r.get("landed"):
                 with self.subTest(via=r["via"], q=r["q"]):
                     self.assertTrue(r.get("back_ok"), "D gave %s" % r.get("back"))
 
-    @unittest.expectedFailure
     def test_back_from_grep_hits(self):
-        """ROUND2_PLAN §3: D from a :DocsGrep hit reopens the grep picker. Today
-        the grep picker never becomes D's target: D reopens whichever picker
-        set it before (:DocsSymbol / :DocsFile), or does nothing in a fresh
-        nvim. Menu pages (Driver APIs > page) go back to the parent section
-        list instead of the list the page came from."""
+        """ROUND2_PLAN §3: ctrl-g from a :DocsGrep / book / menu / DT hit reopens
+        the picker the page came from. (With the old D key, 0/26 grep hits came
+        back to the grep picker and menu pages went to the parent list;
+        fixed with the ctrl-g resume, 2026-11-30.)"""
         for i, r in sorted(self.recs.items()):
             if (r["via"] in ("grep", "grepall", "version") or r["via"].startswith(("book:", "menu:"))) and r.get("landed"):
                 with self.subTest(via=r["via"], q=r["q"]):
                     self.assertTrue(r.get("back_ok"), "D gave %s" % r.get("back"))
 
-    @unittest.expectedFailure
     def test_back_restores_query(self):
-        """ROUND2_PLAN §3: D from a page reopens its picker WITH the query and
-        cursor. :DocsSymbol and :DocsFile come back with an empty query
-        (E.set_last_picker(function() M.symbols(set) end))."""
+        """ROUND2_PLAN §3: ctrl-g from a page reopens its picker WITH the query
+        (D used to bring :DocsSymbol / :DocsFile back empty: 0/103)."""
         for i, r in sorted(self.recs.items()):
             if r.get("back_ok"):
                 with self.subTest(via=r["via"], q=r["q"]):
                     self.assertTrue(r.get("back_query_ok"), r.get("back"))
+
+    @unittest.expectedFailure
+    def test_child_menu_opens_empty(self):
+        """A section picker opened from its parent starts with an empty query.
+        Round 3: typing 'Driver APIs' + Enter in Browse documentation opens
+        'Driver APIs>' with the query 'Driver APIs' (0/358 rows), so every menu
+        lookup needs ctrl-u first (viewer)."""
+        for i, r in sorted(self.recs.items()):
+            with self.subTest(via=r["via"], q=r["q"]):
+                self.assertFalse(r.get("leaked_query"), r.get("leaked_query"))
 
 
 def drv1_gd(p, rel, word, where):
@@ -1997,7 +2078,7 @@ def drv1_gd(p, rel, word, where):
         p.keys("g", "d")
         t0 = time.monotonic()
         res, dt = _drv1_wait(p, lambda: (lambda s: s if (s.get("buf") != before.get("buf") or s.get("line") != before.get("line")
-                                                          or s.get("ft") == "fzf") else None)(p.state()), 30)
+                                                          or s.get("ft") == "fzf") else None)(p.state()), 90)  # (src-clangd's first answer waits for its index)
         rec["gd_ms"] = round(dt * 1000)
         if res and res.get("ft") == "fzf":
             time.sleep(1.0)

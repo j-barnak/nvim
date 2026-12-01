@@ -18,7 +18,7 @@ end, {
 -- The same stub for the module's other commands, so :DocsGrep / :DocsFile /
 -- :DocsRust work in a fresh session before :Docs has ever been run (the module
 -- defines the real commands over these when it loads).
-for _, name in ipairs({ "DocsGrep", "DocsFile", "DocsSymbol", "DocsUpdate", "DocsCheck", "DocsReport", "DocsRust", "DocsRoot" }) do
+for _, name in ipairs({ "DocsGrep", "DocsFile", "DocsSymbol", "DocsUpdate", "DocsCheck", "DocsReport", "DocsRust", "DocsRoot", "DocsPython" }) do
 	vim.api.nvim_create_user_command(name, function(o)
 		require("config.docs")
 		vim.cmd({ cmd = name, args = o.fargs, bang = o.bang })

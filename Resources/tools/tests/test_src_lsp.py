@@ -32,7 +32,24 @@ CFG = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 DATA = os.path.expanduser("~/.local/share/nvim")
 SRC = os.path.join(DATA, "src")
 DOCS = os.path.join(DATA, "docs")
-KERNEL = os.path.join(SRC, "linux", "v7.2")
+def _kernel_tree():
+    """The newest kernel version :Docs lists whose tree is on disk with a
+    database (SRC_KERNEL overrides)."""
+    if os.environ.get("SRC_KERNEL"):
+        return os.environ["SRC_KERNEL"]
+    try:
+        with open(os.path.join(DOCS, "linux", "tags.txt")) as fh:
+            for v in (l.strip() for l in fh):
+                t = os.path.join(SRC, "linux", v)
+                if v and os.path.isfile(os.path.join(t, "compile_commands.json")) and \
+                        os.path.isfile(os.path.join(t, ".cdb", "report.json")):
+                    return t
+    except OSError:
+        pass
+    return os.path.join(SRC, "linux", "v7.2")
+
+
+KERNEL = _kernel_tree()
 QEMUS = [os.path.join(SRC, "qemu", v) for v in ("master", "v11.1.4")]
 LIBAFL = os.path.join(SRC, "libafl", "0.16.1")
 PWN = os.path.join(SRC, "pwntools", "4.15.0")
@@ -101,6 +118,12 @@ local client = sl.ready_client(buf, "textDocument/definition")
 
 GD = OPEN + r'''
 assert(client, "no ready src client after " .. (vim.uv.now() - t0) .. " ms")
+-- warm the file up (clangd builds its preamble on first open; on LLVM or
+-- the kernel that can outlast gd's own timeout, after which gd would use
+-- tags and the test would measure the fallback instead)
+client:request_sync("textDocument/documentSymbol", { textDocument = { uri = vim.uri_from_bufnr(buf) } }, 300000, buf)
+-- if gd falls back to :tjump with several matches, answer its prompt
+vim.api.nvim_feedkeys("1\r", "t", false)
 sl.goto_definition()
 vim.wait(30000, function() return vim.api.nvim_get_current_buf() ~= buf or vim.b[buf].src_gd_via ~= nil end, 50)
 vim.wait(200)
@@ -179,8 +202,8 @@ local src = require("config.src")
 local done, dir, tagfile
 src._ensure_clone(vim.env.N, vim.env.U, function(d)
   dir = d
-  src._index(vim.env.N, d, vim.env.EXCL ~= "" and vim.split(vim.env.EXCL, ",") or nil, function(t) tagfile = t; done = true end)
-end, vim.env.R ~= "" and vim.env.R or nil, vim.env.S == "1", vim.env.SP ~= "" and vim.env.SP or nil)
+  src._index(vim.env.N, d, (vim.env.EXCL or "") ~= "" and vim.split(vim.env.EXCL, ",") or nil, function(t) tagfile = t; done = true end)
+end, (vim.env.R or "") ~= "" and vim.env.R or nil, vim.env.S == "1", (vim.env.SP or "") ~= "" and vim.env.SP or nil)
 vim.wait(tonumber(vim.env.TMO) * 1000, function() return done end, 500)
 -- let src_prepare (started by _index) finish too
 local sl = require("config.src_lsp")
@@ -272,15 +295,17 @@ class Isolation(unittest.TestCase):
                              "server %d still running after nvim quit" % pid)
 
     def test_guard_unit(self):
+        # the tree that holds the file, whichever kernel version that is
         r = nvim_lua(r'''
 local sl = require("config.src_lsp")
 local root = sl.root
+local f = vim.env.K .. "/mm/slub.c"
 emit({
-  in1 = sl.is_src_path(root .. "/linux/v7.2/mm/slub.c"),
+  in1 = sl.is_src_path(f),
   in2 = sl.is_src_path(vim.fn.stdpath("config") .. "/lua/config/lsp.lua"),
-  tree = sl.tree_of(root .. "/linux/v7.2/mm/slub.c"),
+  tree = sl.tree_of(f),
   tmp = sl.tree_of(root .. "/linux/v9.9.tmp/x.c"),
-})''')
+})''', env=lua_env(K=KERNEL))
         self.assertTrue(r["in1"])
         self.assertFalse(r["in2"])
         if os.path.isdir(KERNEL):
@@ -345,9 +370,11 @@ class Kernel(unittest.TestCase):
 class Qemu(unittest.TestCase):
     CASES = [
         # (file, line pattern, word, expected file suffix)
-        ("hw/i386/pc.c", "MachineClass *mc = MACHINE_CLASS(oc);", "MachineClass", "include/hw/boards.h"),
-        ("monitor/hmp-cmds.c", "qmp_query_status(", "qmp_query_status", "system/runstate.c"),
-        ("contrib/plugins/hotblocks.c", "qemu_plugin_register_vcpu_insn_exec_cb", None, "include/qemu/qemu-plugin.h"),
+        # (boards.h moved to include/hw/core/ in 11.x; the plugin API header
+        # is include/plugins/ or include/qemu/ depending on the version)
+        ("hw/i386/pc.c", "MachineClass *mc = MACHINE_CLASS(oc);", "MachineClass", "/boards.h"),
+        ("monitor/hmp-cmds.c", "qmp_query_status(", "qmp_query_status", "/runstate.c"),
+        ("contrib/plugins/hotblocks.c", "qemu_plugin_register_vcpu_insn_exec_cb", None, ("/qemu-plugin.h", "plugins/api.c")),
     ]
 
     @classmethod
@@ -375,7 +402,7 @@ class Qemu(unittest.TestCase):
                 with self.subTest(tree=t, word=w):
                     r = nvim_lua(GD, env=lua_env(F=path, P=pat, W=w))
                     self.assertIn(r["via"], ("lsp", "lsp+tags"), r)
-                    self.assertTrue(r["file"].endswith(want), r)
+                    self.assertTrue(r["file"].endswith(want if isinstance(want, tuple) else (want,)), r)
                     if w == "MachineClass":
                         # S2: past the forward typedef in include/qemu/typedefs.h
                         self.assertIn("struct MachineClass", r["line"])
@@ -387,6 +414,89 @@ class Qemu(unittest.TestCase):
                 r = nvim_lua(REFS, timeout=REFS_WAIT + 300, env=lua_env(
                     F=f, P="TYPE_SYS_BUS_DEVICE", W="TYPE_SYS_BUS_DEVICE", MIN=3, REFS_WAIT=REFS_WAIT))
                 self.assertGreaterEqual(len(r["files"]), 3, r)
+
+
+LLVM = os.path.join(SRC, "llvm", "llvmorg-23.1.6")
+
+
+class Llvm(unittest.TestCase):
+    """llvm-project: cmake (clang, lld, lldb, mlir, ...) + tablegen outputs."""
+
+    def test_gd(self):
+        if not clangd() or not os.path.isfile(os.path.join(LLVM, "compile_commands.json")):
+            self.skipTest("clangd / prepared LLVM tree")
+        cases = [
+            ("llvm/lib/Support/StringRef.cpp", "StringRef::find(", "StringRef", "llvm/ADT/StringRef.h"),
+            # a tablegen'd enum: needs the generated .inc
+            # (not inside an assert(): Release builds compile those out)
+            ("llvm/lib/IR/Verifier.cpp", "case Intrinsic::memcpy:", "memcpy", "build/include/llvm/IR/IntrinsicEnums.inc"),
+        ]
+        for f, pat, w, want in cases:
+            path = os.path.join(LLVM, f)
+            if pat not in open(path, errors="replace").read():
+                continue
+            with self.subTest(file=f):
+                r = nvim_lua(GD, env=lua_env(F=path, P=pat, W=w, WAIT=300000))
+                self.assertEqual(r["via"], "lsp", r)
+                self.assertTrue(r["file"].endswith(want), r)
+
+    def test_prepared_ok(self):
+        if not os.path.isfile(os.path.join(LLVM, ".src_prepare.json")):
+            self.skipTest("LLVM tree not prepared")
+        rec = json.load(open(os.path.join(LLVM, ".src_prepare.json")))
+        self.assertEqual(rec["results"]["llvm"]["status"], "ok", rec["results"]["llvm"])
+
+
+AFLPP = os.path.join(SRC, "aflpp", "v5.03c")
+
+
+class Submodules(unittest.TestCase):
+    """AFL++ vendors ~4.5 GB of submodules (qemuafl, QEMU-Nyx, the LibAFL
+    QEMU bridge...): Explore source clones the main tree only, shallow, and
+    fetches a submodule when a path inside it is opened."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not os.path.isdir(os.path.join(AFLPP, ".git")):
+            ensure_tree("aflpp/v5.03c", "https://github.com/AFLplusplus/AFLplusplus", "v5.03c", sub=True)
+
+    def du_mb(self, p):
+        return int(subprocess.run(["du", "-sm", p], capture_output=True, text=True).stdout.split()[0])
+
+    def test_main_tree_small(self):
+        st = subprocess.run(["git", "-C", AFLPP, "submodule", "status"], capture_output=True, text=True).stdout
+        for heavy in ("qemu_bridge/qemu-libafl-bridge", "qemu_mode/qemuafl", "nyx_mode/QEMU-Nyx"):
+            line = next((l for l in st.splitlines() if l.endswith(heavy) or (" " + heavy + " ") in l), "")
+            self.assertTrue(line.startswith("-"), "%s was fetched: %r" % (heavy, line))
+        self.assertLess(self.du_mb(AFLPP), 1024)
+
+    def test_open_path_fetches_submodule(self):
+        sub = os.path.join(AFLPP, "nyx_mode", "packer")
+        r = nvim_lua(r'''
+local src = require("config.src")
+src._watch_submodules(vim.env.T)
+vim.cmd.edit(vim.fn.fnameescape(vim.env.P))
+vim.wait(600000, function()
+  if next(src._fetching) then return false end
+  for _, s in ipairs(src.submodules(vim.env.T)) do if s.abs == vim.env.P then return s.fetched end end
+end, 500)
+local fetched
+for _, s in ipairs(src.submodules(vim.env.T)) do if s.abs == vim.env.P then fetched = s.fetched end end
+emit({ fetched = fetched })''', timeout=900, env=lua_env(T=AFLPP, P=sub))
+        self.assertTrue(r["fetched"], r)
+        depth = subprocess.run(["git", "-C", sub, "rev-list", "--count", "HEAD"], capture_output=True, text=True).stdout
+        self.assertEqual(depth.strip(), "1")  # shallow
+        self.assertLess(self.du_mb(AFLPP), 1024)
+
+    def test_gd_afl_fuzz(self):
+        if not clangd():
+            self.skipTest("clangd")
+        r = nvim_lua(GD, env=lua_env(F=os.path.join(AFLPP, "src/afl-fuzz.c"), P="afl_state_init(afl,", W="afl_state_init"))
+        # the server, or its prototype in include/afl-fuzz.h followed to the
+        # definition through the tag index while the background index is cold
+        self.assertIn(r["via"], ("lsp", "lsp+tags"), r)
+        self.assertTrue(r["file"].endswith("src/afl-fuzz-state.c"), r)
+        self.assertIn("afl_state_init", r["line"])
 
 
 class RefsWhileIndexing(unittest.TestCase):
@@ -433,6 +543,7 @@ class PrepareSafety(unittest.TestCase):
         with open(os.path.join(self.tree, "a.c"), "w") as fh:
             fh.write("int a;\n")
         open(os.path.join(self.tree, "configure"), "w").close()
+        open(os.path.join(self.tree, "meson.build"), "w").close()  # a meson-era QEMU
         self.real_cdb = [{"directory": self.tree, "file": "a.c", "arguments": ["cc", "-DREAL", "-c", "a.c"]}]
         with open(os.path.join(self.tree, "compile_commands.json"), "w") as fh:
             json.dump(self.real_cdb, fh)
@@ -709,26 +820,28 @@ class KernelCdb(unittest.TestCase):
         arm64-only file, a tools/ file, and a header they include."""
         if not clangd():
             self.skipTest("clangd not installed")
+        def first_use(glob_dir, pat):
+            hit = subprocess.run(["rg", "-l", "-F", pat, os.path.join(KERNEL, glob_dir), "-g", "*.c"],
+                                 capture_output=True, text=True).stdout.split()
+            return os.path.relpath(sorted(hit)[0], KERNEL) if hit else None
         cases = [
-            ("drivers/net/wireless/ath/ath9k/hw.c", "kzalloc(", "kzalloc", "include/linux/slab.h"),
-            ("arch/arm64/kernel/cpufeature.c", "kzalloc(", "kzalloc", "include/linux/slab.h"),
-            ("arch/arm64/include/asm/cpufeature.h", "struct arm64_cpu_capabilities", "arm64_cpu_capabilities",
+            # ath9k: allmodconfig only (defconfig leaves it out)
+            (first_use("drivers/net/wireless/ath/ath9k", "= kzalloc("), "= kzalloc(", "kzalloc", "include/linux/slab.h"),
+            # arm64-only code, from the arm64 record build
+            (first_use("arch/arm64/kernel", "= kzalloc("), "= kzalloc(", "kzalloc", "include/linux/slab.h"),
+            # a header included from it, arm64-only too
+            ("arch/arm64/kernel/cpufeature.c", "struct arm64_cpu_capabilities", "arm64_cpu_capabilities",
              "arch/arm64/include/asm/cpufeature.h"),
+            # tools/: user space, synthesised with its own include tree + libc
+            ("tools/perf/util/symbol.c", "malloc(", "malloc", "stdlib.h"),
         ]
-        # a tools/ file: kernel_cdb synthesises it
-        tools = subprocess.run(["rg", "-l", "-F", "malloc(", os.path.join(KERNEL, "tools/perf/util"), "-g", "*.c"],
-                               capture_output=True, text=True).stdout.split()
-        if tools:
-            cases.append((os.path.relpath(tools[0], KERNEL), "malloc(", "malloc", ""))
         for f, pat, w, want in cases:
+            self.assertTrue(f, "no candidate file for " + w)
             path = os.path.join(KERNEL, f)
-            if not os.path.isfile(path) or pat not in open(path, errors="replace").read():
-                continue
             with self.subTest(file=f):
                 r = nvim_lua(GD, env=lua_env(F=path, P=pat, W=w))
-                self.assertIn(r["via"], ("lsp", "tags"), r)
-                if want and r["via"] == "lsp":
-                    self.assertTrue(r["file"].endswith(want), r)
+                self.assertEqual(r["via"], "lsp", r)
+                self.assertTrue(r["file"].endswith(want), r)
 
 
 # ── tmux: the real keys ─────────────────────────────────────────────────────
@@ -781,15 +894,7 @@ class Tmux(unittest.TestCase):
         s = self.wait_for(lambda s: "params.c" in s, 20)
         self.assertIn("params.c", s)
 
-    def test_back_from_menu_explore_source(self):
-        """V3: Explore source started from a menu (no page to go back to):
-        <C-g> (the back key; D was retired) in a source buffer reopens that
-        menu, no E21."""
-        if not os.path.isdir(PWN):
-            self.skipTest("pwntools tree")
-        lua = os.path.join(tempfile.mkdtemp(), "menu.lua")
-        with open(lua, "w") as fh:
-            fh.write('''require("fzf-lua").fzf_exec({ "Explore source", "Something else" }, {
+    MENU_LUA = '''require("fzf-lua").fzf_exec({ "Explore source", "Something else" }, {
   prompt = "MENU> ",
   actions = { default = function(sel)
     if sel[1] == "Explore source" then
@@ -797,22 +902,50 @@ class Tmux(unittest.TestCase):
     end
   end },
 })
-''')
+'''
+
+    def open_from_menu(self):
+        if not os.path.isdir(PWN):
+            self.skipTest("pwntools tree")
+        lua = os.path.join(tempfile.mkdtemp(), "menu.lua")
+        with open(lua, "w") as fh:
+            fh.write(self.MENU_LUA)
         subprocess.run(["tmux", "new-session", "-d", "-s", self.sess, "-x", "200", "-y", "50",
-                        "nvim -c 'luafile %s'" % lua], cwd=CFG)
+                        "nvim -c 'luafile %s'; echo NVIM-EXITED; sleep 30" % lua], cwd=CFG)
         s = self.wait_for(lambda s: "MENU>" in s, 30)
         self.assertIn("MENU>", s)
         self.keys("Enter")
-        s = self.wait_for(lambda s: "src>" in s, 60)
+        self.wait_for(lambda s: "src>" in s, 60)
         self.keys("pwnlib/elf/elf.py")
         time.sleep(2)
         self.keys("Enter")
-        s = self.wait_for(lambda s: "class ELF" in s or "elf.py" in s, 30)
+        self.wait_for(lambda s: "class ELF" in s or "Exposes functionality" in s, 30)
         time.sleep(1)
+
+    def test_back_from_menu_explore_source(self):
+        """V3: Explore source started from a menu (no page to go back to):
+        <C-g> (the back key; D was retired) in a source buffer reopens that
+        menu, no E21."""
+        self.open_from_menu()
         self.keys("C-g")
         s = self.wait_for(lambda s: "MENU>" in s or "E21" in s, 30)
         self.assertNotIn("E21", s)
         self.assertIn("MENU>", s)
+
+    def test_quit_from_menu_explore_source(self):
+        """:q in the (only) source window opened from a menu reopens the
+        menu instead of quitting Neovim."""
+        self.open_from_menu()
+        self.keys(":q", "Enter")
+        s = self.wait_for(lambda s: "MENU>" in s or "NVIM-EXITED" in s, 30)
+        self.assertNotIn("NVIM-EXITED", s)
+        self.assertIn("MENU>", s)
+        # and once back, :q behaves normally again (no second "back")
+        self.keys("Escape")
+        time.sleep(1)
+        self.keys(":qa!", "Enter")
+        s = self.wait_for(lambda s: "NVIM-EXITED" in s, 20)
+        self.assertIn("NVIM-EXITED", s)
 
     def test_qemu_gr_lists_rows(self):
         t = next((q for q in QEMUS if os.path.isfile(os.path.join(q, "compile_commands.json"))), None)

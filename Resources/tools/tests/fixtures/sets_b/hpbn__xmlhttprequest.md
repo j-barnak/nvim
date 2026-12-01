@@ -143,6 +143,7 @@ Access-Control-Allow-Headers: My-Custom-Header
 ...
 
 (actual HTTP request) (3)
+
 ```
 
 1.  Preflight OPTIONS request to verify permissions

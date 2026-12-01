@@ -20,7 +20,7 @@ DRAFT = os.path.join(R.DATA, "std", "c-draft")
 
 
 def version():
-    return "ISO/IEC 9899:2024 draft"
+    return "ISO-IEC 9899-2024 draft"
 
 
 def tree():

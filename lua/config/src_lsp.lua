@@ -42,13 +42,110 @@ M.GD_TIMEOUT = 3000 -- ms before gd gives up on the server and uses tags
 
 -- ── paths ───────────────────────────────────────────────────────────────────
 
---- True when `path` is under the src directory (any depth, tree or not).
+-- Trees that are not clones under the src directory: an installed Python
+-- package's directory (site-packages, opened by :DocsPython's "Browse
+-- source" through src.open_dir). Registered for the session by
+-- M.register_tree; they get exactly what a cloned tree gets (read-only,
+-- the keys, src-ty), with their tag file kept elsewhere (`tags`) and ty
+-- pointed at the interpreter the package belongs to (`venv`).
+M.extra = {}
+
+--- Register `dir` as a source tree: { tags = tagfile, venv = prefix|nil,
+--- python = interpreter }.
+function M.register_tree(dir, opts)
+	dir = vim.fs.normalize(dir):gsub("/$", "")
+	-- several packages of one site-packages share the tree; each brings its
+	-- own tag file for its own paths (opts.tagmap: { prefix, tags }...)
+	local tagmap = M.extra[dir] and M.extra[dir].tagmap or {}
+	for _, t in ipairs((opts or {}).tagmap or {}) do
+		tagmap = vim.tbl_filter(function(x) return x.prefix ~= t.prefix end, tagmap)
+		tagmap[#tagmap + 1] = t
+	end
+	local rec = vim.tbl_extend("force", opts or {}, { dir = dir, prefixes = { dir .. "/" }, tagmap = tagmap })
+	local real = uv.fs_realpath(dir)
+	if real and real ~= dir then
+		rec.prefixes[#rec.prefixes + 1] = real .. "/"
+	end
+	M.extra[dir] = rec
+	local pats = {}
+	for _, p in ipairs(rec.prefixes) do
+		pats[#pats + 1] = p .. "*"
+	end
+	-- (the src directory's own autocmds, for this tree: read-only on read, a
+	-- server back on entering, the tree's servers stopped with its last buffer)
+	local grp = vim.api.nvim_create_augroup("jb.src_lsp.extra:" .. dir, { clear = true })
+	vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+		group = grp,
+		pattern = pats,
+		callback = function(ev)
+			vim.bo[ev.buf].readonly = true
+			vim.bo[ev.buf].modifiable = false
+		end,
+	})
+	vim.api.nvim_create_autocmd("BufEnter", {
+		group = grp,
+		pattern = pats,
+		callback = function(ev)
+			if vim.b[ev.buf].src_keys and #M.clients({ bufnr = ev.buf }) == 0 then
+				M.attach(ev.buf)
+			end
+		end,
+	})
+	vim.api.nvim_create_autocmd("BufUnload", {
+		group = grp,
+		pattern = pats,
+		callback = function(ev)
+			vim.schedule(function()
+				for _, b in ipairs(vim.api.nvim_list_bufs()) do
+					if b ~= ev.buf and vim.api.nvim_buf_is_loaded(b) and M.tree_of(vim.api.nvim_buf_get_name(b)) == dir then
+						return
+					end
+				end
+				M.stop_tree(dir)
+			end)
+		end,
+	})
+	return rec
+end
+
+--- The tag file for `path` in `tree`.
+function M.tags_for(tree, path)
+	local ex = M.extra[tree]
+	if ex then
+		for _, t in ipairs(ex.tagmap or {}) do
+			if path == t.prefix or path:sub(1, #t.prefix) == t.prefix then
+				return t.tags
+			end
+		end
+		return ex.tags or ""
+	end
+	return tree .. "/.srctags"
+end
+
+local function extra_of(path)
+	for dir, rec in pairs(M.extra) do
+		for _, p in ipairs(rec.prefixes) do
+			if path:sub(1, #p) == p then
+				return dir, p
+			end
+		end
+	end
+end
+
+--- True when `path` is under the src directory (any depth, tree or not),
+--- or in a registered tree (M.register_tree).
 function M.is_src_path(path)
 	if not path or path == "" then
 		return false
 	end
 	for _, p in ipairs(prefixes) do
 		if path:sub(1, #p) == p then
+			return true, p
+		end
+	end
+	if next(M.extra) then
+		local dir, p = extra_of(path)
+		if dir then
 			return true, p
 		end
 	end
@@ -61,6 +158,12 @@ function M.tree_of(path)
 	local ok, p = M.is_src_path(path)
 	if not ok then
 		return nil
+	end
+	if next(M.extra) then
+		local dir = path and extra_of(path)
+		if dir then
+			return dir
+		end
 	end
 	local a, b = path:sub(#p + 1):match("^([^/]+)/?([^/]*)")
 	if not a or a:sub(1, 1) == "." or a:match("%.tmp$") then
@@ -235,6 +338,12 @@ function BUILD.ty(tree)
 	c.cmd = { "ty", "server" }
 	c.filetypes = { "python" }
 	c.settings = { ty = { diagnosticMode = "off" } }
+	-- a registered site-packages tree: ty resolves imports in the
+	-- environment the package is installed in
+	local ex = M.extra[tree]
+	if ex and ex.venv then
+		c.cmd_env = { VIRTUAL_ENV = ex.venv, CONDA_PREFIX = ex.conda and ex.venv or nil }
+	end
 	return c
 end
 
@@ -484,8 +593,50 @@ function M.goto_definition()
 		end
 		vim.lsp.util.show_document(locs[1], client.offset_encoding, { focus = true })
 		vim.b.src_gd_via = "lsp"
-		M._follow_forward_typedef(w)
+		if not M._follow_forward_typedef(w) then
+			M._follow_prototype(w)
+		end
 	end, buf)
+end
+
+-- clangd answers a function's DECLARATION (a prototype in a header, often a
+-- generated one like QEMU's build/qapi/qapi-commands-*.h) until its index
+-- has the file that defines it. When gd lands on `...name(...);` take the
+-- tag index's function definition instead, if it has exactly one.
+function M._follow_prototype(w)
+	local line = vim.api.nvim_get_current_line()
+	if not (line:find(w, 1, true) and line:match("%)%s*;%s*$") or line:match("[,(]%s*$")) then
+		return false
+	end
+	if not vim.api.nvim_buf_get_name(0):match("%.h[hp]*$") then
+		return false
+	end
+	local ok, tags = pcall(vim.fn.taglist, "^" .. w .. "$")
+	local defs = {}
+	for _, t in ipairs(ok and tags or {}) do
+		if t.kind == "f" and t.name == w and not t.filename:match("%.h[hp]*$") then
+			defs[#defs + 1] = t
+		end
+	end
+	if #defs ~= 1 then
+		return false
+	end
+	local t = defs[1]
+	local f = t.filename
+	if not f:match("^/") then
+		local tree = M.tree_of(vim.api.nvim_buf_get_name(0))
+		f = tree and (tree .. "/" .. f) or f
+	end
+	vim.cmd("normal! m'")
+	vim.cmd("edit " .. vim.fn.fnameescape(f))
+	if tonumber(t.line) then
+		pcall(vim.api.nvim_win_set_cursor, 0, { tonumber(t.line), 0 })
+	else
+		local pat = (t.cmd or ""):gsub("^/%^?", ""):gsub("%$?/$", "")
+		vim.fn.search("\\V" .. vim.fn.escape(pat, "\\"), "w")
+	end
+	vim.b.src_gd_via = "lsp+tags"
+	return true
 end
 
 -- A forward typedef (`typedef struct MachineClass MachineClass;`, QEMU's
@@ -498,7 +649,7 @@ function M._follow_forward_typedef(w)
 	local line = vim.api.nvim_get_current_line()
 	local kw, tag, alias = line:match(FWD)
 	if not (kw == "struct" or kw == "union" or kw == "enum") or (alias ~= w and tag ~= w) then
-		return
+		return false
 	end
 	local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
 	local here = vim.api.nvim_win_get_cursor(win)
@@ -513,8 +664,8 @@ function M._follow_forward_typedef(w)
 				end
 				vim.cmd("edit " .. vim.fn.fnameescape(f))
 				local pat = (t.cmd or ""):gsub("^/%^?", ""):gsub("%$?/$", "")
-				if t.line then
-					pcall(vim.api.nvim_win_set_cursor, 0, { t.line, 0 })
+				if tonumber(t.line) then
+					pcall(vim.api.nvim_win_set_cursor, 0, { tonumber(t.line), 0 })
 				elseif pat ~= "" then
 					vim.fn.search("\\V" .. vim.fn.escape(pat, "\\"), "w")
 				end
@@ -551,6 +702,7 @@ function M._follow_forward_typedef(w)
 		end, buf)
 	end
 	attempt(15)
+	return true
 end
 
 -- Which src clients are still building their index ($/progress), so gr
@@ -694,7 +846,7 @@ function M.setup_buffer(buf)
 	vim.bo[buf].modifiable = false
 	pcall(vim.diagnostic.enable, false, { bufnr = buf })
 	if tree then
-		local tagfile = tree .. "/.srctags"
+		local tagfile = M.tags_for(tree, name)
 		if vim.bo[buf].tags == "" or vim.bo[buf].tags == vim.go.tags then
 			vim.bo[buf].tags = tagfile
 		end

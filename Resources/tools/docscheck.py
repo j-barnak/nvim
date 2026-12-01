@@ -52,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import docsbuild as B  # noqa: E402
 
-STEPS = ["integrity", "lint", "audit", "tests", "entries"]
+STEPS = ["integrity", "lint", "audit", "tests", "entries", "verify"]
 # Test modules that rebuild whole sets from the HTML cache (minutes each), the
 # property tests over every fixture (half an hour), and the pipeline's own
 # suite: left out by `fast`.
@@ -336,6 +336,33 @@ def check_integrity(names):
                 if i and ln.isdigit() and not 1 <= int(ln) <= n:
                     st.problem("%s:%d" % (rel(p), no), "anchor %s -> line %s, the page has %d" % (i, ln, n))
 
+    # header API trees (<provider>/<version>/api, source_api_build.py): a
+    # row's line must show its name (they are declarations, not aliases)
+    import glob as _g2
+    for sym in sorted(_g2.glob(os.path.join(B.DATA, "*", "*", "api", "symbols.tsv"))):
+        prov = sym[len(B.DATA) + 1:].split(os.sep)[0]
+        if want and prov not in want:
+            continue
+        top = os.path.dirname(sym)
+        cache, bad = {}, 0
+        for no, line in enumerate((B.read_text(sym, "") or "").split("\n"), 1):
+            f = line.split("\t")
+            if len(f) != 4 or not f[3].isdigit():
+                continue
+            if f[2] not in cache:
+                if len(cache) > 256:
+                    cache.clear()
+                cache[f[2]] = (B.read_text(os.path.join(top, f[2]), "") or "").split("\n")
+            ls = cache[f[2]]
+            n = int(f[3])
+            text = ls[n - 1] if 1 <= n <= len(ls) else ""
+            if B._short(f[0]).lower() not in B._plain(text):
+                bad += 1
+                if bad <= 20:
+                    st.problem("%s:%d" % (rel(sym), no), "%s (%s) -> %s:%s, a line without the name: %r" % (
+                        f[0], f[1], f[2], f[3], text[:80]))
+        if bad > 20:
+            st.problem(rel(sym), "... %d more API rows on a line without their name" % (bad - 20))
     # rendered man pages (docsbuild.py update man)
     if not want or "man" in want:
         midx = os.path.join(B.MANDIR, "index.tsv")
@@ -658,6 +685,25 @@ def write_report(steps, fast, names, t0):
     return ok, base + ".md", data
 
 
+def run_guarded(name, fn):
+    """A step whose module is missing or crashes is a clear problem line of
+    that step, never a crash of the whole check."""
+    try:
+        s = fn()
+        if not isinstance(s, Step):
+            raise TypeError("the step returned %r, not a Step" % type(s).__name__)
+        return s
+    except Exception as e:
+        import traceback
+        st = Step(name)
+        where = traceback.extract_tb(e.__traceback__)[-1] if e.__traceback__ else None
+        st.problem("%s.py" % ("docs_verify_all" if name == "verify" else name),
+                   "the step could not run: %s: %s%s" % (
+                       type(e).__name__, e, (" (%s:%d)" % (os.path.basename(where.filename), where.lineno))
+                       if where else ""))
+        return st.done("did not run")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("names", nargs="*", help="`fast`, then set / site names")
@@ -688,6 +734,11 @@ def main():
             s = check_audit(names)
         elif name == "tests":
             s = check_tests(fast)
+        elif name == "verify":
+            # the generated invariant checks (docs_verify_all.py): per-entry
+            # File/Grep/Symbol/Menus/Src/UI columns, CHECKLIST.md. Part of the
+            # fast tier too (it is passed `fast`).
+            s = run_guarded(name, lambda: __import__("docs_verify_all").docscheck_step(Step, names, fast))
         else:
             s = check_entries(names, fast)
         step_log("%s: %s (%s)" % (name, s.status, s.detail))

@@ -19,7 +19,7 @@ SCOPE = "kafl"
 
 
 def version():
-    return "kafl.fuzzer master / kAFL v0.9.1 docs"
+    return "kafl.fuzzer-master (docs kAFL v0.9.1)"
 
 
 def tree():

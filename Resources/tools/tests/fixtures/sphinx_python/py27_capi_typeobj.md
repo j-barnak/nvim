@@ -22,6 +22,7 @@ typedef struct _typeobject {
     setattrfunc tp_setattr;
     cmpfunc tp_compare;
     reprfunc tp_repr;
+
 ```
 
 ## `PyObject* PyObject._ob_next`

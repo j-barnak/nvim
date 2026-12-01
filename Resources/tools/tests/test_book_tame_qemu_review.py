@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
@@ -107,6 +108,7 @@ def norm(s):
     """Markup-free, whitespace-collapsed text of one block."""
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
     s = re.sub(r"\[\^\d+\]", "", s)
+    s = re.sub(r"\[\[(\d+)\]\]\([^)]*\)", r"[\1]", s)  # ruling-1 citation [[N]](target)
     s = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)", r"\1", s)
     s = re.sub(r"<(https?://[^>]+|[^<>@\s]+@[^<>\s]+)>", r"\1", s)
     s = s.replace("²", "^(2)")
@@ -126,6 +128,23 @@ def blocks(text):
             if item.strip():
                 out.append(item.strip())
     return out
+
+
+def norm_md(s):
+    """Block text with its markdown emphasis/code kept; links reduced to their text,
+    citation links to their [N] label, list markers dropped, whitespace collapsed."""
+    s = re.sub(r"\\\[\[(\d+)\]\([^)]*\)\\\]", r"[\1]", s)
+    s = re.sub(r"\[\\\[(\d+)\\\]\]\([^)]*\)", r"[\1]", s)
+    s = re.sub(r"\[\[(\d+)\]\]\([^)]*\)", r"[\1]", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
+    s = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)", r"\1", s)
+    s = re.sub(r"\s*\[\^1\]", "[^1]", s)
+    s = re.sub(r"^\s*(?:[-+*]\s+)?(?:(?:\d+\.|\\?\[\d+\\?\])(?=\s))?\s*", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# the only accepted deviations from the PDF's markup (see REVIEW.md)
+MD_ALT = {"`dcauquil@quarkslab.com`": "<dcauquil@quarkslab.com>", "`ObjectClass)`": "`ObjectClass`)"}
 
 
 @unittest.skipIf(False, "")
@@ -292,6 +311,140 @@ class TameQemuBook(unittest.TestCase):
                 bad.append("Listing %d: caption %r" % (L["n"], cap[0]))
         self.assertEqual(bad, [])
 
+    def test_prose_markup_exact(self):
+        """Every block with its italics, bold, code spans, citations and footnote mark."""
+        got = [norm_md(b) for b in blocks(book_text())]
+        bad = []
+        for b in TRUTH["blocks"]:
+            w = norm_md(b)
+            alts = [w] + [w.replace(k, v) for k, v in MD_ALT.items() if k in w]
+            if not any(a in got for a in alts):
+                bad.append(w[:120])
+        self.assertEqual(bad[:SHOW], [], "%d blocks differ in markup" % len(bad))
+
+    def test_citations_link_to_references(self):
+        t = book_text()
+        prose = strip_fences(t)
+        self.assertEqual(re.findall(r"(?<![\\\[])\[\d{1,2}\](?!\()", prose), [], "bare [N] (the viewer hides the brackets)")
+        want = sorted(int(n) for b in TRUTH["blocks"] if not re.match(r"\[\d+\] ", b)
+                      for n in re.findall(r"\[(\d+)\]", re.sub(r"`[^`]*`", "", b)))
+        # Ruling 1's house form [[N]](target) is the only accepted form (the viewer's _delink escapes the
+        # visible [N] so it shows "Avatar2[1]"); escaped variants are refused.
+        self.assertEqual(re.findall(r"\\\[\[\d+\]\([^)]*\)\\\]|\[\\\[\d+\\\]\]\([^)]*\)", prose)[:SHOW], [],
+                         "citations must use ruling 1's [[N]](target)")
+        links = [(a, ta, "", "") for a, ta in re.findall(r"\[\[(\d+)\]\]\(([^)]*)\)", prose)]
+        got = []
+        anc = {}
+        for f in glob.glob(os.path.join(BOOK, "*.anc")):
+            for row in open(f, encoding="utf-8"):
+                k, _, ln = row.rstrip("\n").partition("\t")
+                anc[(os.path.basename(f)[:-4] + ".md", k)] = int(ln)
+        bad = []
+        for a, ta, b, tb in links:
+            n, target = int(a or b), ta or tb
+            got.append(n)
+            fn, _, frag = target.replace("%20", " ").partition("#")
+            ln = anc.get((fn, frag))
+            if ln is None:
+                bad.append("[%d] -> %s: no anchor" % (n, target))
+                continue
+            line = open(os.path.join(BOOK, fn), encoding="utf-8").read().split("\n")[ln - 1]
+            if not re.match(r"^\s*(?:[-*+]\s+)?(?:%d\.|\\?\[%d\\?\])\s" % (n, n), line):
+                bad.append("[%d] -> %s line %d is %r" % (n, target, ln, line[:40]))
+        self.assertEqual(sorted(got), want, "citation links")
+        self.assertEqual(bad, [])
+
+    def test_citations_on_screen(self):
+        """What the real viewer buffer holds (docs_dump.lua page: the delinked lines). A visible [N]
+        must be escaped there (\\[N\\], the escape is concealed); a bare [N] is concealed by
+        treesitter's markdown_inline as a shortcut link and shows as a glued digit."""
+        import shutil
+        if not shutil.which("nvim"):
+            self.skipTest("nvim not installed")
+        want = {}
+        for b in TRUTH["blocks"]:
+            if re.match(r"\[\d+\] ", b):
+                continue
+            for w, n in re.findall(r"(\w+)\*?\[(\d+)\]", re.sub(r"`[^`]*`", "", b)):
+                want[(w, n)] = want.get((w, n), 0) + 1
+        seen, bare = {}, []
+        with tempfile.TemporaryDirectory() as d:
+            for p in chapters():
+                if "References.md#ref-" not in open(p, encoding="utf-8").read():
+                    continue
+                out = tempfile.mkdtemp(dir=d)
+                subprocess.run(["nvim", "--headless", "-l", os.path.join(TOOLS, "docs_dump.lua"), "page", p, BOOK, out],
+                               capture_output=True, timeout=120, cwd=ROOT)
+                shown = [f for f in glob.glob(os.path.join(out, "pages", "*.md")) if not f.endswith(".src.md")]
+                self.assertTrue(shown, "no viewer dump for " + p)
+                buf = open(shown[0], encoding="utf-8").read()
+                for w, n in re.findall(r"(\w+)\*?\\\[(\d+)\\\]", buf):
+                    seen[(w, n)] = seen.get((w, n), 0) + 1
+                bare += [os.path.basename(p) + ": " + m for m in re.findall(r"\w+\*?(?<!\\)\[\d+\](?!\()", strip_fences(buf))]
+        self.assertEqual(bare, [], "bare [N] in the viewer buffer (concealed on screen)")
+        self.assertEqual(seen, want, "citations as the viewer shows them")
+
+    def test_caption_markup_exact(self):
+        t = book_text()
+        bad = []
+        for F in TRUTH["figures"]:
+            if "*Fig. %d.* %s" % (F["n"], F["caption_md"]) not in t:
+                bad.append("Fig. %d caption" % F["n"])
+            for alt in re.findall(r"!\[([^\]]*)\]\([^)]*p0*%d-[^)]*\)" % F["page"], t):
+                if norm(F["caption_md"]) in alt:
+                    bad.append("Fig. %d alt repeats the caption" % F["n"])
+        for L in TRUTH["listings"]:
+            if L["n"] and not re.search(r"(?m)^\*Listing %d\.\* %s$" % (L["n"], re.escape(L["caption_md"])), t):
+                bad.append("Listing %d caption" % L["n"])
+        self.assertEqual(bad, [])
+
+    def test_heading_markup(self):
+        self.assertRegex(book_text(), r"(?m)^#+ 10\.1 Connecting the QEMU console to our \*SERCOM0\* interface$")
+
+    def test_superscript_ruling_19(self):
+        self.assertIn("SPI or I^(2)C Flash", book_text())
+
+    def test_internal_links(self):
+        """The PDF's 66 GoTo links ("listing N", "Fig N", "figure N", "see 5.2", "Section 8"): same
+        sequence, label = target number, and each anchor lands on that listing / figure / heading."""
+        want = [(x["kind"], x["n"]) for x in TRUTH["internal_links"]]
+        got, bad = [], []
+        lst = {str(L["n"]): "\n".join(L["lines"]) for L in TRUTH["listings"] if L["n"]}
+        heads = {h["number"]: "%s %s" % (h["number"], h["title"]) for h in TRUTH["headings"] if h["number"]}
+        for p in chapters():
+            text = strip_fences(open(p, encoding="utf-8").read())
+            for label, href, kind, num in re.findall(r"(?<!!)\[([\d.]+)\]\(([^)#]*)#(listing|fig|section)-([\d.]+)\)", text):
+                got.append((kind, label))
+                if label != num:
+                    bad.append("%s label %s -> #%s-%s" % (os.path.basename(p), label, kind, num))
+                fn = os.path.join(BOOK, urllib.parse.unquote(href)) if href else p
+                anc = {}
+                if os.path.exists(fn[:-3] + ".anc"):
+                    for row in open(fn[:-3] + ".anc", encoding="utf-8"):
+                        k, _, ln = row.rstrip("\n").partition("\t")
+                        anc[k] = int(ln)
+                ln = anc.get("%s-%s" % (kind, num))
+                if ln is None or not os.path.exists(fn):
+                    bad.append("%s: #%s-%s has no anchor in %s" % (os.path.basename(p), kind, num, os.path.basename(fn)))
+                    continue
+                lines = open(fn, encoding="utf-8").read().split("\n")
+                at = lines[ln - 1]
+                if kind == "listing":
+                    body = []
+                    for l in lines[ln:]:
+                        if l.startswith("```"):
+                            break
+                        body.append(l.expandtabs(8).rstrip())
+                    ok = at.startswith("```") and "\n".join(body) == lst.get(num)
+                elif kind == "fig":
+                    ok = at.startswith("![Fig. %s]" % num) or at.startswith("*Fig. %s.*" % num)
+                else:
+                    ok = re.match(r"^#+ (.*)$", at) is not None and norm(at.lstrip("#")) == heads.get(num)
+                if not ok:
+                    bad.append("%s: #%s-%s lands on %r" % (os.path.basename(p), kind, num, at[:50]))
+        self.assertEqual(got, want, "internal link sequence")
+        self.assertEqual(bad[:SHOW], [])
+
     # ---- figures, footnotes, references -----------------------------------
     def test_figures(self):
         prose = strip_fences(book_text()).split("\n")
@@ -336,6 +489,10 @@ class TameQemuBook(unittest.TestCase):
             r = subprocess.run([sys.executable, os.path.join(TOOLS, "docs_lint.py"), "--site", BOOK, "--json", js],
                                capture_output=True, text=True, timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+            m = re.search(r"escapes by character: (.*)", r.stdout)
+            # the only escape this paper needs is the literal * in *qdev_prop_set\*()*; the ruling-1
+            # citation form [[N]](target) needs none
+            self.assertIn(m.group(1).strip() if m else "", ("\\* 1",), "backslash escapes in prose")
 
 
 if __name__ == "__main__":

@@ -60,6 +60,17 @@ FZF = shutil.which("fzf")
 xfail = (lambda f: f) if os.environ.get("TASKS_SHOW_XFAIL") else unittest.expectedFailure
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def have_qemu():
     return os.path.isdir(QDIR) and any(
         os.path.isfile(os.path.join(QDIR, v, "site", "symbols.tsv")) for v in os.listdir(QDIR)
@@ -146,6 +157,9 @@ GREP = [
     ("T6", "qemu", "VMSTATE_END_OF_LIST", ["devel/migration/main.md"], None),
     ("T6", "qemu", "migrate_set_capability", ["devel/migration/"], None),
     ("T6", "qemu", "-incoming", ["system/invocation.md", "devel/migration/main.md"], None),
+    ("T4", "qemu", "sysbus_init_mmio", ["api/hw/core/sysbus.h"], None),
+    ("T4", "qemu", "sysbus_init_irq", ["api/hw/core/sysbus.h"], None),
+    ("T8", "qemu", "tcg_gen_addi_i32", ["api/tcg/tcg-op-common.h"], None),
     # T7 block layer
     # literal "qemu-img create" cannot reach the page's "### `create ..." heading
     ("T7", "qemu", "qemu-img create", ["tools/qemu-img.md"], None),
@@ -176,9 +190,8 @@ GREP = [
 GAPS = [
     # (2026-11-30: MachineState, TYPE_MACHINE, DEFINE_MACHINE, default_ram_size,
     # compat_props, CPUClass are found now: qemu/<ver>/api)
-    ("T4", "sysbus_init_mmio", "include/hw/core/sysbus.h"),
-    ("T4", "sysbus_init_irq", "include/hw/core/sysbus.h"),
-    ("T8", "tcg_gen_addi_i32", "include/tcg/tcg-op-common.h"),
+    # (sysbus_init_mmio, sysbus_init_irq, tcg_gen_addi_i32: found now, the
+    # Source API lists every public declaration: moved to GREP)
     ("T10", "cpu_physical_memory_rw", "include/exec/cpu-common.h"),
 ]
 
@@ -211,15 +224,15 @@ RANK = [
     ("T2", "qemu", "hmp-commands.hx", ["devel/writing-monitor-commands.md"], 1, None),
     ("T4", "qemu", "-device", ["system/invocation.md"], 1, "'## -device VGA' headings of device pages first"),
     ("T5", "qemu", "info mtree", ["system/monitor.md"], 1, None),  # passes 2026-11-30
-    ("T5", "qemu", "--trace", ["devel/tracing.md", "system/invocation.md"], 3, "qemu-img/qemu-nbd --trace symbols first"),
+    ("T5", "qemu", "--trace", ["devel/tracing.md", "system/invocation.md"], 3, None),
     ("T6", "qemu", "migrate_set_capability", ["devel/migration/"], 1, "Removed features headings first"),
-    ("T7", "qemu", "qemu-img create", ["tools/qemu-img.md"], 3, "Removed features heading first; qemu-img.md ~7th"),
-    ("T7", "qemu", "qemu-img convert", ["tools/qemu-img.md"], 3, "Removed features heading first"),
+    ("T7", "qemu", "qemu-img create", ["tools/qemu-img.md"], 3, None),
+    ("T7", "qemu", "qemu-img convert", ["tools/qemu-img.md"], 3, None),
     ("T7", "qemu", "blockdev-add", ["interop/qemu-qmp-ref.md"], 1, None),
     ("T7", "qemu", "block-commit", ["interop/live-block-operations.md", "interop/qemu-qmp-ref.md"], 1, None),
     ("T8", "qemu", "-cpu host", ["system/qemu-cpu-models.md", "system/i386/cpu.md"], 3,
      "board pages' example command lines first; cpu-models ~11th"),
-    ("T8", "qemu", "icount", ["devel/tcg-icount.md"], 3, "invocation/manpage -icount headings first"),
+    ("T8", "qemu", "icount", ["devel/tcg-icount.md"], 3, None),
 ]
 
 # Symbols a developer types at :DocsSymbol qemu: (task, query, expected display fragment)
@@ -296,6 +309,7 @@ ROUTES = {
     "root": [],
     "versions": ["QEMU"],
     "vmenu": ["QEMU", "v11.1.4"],
+    "books": ["Books"],
     "sections": VBROWSE,
     "devel": VBROWSE + ["Developer Information"],
     "system": VBROWSE + ["System Emulation"],
@@ -308,9 +322,10 @@ MENU_OK = [
     ("versions", "11.1", "v11.1.4"),
     ("vmenu", "api", "API index (every documented name)"),
     ("vmenu", "browse", "Browse documentation"),
-    # QEMU Internals (Airbus) is reached from the QEMU menu (not a root row)
-    ("vmenu", "qemu internals", "QEMU Internals (Airbus Seclab deep dive)"),
-    ("vmenu", "internals", "QEMU Internals (Airbus Seclab deep dive)"),
+    # QEMU Internals (Airbus) is a book: reached from Books, not the QEMU menu
+    # (owner, 2026-11-30)
+    ("books", "qemu internals", "QEMU Internals (Airbus Seclab)"),
+    ("books", "airbus", "QEMU Internals (Airbus Seclab)"),
     ("vmenu", "source api", "Source API (include/ headers, -d log items)"),
     ("vmenu", "qmp", "python-qemu-qmp"),
     ("sections", "dev", "Developer Information"),
@@ -576,6 +591,11 @@ def sym_display(row):
 
 
 def fzf_filter(rows, query, opts=None):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     args = [FZF, "--filter", query] + fzf_args(opts)
     p = subprocess.run(args, input="\n".join(map(str, rows)), capture_output=True, text=True, timeout=120)
     return p.stdout.splitlines()
@@ -1052,7 +1072,9 @@ QMPT_GREP = [
      "row ~90 of 103: every API signature heading containing 'Error **errp' outranks the pages that explain it"),
     ("P1_14", "qemu", "qapi_event_send", [QAPI_GEN], 1, None),
     ("P1_15", "qemu", "hmp-commands.hx", [WMC], 1, None),
-    ("P1_16", "qemu", "monitor_printf", [WMC], 1, None),
+    # (monitor_printf: the generated prototype row (api/monitor/monitor.h) leads,
+    # as copy_to_user's does in linux; WMC, the how-to that uses it, is next)
+    ("P1_16", "qemu", "monitor_printf", [WMC], 2, None),
     ("P1_17", "qemu", "hmp_info_", [WMC], 1, None),
     ("P1_18", "qemu", "server greeting", [QMP_SPEC], 1, None),
     ("P1_19", "qemu", "qmp_capabilities", [QMP_REF], 1, None),
@@ -1083,18 +1105,32 @@ QMPT_GREP = [
     ("P3_03", "qemu", "-D logfile", ["Invocation"], 1, None),
     ("P3_04", "qemu", "-s -S", ["GDB usage"], 1, "target-avr.md's example command line ranks above gdb.md"),
     ("P3_05", "qemu", "target remote", ["GDB usage"], 1, None),
-    ("P3_08", "qemu", "info mtree", ["QEMU Monitor"], 1, "fuzzing.md body text above the monitor's command list"),
-    ("P3_09", "qemu", "info qtree", ["QEMU Monitor"], 1, "specs/fsi.md example above the monitor's command list"),
+    ("P3_08", "qemu", "info mtree", ["QEMU Monitor"], 1, None),
+    ("P3_09", "qemu", "info qtree", ["QEMU Monitor"], 1, None),
     ("P3_10", "qemu", "info registers", ["QEMU Monitor"], 1, None),
-    ("P3_11", "qemu", "--trace", ["Tracing", "Invocation"], 3, "qemu-img/qemu-nbd/... --trace option rows first; tracing.md 7th"),
+    ("P3_11", "qemu", "--trace", ["Tracing", "Invocation"], 3, None),  # (the programs' --trace rows are one row since 2026-11-30)
     ("P3_12", "qemu", "trace backends", ["Tracing"], 1, None),
     ("P3_13", "qemu", "trace-events", ["Tracing"], 1, None),
     ("P3_14", "qemu", "migrate_set_capability", ["QEMU Monitor", "Migration", "migration"], 3, None),
-    ("P3_15", "qemu", "info migrate", ["QEMU Monitor"], 1, "removed-features heading 'info migrate-cache-size' first"),
+    ("P3_15", "qemu", "info migrate", ["QEMU Monitor"], 1, None),
     ("P3_17", "qemu", "LOG_GUEST_ERROR", ["log.h"], 3, None),
     ("P3_18", "qemu-internals", "MemoryRegion", ["deep dive"], 1, None),
     ("P3_19", "qemu-internals", "realize", ["deep dive"], 1, None),
     ("P3_20", "", "gdbstub", ["GDB usage", "gdbstub"], 3, None),
+    # round 3 depth: a command with a struct ('boxed') argument and an async
+    # completion event; a plugin with inline STORE / conditional / syscall
+    # callbacks; user-mode gdbstub
+    ("P1_40", "qemu", "'boxed'", [QAPI_GEN], 1, None),
+    ("P1_41", "qemu", "DUMP_COMPLETED", [QMP_REF], 1, None),
+    ("P1_43", "qemu", "'coroutine': true", [QAPI_GEN], 1, None),
+    ("P2_33", "qemu", "QEMU_PLUGIN_INLINE_STORE_U64", [TCGP, "qemu-plugin.h"], 1, None),
+    ("P2_34", "qemu", "QEMU_PLUGIN_COND_GE", [TCGP, "qemu-plugin.h"], 1, None),
+    ("P2_37", "qemu", "tests/tcg/plugins/syscall.c", ["Emulation"], 1, None),
+    ("P3_30", "qemu", "QEMU_GDB", ["User space emulator"], 1, None),
+    ("P3_31", "qemu", "qqemu.sstepbits", ["GDB usage"], 1, None),
+    # upstream documents the QEMU_STRACE variable only; '-strace' (qemu-x86_64 -h) has no doc
+    ("P3_32", "qemu", "QEMU_STRACE", ["User space emulator"], 1, None),
+    ("P3_33", "qemu", "-g endpoint", ["User space emulator"], 1, None),
 ]
 
 # :DocsSymbol qemu: (id, typed, expected display "name (kind" (whitespace-
@@ -1130,15 +1166,22 @@ QMPT_SYM = [
      "qemu_plugin_register_vcpu_mem_inline_per_vcpu (c:", 1, None),
     ("P2_29", "qemu_plugin_scoreboard_free", "qemu_plugin_scoreboard_free (c:", 1, None),
     ("P3_16", "qemu_log_mask", "qemu_log_mask (c:", 1, None),
-    # genuine gaps (expected failures, with where the name really lives)
-    ("P1_13", "error_setg", "error_setg (c:", 1,
-     "include/qapi/error.h documents its API in one plain block comment (no /** kernel-doc), "
-     "so the Source API set has no error.h page; only examples on writing-monitor-commands.md"),
-    ("P2_25", "qemu_plugin_num_vcpus", "qemu_plugin_num_vcpus (c:", 1,
-     "include/qemu/qemu-plugin.h: '/* returns how many vcpus were started at this point */' is a plain comment"),
-    ("P3_21", "info mtree", "mtree (hmp:command", 3,
-     "HMP 'info' subcommands (hmp-commands-info.hx) are list items on system/monitor.md, not symbols "
-     "(119 hmp:command rows, none for 'info ...')"),
+    # (error_setg, qemu_plugin_num_vcpus: the Source API lists plain-comment
+    # declarations too since 2026-11-30; HMP 'info' subcommands are indexed)
+    ("P1_13", "error_setg", "error_setg (c:", 1, None),
+    ("P2_25", "qemu_plugin_num_vcpus", "qemu_plugin_num_vcpus (c:", 1, None),
+    ("P3_21", "info mtree", "mtree (hmp:command", 3, None),
+    # round 3 depth
+    ("P1_42", "dump-guest-memory", "dump-guest-memory (qapi:command", 1, None),
+    ("P1_44", "qtest_qmp_eventwait", "qtest_qmp_eventwait (c:", 1, None),
+    ("P1_45", "aio_bh_schedule_oneshot", "aio_bh_schedule_oneshot (c:", 1, None),
+    ("P1_46", "timer_new_ms", "timer_new_ms (c:", 1, None),
+    ("P2_30", "qemu_plugin_register_vcpu_syscall_cb", "qemu_plugin_register_vcpu_syscall_cb (c:", 1, None),
+    ("P2_31", "qemu_plugin_register_vcpu_syscall_ret_cb", "qemu_plugin_register_vcpu_syscall_ret_cb (c:", 1, None),
+    ("P2_32", "qemu_plugin_register_vcpu_insn_exec_cond_cb", "qemu_plugin_register_vcpu_insn_exec_cond_cb (c:", 1, None),
+    ("P2_35", "qemu_plugin_u64_get", "qemu_plugin_u64_get (c:", 1, None),
+    ("P2_36", "qemu_plugin_u64_add", "qemu_plugin_u64_add (c:", 1, None),
+    ("P2_38", "qemu_plugin_vcpu_syscall_cb_t", "qemu_plugin_vcpu_syscall_cb_t (c:", 1, None),
 ]
 
 # :DocsFile qemu (site + api + qemu-qmp): (id, typed, expected first-row fragment, xfail-reason)
@@ -1148,8 +1191,7 @@ QMPT_FILE = [
     ("P3_06", "gdb", "GDB usage", None),
     ("P1_31f", "qmp-shell", "qmp-shell", None),
     ("P1_spec", "machine protocol", QMP_SPEC, None),
-    ("P3_07", "monitor", "QEMU Monitor", "row 14 of 140 in the real picker: MonitorMode/MonitorOptions/... QAPI "
-     "symbol rows (qemu-qmp-ref.md) come first once the QEMU scope lists symbols"),
+    ("P3_07", "monitor", "QEMU Monitor", None),  # (API pages listed as "API: monitor/hmp.h" since 2026-11-30)
 ]
 
 QMPT_NEG = {
@@ -1159,8 +1201,10 @@ QMPT_NEG = {
     "schema_text": ["{ 'command': 'x-query-mydev', 'returns': 'MyDevInfo' }", "qemu"],
     # the QMP-library set is in QEMU's scope; QEMU Internals' scope must not leak QEMU's API
     "leak": ["qemu_plugin_register_vcpu_mem_cb", "qemu-internals"],
-    # a source-only plugin function: no match in the docs, the row offers ctrl-s (source)
-    "source_only": ["qemu_plugin_num_vcpus", "qemu"],
+    # a name only in a .c file (linux-user/syscall.c, static): no match in the
+    # docs; the row offers ctrl-s, which searches the Explore-source checkout
+    "source_only": ["do_syscall1", "qemu"],
+    "source_toggle": ["do_syscall1", "qemu", {"source": True}],
 }
 # grep after the NEG rows: does any page say static builds have no plugins?
 QMPT_EXTRA = [["static and plugins", "qemu"]]
@@ -1172,7 +1216,7 @@ def qmpt_data():
     global _QMPT
     if _QMPT is None:
         inp = {"grep": [[q, s] for (_i, s, q, _f, _n, _x) in QMPT_GREP]
-               + [[v[0], v[1]] for _k, v in sorted(QMPT_NEG.items())] + QMPT_EXTRA}
+               + [list(v) for _k, v in sorted(QMPT_NEG.items())] + QMPT_EXTRA}
         lua = r"""
 vim.notify = function() end
 local fz = require("fzf-lua")
@@ -1183,7 +1227,7 @@ local IN = vim.json.decode(INPUT)
 local out = { pipe = {} }
 for i, g in ipairs(IN.grep) do
   local scope = g[2] ~= "" and (d._set_scopes(g[2]) or { "/nonexistent/" .. g[2] }) or nil
-  out.pipe[i] = d._grep_pipeline(g[1], scope)
+  out.pipe[i] = d._grep_pipeline(g[1], scope, g[3])
 end
 caps = {}
 pcall(d.symbols, "qemu")
@@ -1261,11 +1305,10 @@ class QmpSymbols(unittest.TestCase):
     """QMP half: :DocsSymbol qemu rows for QAPI commands/events, the plugin API,
     the python-qemu-qmp library and qtest."""
 
-    @xfail
     def test_qapi_name_listed_once_per_page(self):
-        """A QAPI command is two rows today, '(heading:code)' and
-        '(qapi:command)', opening the same line of the same page; the
-        heading:code twin even comes first. One row per name and page."""
+        """A QAPI command was two rows in round 2, '(heading:code)' and
+        '(qapi:command)', opening the same line of the same page (fixed for
+        round 3). One row per name and page."""
         _need_qemu(self)
         _need_fzf(self)
         d = qmpt_data()
@@ -1324,20 +1367,22 @@ class QmpNegative(unittest.TestCase):
         rows = qmpt_neg_rows("leak")
         self.assertEqual([], [r[2] for r in rows if r[1] != "n" and "/docs/qemu/" in r[2]][:3])
 
-    def test_source_only_name_is_a_no_match_row(self):
+    def test_source_only_name_offers_the_source_toggle(self):
+        """do_syscall1 (static, linux-user/syscall.c) is in no doc: one
+        No-match row that offers ctrl-s."""
         rows = qmpt_neg_rows("source_only")
-        self.assertTrue(rows and rows[0][1] == "n", [r[0][:80] for r in rows[:2]])
+        self.assertEqual(["n"], [r[1] for r in rows], [r[0][:80] for r in rows[:2]])
+        self.assertIn("ctrl-s", rows[0][0])
 
-    @xfail
-    def test_source_only_name_points_to_the_source(self):
-        """qemu_plugin_num_vcpus is declared only in qemu-plugin.h (plain
-        comment). The No-match row offers 'ctrl-s: include source files', but
-        ctrl-s searches source files inside the docs trees, not the Explore-
-        source checkout, and still finds nothing (tmux, 2026-11-30). The row
-        should name where it is (Source API / Explore source, the header)."""
-        rows = qmpt_neg_rows("source_only")
-        self.assertTrue(rows and re.search(r"qemu-plugin\.h|Explore source|Source API", rows[0][0]),
-                        rows[0][0][:200] if rows else None)
+    def test_source_toggle_reaches_the_explore_source_checkout(self):
+        """With ctrl-s (+source) the definition in the Explore-source tree is a
+        row (round 2: ctrl-s searched only source files inside the docs trees
+        and found nothing)."""
+        if not _qsrc("v11.1.4"):
+            self.skipTest("no v11.1.4 checkout")
+        rows = qmpt_neg_rows("source_toggle")
+        self.assertTrue([r for r in rows if r[2].endswith("linux-user/syscall.c")],
+                        [(r[0][:80], r[2][-40:]) for r in rows[:3]])
 
     def test_made_up_symbol_and_event_not_listed(self):
         _need_fzf(self)
@@ -1406,7 +1451,8 @@ class QmpSource(unittest.TestCase):
                 return re.findall(r"QEMU_PLUGIN_API\s*\n?[^;(]*?\b(qemu_plugin_\w+)\s*\(", _qread(p))
         self.skipTest("no qemu-plugin.h")
 
-    # plain /* */ comments, not kernel-doc: absent from the Source API set
+    # plain /* */ comments, not kernel-doc (the Source API lists them too since
+    # 2026-11-30; test_plugin_api_source_only_names_are_symbols guards that)
     PLUGIN_SOURCE_ONLY = {"qemu_plugin_num_vcpus", "qemu_plugin_hwaddr_device_name"}
 
     def test_plugin_api_documented_names_are_symbols(self):
@@ -1419,7 +1465,6 @@ class QmpSource(unittest.TestCase):
         self.assertGreater(len(api), 40)
         self.assertEqual([], [a for a in api if a not in syms and a not in self.PLUGIN_SOURCE_ONLY])
 
-    @xfail
     def test_plugin_api_source_only_names_are_symbols(self):
         """qemu_plugin_num_vcpus / qemu_plugin_hwaddr_device_name have a one-line
         plain comment in qemu-plugin.h; a plugin author still needs them."""
@@ -1450,11 +1495,11 @@ class QmpVersions(unittest.TestCase):
                for r in ("qemu/qemu-plugin.h.md", "plugins/qemu-plugin.h.md")]
         self.assertTrue([h for h in hdr if os.path.isfile(h)], hdr)
 
-    @xfail
     def test_installed_series_has_a_built_site(self):
-        """v10.2.4 (the series of the installed qemu-x86_64 10.2.1) has only a
-        stale site.new (29 Nov 21:08), no site: Browse documentation for the
-        version that matches the binary is not available."""
+        """v10.2.4 is the series of the installed qemu-x86_64 10.2.1. In round 2
+        it had only a stale site.new (29 Nov 21:08) and no site; it is built
+        now (Browse documentation -> devel/tcg-plugins.md documents the 10.2
+        API: tb_trans_cb(id, tb), no userdata)."""
         _need_qemu(self)
         pre = self._installed_series()
         vs = [v for v in os.listdir(QDIR) if v.startswith(pre)]
@@ -1586,6 +1631,251 @@ class QmpPluginBuild(unittest.TestCase):
             self.assertGreater(mem, 1000)
             self.assertEqual(mem, loads + stores, "inline mem counter == loads + stores from the callback")
 
+# Round 3 depth, QMP: a command with a struct ('boxed') argument whose
+# completion is an async event, as qapi-code-gen.md describes, checked by
+# QEMU's own generator from the Explore-source checkout.
+MYDEV_JOB_JSON = """
+{ 'pragma': { 'doc-required': true } }
+##
+# = MyDev jobs
+##
+
+##
+# @MyDevStartArgs:
+#
+# @id: the device's QOM path
+#
+# @pattern: byte pattern to write
+#
+# @count: number of bytes (default 4096)
+#
+# Since: 11.2
+##
+{ 'struct': 'MyDevStartArgs',
+  'data': { 'id': 'str', 'pattern': 'uint8', '*count': 'uint32' } }
+
+##
+# @x-mydev-start:
+#
+# Start a fill operation; completion is reported by @MYDEV_DONE.
+#
+# Features:
+#
+# @unstable: This command is experimental.
+#
+# Since: 11.2
+##
+{ 'command': 'x-mydev-start', 'data': 'MyDevStartArgs', 'boxed': true,
+  'features': [ 'unstable' ] }
+
+##
+# @MyDevDone:
+#
+# @id: the device's QOM path
+#
+# @bytes: bytes written
+#
+# @error: error message, if the operation failed
+#
+# Since: 11.2
+##
+{ 'struct': 'MyDevDone',
+  'data': { 'id': 'str', 'bytes': 'uint64', '*error': 'str' } }
+
+##
+# @MYDEV_DONE:
+#
+# Emitted when an @x-mydev-start operation completes.
+#
+# Since: 11.2
+##
+{ 'event': 'MYDEV_DONE', 'data': 'MyDevDone', 'boxed': true }
+"""
+
+
+class QmpQapiGen(unittest.TestCase):
+    """The schema written from the lookups goes through scripts/qapi-gen.py of
+    the checkout at the documented tag and yields the C the docs promise."""
+
+    def _gen(self, text, d):
+        tree = next((_qsrc(v) for v in ("v10.2.4", "v11.1.4") if _qsrc(v)), None)
+        if not tree:
+            self.skipTest("no QEMU checkout (Explore source)")
+        f = os.path.join(d, "s.json")
+        with open(f, "w") as fh:
+            fh.write(text)
+        env = dict(os.environ, PYTHONPATH=os.path.join(tree, "scripts"))
+        return subprocess.run(["python3", os.path.join(tree, "scripts", "qapi-gen.py"), "-o",
+                               os.path.join(d, "out"), "-p", "t-", f], capture_output=True, text=True, env=env)
+
+    def test_boxed_command_and_event(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self._gen(MYDEV_JOB_JSON, d)
+            self.assertEqual(0, r.returncode, r.stderr)
+            import glob
+            hdrs = "".join(_qread(h) for h in glob.glob(os.path.join(d, "out", "*.h")))
+            self.assertIn("void qmp_x_mydev_start(MyDevStartArgs *arg, Error **errp);", hdrs)
+            self.assertIn("void qapi_event_send_mydev_done(MyDevDone *arg);", hdrs)
+            init = _qread(os.path.join(d, "out", "t-qapi-init-commands.c"))
+            self.assertRegex(init, r'"x-mydev-start",\s*qmp_marshal_x_mydev_start, 0, 1u << QAPI_FEATURE_UNSTABLE')
+
+    def test_boxed_needs_a_type_name(self):
+        """qapi-code-gen.md: "If 'data' is a STRING, then STRING names a complex
+        type"; inline members with 'boxed': true are rejected."""
+        with tempfile.TemporaryDirectory() as d:
+            r = self._gen("{ 'command': 'x-bad', 'data': { 'a': 'int' }, 'boxed': true }\n", d)
+            self.assertNotEqual(0, r.returncode)
+            self.assertIn("'data' should be a type name", r.stderr)
+
+
+# Round 3 depth, plugin: scoreboard with inline ADD and STORE ops, a
+# conditional callback (COND_GE) every `period` instructions, syscall entry /
+# return callbacks (QEMU 10.2 API: callbacks take the plugin id).
+MYPLUGIN2_C = r'''
+#include <inttypes.h>
+#include <stdio.h>
+#include <glib.h>
+#include <qemu-plugin.h>
+QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
+typedef struct { uint64_t insns, mem, touched, since, ticks, syscalls, write_bytes, failed; } Counts;
+static struct qemu_plugin_scoreboard *sb;
+static qemu_plugin_u64 insns, mem, touched, since, ticks;
+static uint64_t period = 10000;
+static void tick(unsigned int vcpu, void *u)
+{
+    qemu_plugin_u64_add(ticks, vcpu, 1);
+    qemu_plugin_u64_set(since, vcpu, 0);
+}
+static void tb_trans(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
+{
+    for (size_t i = 0; i < qemu_plugin_tb_n_insns(tb); i++) {
+        struct qemu_plugin_insn *insn = qemu_plugin_tb_get_insn(tb, i);
+        qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(insn, QEMU_PLUGIN_INLINE_ADD_U64, insns, 1);
+        qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(insn, QEMU_PLUGIN_INLINE_ADD_U64, since, 1);
+        qemu_plugin_register_vcpu_insn_exec_cond_cb(insn, tick, QEMU_PLUGIN_CB_NO_REGS,
+                                                    QEMU_PLUGIN_COND_GE, since, period, NULL);
+        qemu_plugin_register_vcpu_mem_inline_per_vcpu(insn, QEMU_PLUGIN_MEM_RW, QEMU_PLUGIN_INLINE_ADD_U64, mem, 1);
+        qemu_plugin_register_vcpu_mem_inline_per_vcpu(insn, QEMU_PLUGIN_MEM_RW, QEMU_PLUGIN_INLINE_STORE_U64, touched, 1);
+    }
+}
+static void on_sys(qemu_plugin_id_t id, unsigned int vcpu, int64_t num, uint64_t a1, uint64_t a2,
+                   uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8)
+{
+    Counts *c = qemu_plugin_scoreboard_find(sb, vcpu);
+    c->syscalls++;
+    if (num == 1) { c->write_bytes += a3; }
+}
+static void on_sys_ret(qemu_plugin_id_t id, unsigned int vcpu, int64_t num, int64_t ret)
+{
+    if (ret < 0) { ((Counts *)qemu_plugin_scoreboard_find(sb, vcpu))->failed++; }
+}
+static void at_exit(qemu_plugin_id_t id, void *p)
+{
+    uint64_t sc = 0, wb = 0, fl = 0;
+    for (int i = 0; i < qemu_plugin_num_vcpus(); i++) {
+        Counts *c = qemu_plugin_scoreboard_find(sb, i);
+        sc += c->syscalls; wb += c->write_bytes; fl += c->failed;
+    }
+    char buf[256];
+    snprintf(buf, sizeof buf, "myplugin2: insns %" PRIu64 " touched %" PRIu64 " ticks %" PRIu64 " period %" PRIu64
+             " syscalls %" PRIu64 " write_bytes %" PRIu64 " failed %" PRIu64 "\n", qemu_plugin_u64_sum(insns),
+             qemu_plugin_u64_get(touched, 0), qemu_plugin_u64_sum(ticks), period, sc, wb, fl);
+    qemu_plugin_outs(buf);
+}
+QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info, int argc, char **argv)
+{
+    for (int i = 0; i < argc; i++) {
+        if (g_str_has_prefix(argv[i], "period=")) { period = g_ascii_strtoull(argv[i] + 7, NULL, 10); }
+        else { return -1; }
+    }
+    sb = qemu_plugin_scoreboard_new(sizeof(Counts));
+    insns = qemu_plugin_scoreboard_u64_in_struct(sb, Counts, insns);
+    mem = qemu_plugin_scoreboard_u64_in_struct(sb, Counts, mem);
+    touched = qemu_plugin_scoreboard_u64_in_struct(sb, Counts, touched);
+    since = qemu_plugin_scoreboard_u64_in_struct(sb, Counts, since);
+    ticks = qemu_plugin_scoreboard_u64_in_struct(sb, Counts, ticks);
+    qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans);
+    qemu_plugin_register_vcpu_syscall_cb(id, on_sys);
+    qemu_plugin_register_vcpu_syscall_ret_cb(id, on_sys_ret);
+    qemu_plugin_register_atexit_cb(id, at_exit, NULL);
+    return 0;
+}
+'''
+
+
+class QmpPlugin2(QmpPluginBuild):
+    """Round 3: the inline STORE / conditional / syscall plugin, built against
+    the installed series' header and run with -plugin ...,period=1000
+    /bin/echo. The syscall and failure counts must equal -strace's."""
+
+    def _build2(self, d):
+        global MYPLUGIN_C
+        saved = MYPLUGIN_C
+        MYPLUGIN_C = MYPLUGIN2_C
+        try:
+            return self._build(d)
+        finally:
+            MYPLUGIN_C = saved
+
+    def test_builds_against_the_matching_header(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._build2(d)
+
+    def test_runs_and_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe, so = self._build2(d)
+            if "-plugin" not in subprocess.run([exe, "-h"], capture_output=True, text=True).stdout:
+                self.skipTest("%s has no -plugin (a static build); set QEMU_X86_64" % exe)
+            r = subprocess.run([exe, "-plugin", so + ",period=1000", "-d", "plugin", "/bin/echo", "hello-qmp"],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(0, r.returncode, r.stderr)
+            self.assertIn("hello-qmp", r.stdout)
+            m = re.search(r"insns (\d+) touched (\d+) ticks (\d+) period (\d+) syscalls (\d+) "
+                          r"write_bytes (\d+) failed (\d+)", r.stdout + r.stderr)
+            self.assertTrue(m, r.stdout + r.stderr)
+            insns, touched, ticks, period, sc, wb, fl = map(int, m.groups())
+            self.assertEqual(1, touched)
+            self.assertEqual(insns // period, ticks, "one tick per `period` instructions")
+            self.assertEqual(len("hello-qmp\n"), wb)
+            st = subprocess.run([exe, "-strace", "/bin/echo", "hello-qmp"], capture_output=True, text=True, timeout=120)
+            lines = [l for l in (st.stdout + st.stderr).split("\n") if re.match(r"\d+ \w+\(", l)]
+            self.assertEqual(len(lines), sc, "syscalls seen by the plugin vs -strace")
+            self.assertEqual(len([l for l in lines if "= -1 errno" in l]), fl)
+
+
+@unittest.skipUnless(shutil.which("gdb"), "needs gdb")
+class QmpGdbstub(unittest.TestCase):
+    """Round 3: a user-mode gdbstub session as user/main.md (-g endpoint,
+    QEMU_GDB) and system/gdb.md (target remote, qqemu.sstepbits) describe it,
+    against $QEMU_X86_64 or the installed qemu-x86_64."""
+
+    def test_session(self):
+        exe = _qemu_user()
+        if not exe:
+            self.skipTest("qemu-x86_64 not installed")
+        port = 20000 + os.getpid() % 20000
+        q = subprocess.Popen([exe, "-g", str(port), "/bin/echo", "hi-gdb"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        try:
+            time.sleep(1)
+            g = subprocess.run(["gdb", "-q", "-batch", "-nx", "-ex", "set pagination off",
+                                "-ex", "target remote localhost:%d" % port,
+                                "-ex", "info registers rip", "-ex", "stepi",
+                                "-ex", "maintenance packet qqemu.sstepbits",
+                                "-ex", "catch syscall write", "-ex", "continue",
+                                "-ex", "info registers rdi rdx", "-ex", "delete", "-ex", "continue", "/bin/echo"],
+                               capture_output=True, text=True, timeout=180)
+            out = q.communicate(timeout=60)[0]
+        finally:
+            if q.poll() is None:
+                q.kill()
+        self.assertIn("_start", g.stdout)
+        self.assertIn('received: "ENABLE=1,NOIRQ=2,NOTIMER=4"', g.stdout)
+        self.assertRegex(g.stdout, r"Catchpoint 1 \(call to syscall write\)")
+        self.assertRegex(g.stdout, r"rdx\s+0x7\s")
+        self.assertIn("exited normally", g.stdout)
+        self.assertIn("hi-gdb", out)
+
 
 @unittest.skipUnless(os.environ.get("DOCS_TMUX_TESTS") and shutil.which("tmux"), "set DOCS_TMUX_TESTS=1 (needs tmux)")
 class QmpLivePicker(unittest.TestCase):
@@ -1681,22 +1971,22 @@ class QmpLivePicker(unittest.TestCase):
         self.assertTrue(p2 and p2.split(">")[0] == p.split(">")[0] and q in p2,
                         "%s: ctrl-g reopened %r, want %r with the query" % (cmd, p2, p))
 
-    def test_D_after_docsgrep_reopens_the_grep_with_its_query(self):
-        """ctrl-g after a :DocsGrep hit reopened the previous provider picker (the
-        QEMU version menu), or nothing in a fresh session: the grep picker
-        never calls set_last_picker."""
+    def test_ctrl_g_after_docsgrep_reopens_the_grep_with_its_query(self):
+        """ctrl-g after a :DocsGrep hit reopens the grep with its query (round 2:
+        the back key reopened the previous provider picker, or nothing in a
+        fresh session, because the grep picker never called set_last_picker)."""
         self._d_keeps_query("DocsGrep qemu", "qapi_event_send")
 
-    def test_D_after_docssymbol_keeps_the_query(self):
+    def test_ctrl_g_after_docssymbol_keeps_the_query(self):
         """ctrl-g (back) reopens :DocsSymbol qemu with its query (it used to
         come back empty)."""
         self._d_keeps_query("DocsSymbol qemu", "qemu_plugin_outs")
 
-    @xfail
-    def test_D_in_explore_source_returns_to_the_doc(self):
-        """Doc page -> :Docs qemu -> v11.1.4 -> Explore source -> a file -> ctrl-g. It was D, which gave
-        "E21: Cannot make changes, 'modifiable' is off" (src.lua bound D only
-        when the tree was entered with gs from a page, i.e. with restore_fn)."""
+    def test_ctrl_g_in_explore_source_returns_to_the_menu(self):
+        """Doc page -> :Docs qemu -> v11.1.4 -> Explore source -> a file -> ctrl-g
+        reopens the version menu it came from, with its query (round 3). In
+        round 2 the back key (then D) gave "E21: Cannot make changes" because
+        src.lua bound it only when the tree was entered with gs from a page."""
         _need_qemu(self)
         tree = _qsrc("v11.1.4")
         if not tree:
@@ -1718,10 +2008,30 @@ class QmpLivePicker(unittest.TestCase):
         time.sleep(2)
         self._keys("Escape", "C-g")
         time.sleep(2)
-        f, line = self._where()
-        self.assertNotEqual("hotblocks.c", f, "ctrl-g stayed in the source buffer")
+        p2, _n = self._prompt()
+        self._keys("Escape", "Escape")
+        self.assertTrue(p2 and p2.startswith("v11.1.4>"), "ctrl-g from the source buffer opened %r" % p2)
 
-    def test_D_after_docsfile_keeps_the_query(self):
+    def test_section_query_does_not_leak_into_its_page_list(self):
+        """:Docs qemu -> v10.2.4 -> Browse documentation, type 'developer',
+        Enter: the 'Developer Information>' page list opens with 'developer'
+        already typed (4/84 rows), so typing the page wanted ('tcg plugins')
+        gives 0 rows until the query is cleared (round 3, tmux). The query of
+        the menu that was left should stay with that menu (ctrl-g resume)."""
+        _need_qemu(self)
+        self._keys("Escape", "Escape", ":Docs qemu", "Enter")
+        time.sleep(1.5)
+        for q in ("v11.1.4", "browse", "developer"):
+            self._keys("-l", "--", q)
+            time.sleep(0.8)
+            self._keys("Enter")
+            time.sleep(1.5)
+        p2, _n = self._prompt()
+        self._keys("Escape", "Escape")
+        self.assertTrue(p2 and p2.startswith("Developer Information>"), p2)
+        self.assertEqual("", p2.split(">", 1)[1].strip(), p2)
+
+    def test_ctrl_g_after_docsfile_keeps_the_query(self):
         """ctrl-g (back) reopens :DocsFile qemu with its query (it used to
         come back empty)."""
         self._d_keeps_query("DocsFile qemu", "tcg plugins")
@@ -1809,7 +2119,7 @@ QM_P1 = [
     ("P1_41", "g", "aarch64_machine_interfaces", ["machines-qom.h"], 5,
      ("decl", "include/hw/arm/machines-qom.h:29 (extern array, plain comment)")),
     ("P1_42", "s", "serial_hd", ["system/system.h"], 1, ("decl", "include/system/system.h:75 (plain /* */ comment)")),
-    ("P1_43", "s", "object_property_set_bool", ["qom/object.h"], 1, None),
+    ("P1_43", "s", "object_property_set_bool", ["qom/object.h", "devel/qom-api.md"], 1, None),  # (qom-api.md renders object.h's kernel-doc, as for qdev_new)
     ("P1_44", "s", "gicv3_class_name", ["arm_gicv3_common.h"], 1, None),
     ("P1_46", "f", "riscv virt", ["system/riscv/virt.md"], 2, None),
     ("P1_47", "g", "riscv,aplic", ["riscv"], 5,
@@ -1888,7 +2198,7 @@ QM_P3 = [
     ("P3_10", "g", "tcg_gen_addi_i32", ["tcg-op-common.h"], 5,
      ("decl", "include/tcg/tcg-op-common.h:94 (prototype under a '/* 32 bit ops */' group comment; "
               "api/tcg/tcg-op-common.h.md exists but lists none of the tcg_gen_* ops)")),
-    ("P3_11", "g", "TranslationBlock", ["tcg.h", "Translator Internals", "Multi-threaded TCG"], 1, None),
+    ("P3_11", "g", "TranslationBlock", ["tcg.h", "exec/translation-block.h", "Translator Internals", "Multi-threaded TCG"], 1, None),  # (the struct moved to exec/translation-block.h)
     ("P3_12", "f", "decodetree", ["devel/decodetree.md"], 1, None),
     ("P3_13", "g", "-accel", ["Invocation"], 1, None),
     # the rst says "--accel"; the page shows "–accel" (smartquotes): the
@@ -1905,7 +2215,63 @@ QM_P3 = [
     ("P3_23", "s", "tcg_enabled", ["system/tcg.h"], 1, None),
     ("P3_24", "g", "-cpu max", ["Arm CPU Features", "CPU model", "Invocation", "virt"], 1, None),
 ]
-QM_ALL = QM_P1 + QM_P2 + QM_P3
+# Round 3 (2026-11-30 evening): a second board and a second device type.
+#   P4 ProjectRiscvBoard  `-machine mydev-rv`: hart array, ACLINT, PLIC, ROM reset
+#                         vector, OpenSBI firmware + kernel + FDT
+#   P5 ProjectVirtio      a virtio device (one queue) and its virtio-pci proxy
+QM_P4 = [
+    ("P4_01", "f", "riscv virt", ["system/riscv/virt.md"], 2, None),
+    ("P4_02", "s", "RISCVHartArrayState", ["riscv_hart.h"], 1, None),
+    ("P4_03", "g", "TYPE_RISCV_HART_ARRAY", ["riscv_hart.h"], 1, None),
+    ("P4_04", "s", "sifive_plic_create", ["sifive_plic.h"], 1, None),
+    ("P4_05", "s", "riscv_aclint_swi_create", ["riscv_aclint.h"], 1, None),
+    ("P4_06", "s", "riscv_aclint_mtimer_create", ["riscv_aclint.h"], 1, None),
+    ("P4_07", "g", "RISCV_ACLINT_DEFAULT_TIMEBASE_FREQ", ["riscv_aclint.h"], 1,
+     ("decl", "include/hw/intc/riscv_aclint.h:78 (enumerator of an anonymous enum: anonymous-enum "
+              "enumerators are not indexed)")),
+    ("P4_08", "s", "riscv_load_kernel", ["riscv/boot.h"], 1, None),
+    ("P4_09", "s", "riscv_load_fdt", ["riscv/boot.h"], 1, None),
+    ("P4_10", "s", "riscv_setup_rom_reset_vec", ["riscv/boot.h"], 1, None),
+    ("P4_11", "s", "RISCVBootInfo", ["riscv/boot.h"], 1, None),
+    ("P4_12", "s", "riscv_find_firmware", ["riscv/boot.h"], 1, None),
+    ("P4_13", "g", "riscv64_machine_interfaces", ["riscv/machines-qom.h"], 1, None),
+    ("P4_14", "s", "riscv_plic_hart_config_string", ["riscv/boot.h"], 1, None),
+    ("P4_15", "s", "memory_region_init_rom", ["memory.h", "devel/memory.md"], 1, None),  # (memory.md renders the same kernel-doc)
+    ("P4_16", "g", "opensbi", ["virt", "RISC-V"], 3, None),
+    ("P4_17", "g", "-bios", ["Invocation", "virt", "RISC-V"], 3, None),
+    ("P4_18", "f", "riscv aia", ["riscv-aia"], 1, None),
+    ("P4_19", "s", "riscv_aplic_create", ["riscv_aplic.h"], 1, None),
+    ("P4_20", "g", "rva23s64", ["RISC-V", "riscv"], 5,
+     ("upstream", "the RVA23 profile CPU models are only in target/riscv/cpu.c:2324 (.name = \"rva23s64\") "
+                  "and `-cpu help`; docs/system/target-riscv.rst does not list them")),
+    ("P4_21", "s", "create_board_device_tree", ["fdt-common.h"], 1, None),
+    ("P4_22", "s", "MemMapEntry", ["hwaddr.h"], 1, None),
+]
+QM_P5 = [
+    ("P5_01", "f", "virtio backends", ["devel/virtio-backends.md"], 1, None),
+    ("P5_02", "s", "VirtIODevice", ["virtio.h"], 1, None),
+    ("P5_03", "s", "VirtioDeviceClass", ["virtio.h"], 1, None),
+    ("P5_04", "s", "virtio_init", ["virtio.h"], 1, None),
+    ("P5_05", "s", "virtio_add_queue", ["virtio.h"], 1, None),
+    ("P5_06", "s", "virtqueue_pop", ["virtio.h"], 1, None),
+    ("P5_07", "s", "virtqueue_push", ["virtio.h"], 1, None),
+    ("P5_08", "s", "virtio_notify", ["virtio.h"], 1, None),
+    ("P5_09", "s", "iov_from_buf", ["iov.h"], 1, None),
+    ("P5_10", "g", "VMSTATE_VIRTIO_DEVICE", ["virtio.h"], 1, None),
+    ("P5_11", "s", "virtio_cleanup", ["virtio.h"], 1, None),
+    ("P5_12", "s", "virtio_delete_queue", ["virtio.h"], 1, None),
+    ("P5_13", "s", "VirtioPCIDeviceTypeInfo", ["virtio-pci.h"], 1, None),
+    ("P5_14", "s", "virtio_pci_types_register", ["virtio-pci.h"], 1, None),
+    ("P5_15", "s", "virtio_instance_init_common", ["virtio.h"], 1, None),
+    ("P5_16", "g", "virtio_add_feature", ["virtio.h", "virtio-backends"], 1, None),
+    ("P5_17", "g", "VIRTIO_ID_RNG", ["virtio_ids.h"], 1, None),
+    ("P5_18", "g", "PCI_VENDOR_ID_REDHAT_QUMRANET", ["pci.h", "pci_ids.h", "PCI IDs"], 1, None),
+    ("P5_20", "g", "VirtIOPCIProxy", ["virtio-pci.h", "Writing VirtIO"], 1, None),
+    ("P5_21", "g", "DEV_NVECTORS_UNSPECIFIED", ["qdev.h", "virtio-pci.h"], 1,
+     ("decl", "include/hw/core/qdev.h:73 (enumerator of an anonymous enum; only virtio-backends.md:79 uses it)")),
+    ("P5_22", "g", "virtio_vdev_has_feature", ["virtio.h"], 1, None),
+]
+QM_ALL = QM_P1 + QM_P2 + QM_P3 + QM_P4 + QM_P5
 
 MCOLLECT_LUA = r"""
 vim.notify = function() end
@@ -2025,7 +2391,18 @@ class ProjectCpuTcg(_MachineBase):
     """P3: CPU model tweak, TCG ops, accelerators, gdbstub and -d debugging."""
 
 
-for _cls, _set in ((ProjectBoard, QM_P1), (ProjectDevices, QM_P2), (ProjectCpuTcg, QM_P3)):
+class ProjectRiscvBoard(_MachineBase):
+    """P4: a second board, RISC-V virt-like `-machine mydev-rv` (hart array,
+    ACLINT, PLIC, mask ROM reset vector, OpenSBI + kernel + FDT)."""
+
+
+class ProjectVirtio(_MachineBase):
+    """P5: a virtio device (VirtIODevice, one virtqueue, features, VMState)
+    and its virtio-pci proxy (VirtioPCIDeviceTypeInfo)."""
+
+
+for _cls, _set in ((ProjectBoard, QM_P1), (ProjectDevices, QM_P2), (ProjectCpuTcg, QM_P3),
+                   (ProjectRiscvBoard, QM_P4), (ProjectVirtio, QM_P5)):
     for (_id, _k, _q, _e, _n, _g) in _set:
         setattr(_cls, "test_%s_%s_%s" % (_id, _k, re.sub(r"\W+", "_", _q).strip("_")), _make_m(_id, _k, _q, _e, _n, _g))
 
@@ -2060,6 +2437,10 @@ class SourceApiDeclarations(unittest.TestCase):
         ("tcg_gen_addi_i32", "include/tcg/tcg-op-common.h"),
         ("qemu_clock_get_ns", "include/qemu/timer.h"),
         ("object_class_property_add_bool", "include/qom/object.h"),
+        # round 3: enumerators of anonymous enums
+        ("DEV_NVECTORS_UNSPECIFIED", "include/hw/core/qdev.h"),
+        ("RISCV_ACLINT_DEFAULT_TIMEBASE_FREQ", "include/hw/intc/riscv_aclint.h"),
+        ("RISCV_ACLINT_SWI_SIZE", "include/hw/intc/riscv_aclint.h"),
     ]
 
     def test_declared_names_are_indexed(self):
@@ -2233,6 +2614,32 @@ class MachineLiveNavigation(unittest.TestCase):
         _need_qemu(self)
         pane = self._open_and_back("DocsSymbol qemu", "timer_mod")
         self.assertRegex(pane, r"Docs symbols \(qemu\)> timer_mod", "ctrl-g reopened the symbol picker without its query")
+
+    def test_ctrl_g_in_explore_source_returns_to_the_version_menu(self):
+        """:Docs qemu -> v11.1.4 -> Explore source -> a file -> ctrl-g goes back
+        to the version menu (round 2: D was unmapped there, E21)."""
+        _need_qemu(self)
+        if not os.path.isdir(QM_SRC):
+            self.skipTest("no %s checkout" % QM_VER)
+        self._k("Escape", "Escape")
+        time.sleep(0.3)
+        self._k(":Docs qemu", lit=True)
+        self._k("Enter")
+        time.sleep(1.5)
+        for row in (QM_VER, "Explore source"):
+            self._k(row, lit=True)
+            time.sleep(0.8)
+            self._k("Enter")
+            time.sleep(2)
+        self._k("hw/arm/imx8mm-evk.c", lit=True)
+        time.sleep(2)
+        self._k("Enter")
+        time.sleep(2)
+        self._k("C-g")
+        time.sleep(2.5)
+        pane = self._cap()
+        self._k("Escape", "Escape")
+        self.assertRegex(pane, r"%s>" % re.escape(QM_VER), "ctrl-g in a source buffer did not reopen the version menu")
 
 
 @unittest.skipUnless(os.environ.get("DOCS_SPEED_TESTS") and shutil.which("tmux"),

@@ -18,11 +18,11 @@ The following command line options have an expected behaviour. They are mandator
 
 - **`--socket-path=PATH`**
 
-  This option specify the location of the vhost-user Unix domain socket. It is incompatible with –fd.
+  This option specify the location of the vhost-user Unix domain socket. It is incompatible with --fd.
 
 - **`--fd=FDNUM`**
 
-  When this argument is given, the back-end program is started with the vhost-user socket as file descriptor FDNUM. It is incompatible with –socket-path.
+  When this argument is given, the back-end program is started with the vhost-user socket as file descriptor FDNUM. It is incompatible with --socket-path.
 
 - **`--print-capabilities`**
 

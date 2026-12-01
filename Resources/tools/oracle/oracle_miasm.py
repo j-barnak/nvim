@@ -35,6 +35,18 @@ def extract(tree):
 
 
 def classify(rows, docs):
+    rows = U.classify_py(rows, [os.path.join(docs.tree, d) for d in ['doc', 'README.md']], True)
+    # miasm-docs pages are per module and head each item by its short name
+    # ("### class `ContainerELF(Container)`"): look items up by that name
+    for r in rows:
+        if r["kind"] in ("class", "function", "method") and "." in r["name"]:
+            q = r["name"]
+            r["name"] = q.rsplit(".", 1)[1]
+            r["where"] = "%s [%s]" % (r.get("where", ""), q)
+    return rows
+
+
+def _unused(rows, docs):
     return U.classify_py(rows, [os.path.join(docs.tree, d) for d in ['doc', 'README.md']], True)
 
 

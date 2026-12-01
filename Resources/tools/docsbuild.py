@@ -53,6 +53,11 @@ this driver consumes (split_opts) and never passes on:
   gitfile=<repo>@<ref>:<path>   read the page with git (a blobless shallow
                     checkout) instead of over HTTP: sourceware's gitweb
                     refuses scripts, its git does not (glibc NEWS)
+  texi2html=<repo>@<ref>:<manual.texinfo>   the pages are that Texinfo
+                    manual's node files at <ref>, rendered with makeinfo
+                    --html (texi_html.py); a row's URL names the node file.
+                    For a release whose own HTML is not published any more
+                    (gdb-python-17.1)
   symbols=<source>  the set's symbols.tsv: inventory | rustdoc | titles |
                     pages:<rules> (page_symbols.py) | module:<name> (the
                     set's own indexer, Resources/tools/<name>.py, whose
@@ -436,7 +441,8 @@ def _git_file(spec):
 
 
 def _fetch_git(url, refresh, memo_done):
-    """fetch_ex for a git+<repo>@<ref>:<path> address."""
+    """fetch_ex for a git+<repo>@<ref>:<path> address (and a texi+ one: a
+    node file of a Texinfo manual at a tag, rendered by texi_html.py)."""
     key = sha(url)
     body = os.path.join(HTMLCACHE, key[:2], key)
     have = os.path.exists(body)
@@ -446,7 +452,14 @@ def _fetch_git(url, refresh, memo_done):
         return memo_done(Fetched(read_bytes(body) if have else None, False, "offline",
                                  "network unreachable", True))
     try:
-        data = _git_file(url[4:])
+        if url.startswith("texi+"):
+            # a Texinfo manual at a tag, rendered with makeinfo (texi2html=)
+            if HERE not in sys.path:
+                sys.path.insert(0, HERE)
+            import texi_html
+            data = texi_html.page(url[5:])
+        else:
+            data = _git_file(url[4:])
     except Exception as e:
         net = _offline_err(str(e))
         if net:
@@ -486,7 +499,7 @@ def fetch_ex(url, refresh=False, delay=0.25, tries=4, fresh=None):
                                 f.status, f.error, f.network, f.ebody)
         _count(str(f.status))
         return f
-    if url.startswith("git+"):
+    if url.startswith("git+") or url.startswith("texi+"):
         return _fetch_git(url, refresh, done)
 
     have = os.path.exists(body)
@@ -887,6 +900,8 @@ def split_opts(copts):
             mine["fetch"] = o[6:]          # get this URL instead (a Wayback copy)
         elif o.startswith("gitfile="):
             mine["gitfile"] = o[8:]        # <repo>@<ref>:<path>: read it with git
+        elif o.startswith("texi2html="):
+            mine["texi2html"] = o[10:]     # <repo>@<ref>:<manual>: makeinfo --html of a tag
         elif o.startswith("fetchsuffix="):
             mine["fetchsuffix"] = o[12:]   # GitBook serves <url>.md
         elif o.startswith("symbols="):
@@ -1023,6 +1038,8 @@ def fetch_source(recipe, url):
     mine, _ = split_opts(recipe["copts"])
     if mine.get("gitfile"):
         return "git+" + mine["gitfile"]
+    if mine.get("texi2html"):
+        return "texi+%s!%s" % (mine["texi2html"], url.partition("#")[0].rstrip("/").rsplit("/", 1)[-1])
     return mine.get("fetch") or (url.partition("#")[0] + mine.get("fetchsuffix", ""))
 
 
@@ -1465,7 +1482,11 @@ def rewrite_links(html, rel, pages, base=""):
     here = os.path.dirname(rel)
     for a in soup.find_all("a", href=True):
         href = a["href"]
-        if href.startswith("#") or re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
+        if href.startswith("#"):
+            # (parentheses quoted, as below)
+            a["href"] = href.replace("(", "%28").replace(")", "%29")
+            continue
+        if re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
             continue
         path, _, frag = href.partition("#")
         target = os.path.normpath(os.path.join(here, urllib.parse.unquote(path))) if path else rel
@@ -1474,6 +1495,10 @@ def rewrite_links(html, rel, pages, base=""):
             target += "index.html"
         if target in pages:
             md = os.path.relpath(target[:-5] + ".md", here or ".").replace(os.sep, "/")
+            # parentheses in a fragment (CMake's "#manual:cmake(1)") are
+            # quoted: a markdown link target ends at the first unbalanced ")"
+            # for many readers; the viewer decodes the fragment
+            frag = frag.replace("(", "%28").replace(")", "%29")
             a["href"] = site_link(md) + ("#" + frag if frag else "")
         elif base:
             a["href"] = urllib.parse.urljoin(base + rel, href)
@@ -1569,6 +1594,9 @@ def toc_order(base, args, local, pages, getter=None, selectors=None):
     queue = collections.deque((r, "", 0) for r in roots)
     seen.update(roots)
     while queue:
+        c = _CURRENT.get("ctx")
+        if c is not None and c.interrupted:
+            raise Interrupted()
         rel, section, depth = queue.popleft()
         section_of[rel] = section
         try:
@@ -1661,10 +1689,11 @@ def inventory_pages(inv, local=None):
     return {p for p in pages if not p.startswith("genindex-") and not p.startswith("_modules/")}
 
 
-def site_index_rows(ordered, titles, built):
+def site_index_rows(ordered, titles, built, name=None):
     """index.tsv: section, title, path. A page's title is its own first
     heading; titles shared by several pages of one section get the part of
-    the path that tells them apart ("C++ (elf)", "C++ (pe)")."""
+    the path that tells them apart ("C++ (elf)", "C++ (pe)"). With `name`,
+    the site's own hook (site_hook_index) may regroup the rows."""
     items = []
     for section, rel in ordered:
         if rel not in built:
@@ -1672,7 +1701,28 @@ def site_index_rows(ordered, titles, built):
         own = md_title(built[rel][1])
         title = own or titles.get(rel) or rel[:-5]
         items.append([section, title, rel])
+    if name:
+        items = site_hook_index(name, items, lambda relm: built.get(relm[:-3] + ".html", (None, ""))[1])
     return unique_titles(items)
+
+
+def site_hook_index(name, items, text):
+    """The recipe's `sitesyms=<module>.py` module may also define
+    index_items(items, text) -> items: [section, title, rel] rows in reading
+    order, `text(rel.md)` the page's markdown. CMake moves the redirect stubs
+    of its old tutorial (pages no toctree reaches) out of the current
+    tutorial's group."""
+    mod = site_opts(name).get("sitesyms")
+    if not mod:
+        return items
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_siteidx_" + re.sub(r"\W", "_", name),
+                                                  os.path.join(HERE, mod))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    if not hasattr(m, "index_items"):
+        return items
+    return m.index_items([list(it) for it in items], text)
 
 
 def md_title(md):
@@ -1806,14 +1856,30 @@ def cmake_symbol_name(sname, kind, line):
     genex with no such heading is `$<NAME>`."""
     typ = kind.split(":", 1)[1]
     name = sname[len(typ) + 1:] if sname.startswith(typ + ":") else sname
-    m = _CODE_HEADING.match(line or "")
+    # (a form nested in a list or quote: `list(TRANSFORM ...)` under its action)
+    m = _CODE_HEADING.match(re.sub(r"^(?:\s*>)*\s*", "", line or ""))
     head = m.group(2).strip() if m else None
+    if head and head.lower() == name.lower():
+        # the domain lower-cases command names (fetchcontent_declare); the
+        # heading has them as written (FetchContent_Declare)
+        return head
     if typ == "genex":
         if head and head.startswith("$<" + name) and head[2 + len(name):3 + len(name)] in (":", ">"):
             return head
         return "$<%s>" % name
     if typ == "command" and "(" in name and head and head.lower().startswith(name.split("(")[0].lower() + "("):
         return head
+    if typ == "command" and head is None:
+        # a command whose anchor sits on its prose (or a code block): its name
+        # as the page writes it, when the page writes it in another case
+        w = re.search(r"(?<![\w$])(%s)(?![\w])" % re.escape(name), line or "", re.I)
+        if w and w.group(1) != name:
+            return w.group(1)
+    t = re.match(r"#\s+(.+?)\s*$", line or "")
+    if typ == "guide" and "/" in name and t:
+        # a tutorial step's target is its document path
+        # ("tutorial/Getting Started with CMake"): the step's own title
+        return re.sub(r"\\(.)", r"\1", t.group(1))
     return name
 
 
@@ -1863,6 +1929,12 @@ def site_extra_symbols(built, known, landed=()):
                 continue
             if m:
                 code = m.group(2).strip()
+                if code.startswith("$<"):
+                    # a generator expression's signature (CMake): no name
+                    # before an argument list to take, and splitting it gave
+                    # rows like "$" and ",FROM:"; the site's own hook
+                    # (sitesyms) indexes these whole
+                    continue
                 if code.startswith("-"):
                     add(code.split()[0].split("=")[0].split(",")[0], "std:cmdoption", rel, no)
                 else:
@@ -1961,7 +2033,7 @@ def build_site(name, version, base, args):
                 built[rel] = (dict((i, int(l)) for i, l in anchors), md)
             if n % 250 == 0:
                 log("  %d / %d" % (n, len(pages)))
-    rows = site_index_rows(ordered, titles, built)
+    rows = site_index_rows(ordered, titles, built, name)
     syms, missing = site_symbol_rows(inv, built)
     known = {r.split("\t")[0] for r in syms}
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
@@ -2150,6 +2222,34 @@ def symbol_name_unbalanced(name):
     return any(n.count(a) != n.count(b) for a, b in ("<>", "()", "[]"))
 
 
+_REEXPORT = re.compile(r"`pub use (?:(\w+)(?: as (\w+))?|self);`\]\(https?://docs\.rs/([\w-]+)/[^/]+/(\w+)/index\.html\)")
+
+
+def rustdoc_reexport_aliases(index, have, text, rows):
+    """A facade crate that re-exports whole crates as its modules
+    (libafl_bolts: `pub use fast_rands as rands;`, `pub use ll_mp as llmp;`,
+    `pub use tuple_list_ex as tuples;`): rustdoc documents the items only
+    under the source crate (and a glob prelude), so `libafl_bolts::rands::
+    StdRand`, the path user code writes, had no row. Every item of a
+    re-exported crate gets an alias row under the facade's module path, same
+    page and kind. Read from each crate root's "Re-exports" list."""
+    out = []
+    for title, url in index:
+        m = re.match(r"Crate (\w+)$", title.strip())
+        if not m or url.split("#")[0] not in have:
+            continue
+        facade = m.group(1)
+        for mm in _REEXPORT.finditer(text(url) or ""):
+            src = mm.group(4)
+            alias = mm.group(2) or mm.group(1) or src
+            if src == facade:
+                continue
+            for name, kind, u, line in rows:
+                if name.startswith(src + "::"):
+                    out.append(("%s::%s::%s" % (facade, alias, name[len(src) + 2:]), kind, u, line))
+    return out
+
+
 def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay, upstream=None,
                     text=None):
     """Rows (name, kind, url, line) of a frozen set's symbol index. `exists`
@@ -2218,6 +2318,8 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 if mm:
                     member = urllib.parse.unquote(mm.group(2))
                     out.append((item + "::" + member, "rust:" + mm.group(1), url, n))
+        if text is not None:
+            out.extend(rustdoc_reexport_aliases(index, have, text, out))
     elif kind.startswith("pages:"):
         # read from the rendered pages (page_symbols.py): sets whose site
         # publishes no inventory (Frida, Triton, Miasm, Rizin, x86 ...)
@@ -2457,7 +2559,7 @@ class Backup(object):
             os.fsync(self.fh.fileno())
 
     def begin(self, target):
-        self._rec({"target": target, "op": "begin", "time": time.time()})
+        self._rec({"target": target, "op": "begin", "time": time.time(), "pid": os.getpid()})
 
     def end(self, target):
         self._rec({"target": target, "op": "end", "time": time.time()})
@@ -2659,11 +2761,23 @@ def recover_interrupted():
     """A promotion that began but never ended (the process was killed half
     way) is undone, so the library is exactly as it was before that run."""
     out = []
-    for run_id, ents in _manifests()[:5]:
-        began = [e["target"] for e in ents if e.get("op") == "begin"]
+    def alive(e):
+        # runs now proceed side by side: a promotion another live process
+        # is making is not an interrupted one
+        pid = e.get("pid")
+        if not pid:
+            return time.time() - e.get("time", 0) < 6 * 3600
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    for run_id, ents in _manifests()[:12]:
+        began = [e for e in ents if e.get("op") == "begin"]
         ended = {e["target"] for e in ents if e.get("op") in ("end", "rolledback")}
-        for t in began:
-            if t not in ended:
+        for b in began:
+            t = b["target"]
+            if t not in ended and not alive(b):
                 n = _restore(run_id, ents, t)
                 with open(os.path.join(BACKUPS, run_id, "manifest.jsonl"), "a",
                           encoding="utf-8") as fh:
@@ -2680,7 +2794,10 @@ def prune_backups():
     except OSError:
         return
     for d in runs[:-KEEP_BACKUPS]:
-        shutil.rmtree(os.path.join(BACKUPS, d), ignore_errors=True)
+        p = os.path.join(BACKUPS, d)
+        # never a run that may still be going (runs proceed side by side)
+        if time.time() - os.path.getmtime(p) > 86400:
+            shutil.rmtree(p, ignore_errors=True)
 
 
 # ── the run ─────────────────────────────────────────────────────────────────
@@ -2697,6 +2814,8 @@ class Ctx(object):
         self.promote_lock = threading.Lock()
         self.interrupted = False
         self.gates_skip = set(x for x in (getattr(args, "skip_gates", "") or "").split(",") if x)
+        self.accept_lint = parse_accept_lint(getattr(args, "accept_lint", None),
+                                             getattr(args, "accept_reason", "") or "")
         self.n = 0
         self.i = 0
 
@@ -2752,10 +2871,15 @@ def lint_paths(paths, jobs):
     return out
 
 
-def gate_lint(res, pairs, jobs):
+def gate_lint(res, pairs, jobs, accept=None):
     """pairs: [(key, old_path|None, new_path, plain)]. MUST_BE_ZERO must be
     zero on every new page; no category grows (pages with both copies) by
-    more than max(2, 5%)."""
+    more than max(2, 5%), plus what `accept` ({category: n}, from
+    `update --accept-lint SET:category=+N`) explicitly allows for this
+    target: a reviewed growth (the new count is the correct output), logged
+    in the report with its reason. MUST_BE_ZERO categories cannot be
+    accepted."""
+    accept = accept or {}
     L = _lint()
     lint = lint_paths([(o, pl) for _k, o, _n, pl in pairs if o] +
                       [(n, pl) for _k, _o, n, pl in pairs], jobs)
@@ -2778,8 +2902,12 @@ def gate_lint(res, pairs, jobs):
         if k in L.UNSCORED or k == "no_cached_page":
             continue
         b, a = before.get(k, 0), after.get(k, 0)
-        if a > b + max(2, int(math.ceil(b * 0.05))):
-            regress.append("%s %d -> %d" % (k, b, a))
+        tol = max(2, int(math.ceil(b * 0.05)))
+        extra = accept.get(k, 0) if k not in L.MUST_BE_ZERO else 0
+        if a > b + tol + extra:
+            regress.append("%s %d -> %d" % (k, b, a) + (" (accepted +%d)" % extra if extra else ""))
+        elif a > b + tol:
+            res.setdefault("lint_accepted", []).append("%s %d -> %d within the accepted +%d" % (k, b, a, extra))
     res["lint_before"] = {k: v for k, v in sorted(before.items()) if v}
     res["lint_after"] = {k: v for k, v in sorted(after_all.items()) if v}
     ok = not must and not regress
@@ -2788,10 +2916,32 @@ def gate_lint(res, pairs, jobs):
         detail.append("MUST_BE_ZERO: " + ", ".join("%s=%d" % kv for kv in sorted(must.items())))
     if regress:
         detail.append("worse: " + "; ".join(regress))
+    if res.get("lint_accepted"):
+        detail.append("ACCEPTED (--accept-lint): " + "; ".join(res["lint_accepted"]) +
+                      ((" — " + accept["_reason"]) if accept.get("_reason") else ""))
+        res["notes"].append("lint growth accepted by --accept-lint: " + "; ".join(res["lint_accepted"]) +
+                            ((" (reason: %s)" % accept["_reason"]) if accept.get("_reason") else ""))
     res["gates"]["lint"] = dict(ok=ok, detail="; ".join(detail) or
                                 "%d pages, MUST_BE_ZERO clean, no category worse" % len(pairs),
                                 where=must_where)
     return ok
+
+
+def parse_accept_lint(specs, reason=""):
+    """--accept-lint SET:category=+N[,category=+N] (repeatable) ->
+    {target: {category: n, "_reason": reason}}."""
+    out = {}
+    for spec in specs or []:
+        tgt, _, rest = spec.partition(":")
+        d = out.setdefault(tgt.strip(), {})
+        for part in rest.split(","):
+            m = re.fullmatch(r"\s*(\w+)\s*=\s*\+?(\d+)\s*", part)
+            if not m:
+                raise SystemExit("--accept-lint: cannot read %r (want SET:category=+N)" % spec)
+            d[m.group(1)] = int(m.group(2))
+        if reason:
+            d["_reason"] = reason
+    return out
 
 
 def shrank(old_w, new_w, aw_old, aw_new):
@@ -2953,8 +3103,17 @@ TEST_MODULES = {
     "rbil": ["test_rbil_build"], "glibc": ["test_texinfo_build"],
     "cppreference": ["test_cppreference", "test_cppreference_build"],
     "python": ["test_sphinx_python_build", "test_sphinx_python_golden", "test_sphinx_python_rules"],
-    "linux": ["test_sphinx_kernel_qemu"], "qemu": ["test_sphinx_kernel_qemu"],
+    # the module checks kernel and QEMU pages: each provider its own cases
+    "linux": ["test_sphinx_kernel_qemu.*.test_*kernel*", "test_sphinx_kernel_qemu.*.test_*_v[0-9]*",
+              "test_sphinx_kernel_qemu.KernelDoc.*"],
+    "qemu": ["test_sphinx_kernel_qemu.*.test_*qemu*", "test_sphinx_kernel_qemu.Qemu.*"],
     "rust-std": ["test_rustdoc_build"], "lwn-index": ["test_sets_c_lwn"],
+    # GDB's Python API, one set per release: the per-page and prefilter checks
+    # (the source-oracle cases skip without the gdb-src-<ver> checkouts)
+    "gdb-python-18.1": ["test_gdb_python_docs.Rendering", "test_gdb_python_docs.Symbols",
+                        "test_gdb_python_docs.Prefilter"],
+    "gdb-python-17.1": ["test_gdb_python_docs.Rendering", "test_gdb_python_docs.Symbols",
+                        "test_gdb_python_docs.Prefilter"],
 }
 
 _TEST_RUNNER = r"""
@@ -2968,6 +3127,13 @@ def keep(s):
     for t in s:
         if isinstance(t, unittest.TestSuite):
             out.addTest(keep(t))
+        elif t.id().startswith("unittest.loader._FailedTest."):
+            # a test module that does not even import: it counts only when
+            # it is one this target asked for (test_rbil_build.*), not when
+            # it is another agent's half-written module (test_cmake_docs)
+            mod = t.id().rsplit(".", 1)[1]
+            if any(p.startswith(mod + ".") for p in pats):
+                out.addTest(t)
         elif not t.id().startswith("test_update."):
             out.addTest(t)
     return out
@@ -3017,7 +3183,7 @@ def test_patterns(name, urls=None):
                 pats.append("*_" + re.sub(r"\W", "_", case))
                 files.append(os.path.join(root, fn))
     for mod in TEST_MODULES.get(name, []):
-        pats.append(mod + ".*")
+        pats.append(mod if "*" in mod else mod + ".*")
     return pats, files
 
 
@@ -3762,7 +3928,7 @@ def _finish_frozen(name, rows, stage, bi, nbi, pages, ctx, res):
         lp = os.path.join(WEBCACHE, p["key"] + ".txt")
         plain = bool(p.get("recipe") and p["recipe"]["mode"] == "text")
         pairs.append((p["url"], lp if os.path.exists(lp) else None, sp, plain))
-    oks.append(gate_lint(res, pairs, ctx.jobs))
+    oks.append(gate_lint(res, pairs, ctx.jobs, ctx.accept_lint.get(name)))
     # symbols
     if new_sym_text is not None and old_syms:
         # A symbol that is gone is EXPLAINED when upstream no longer has it
@@ -4085,7 +4251,8 @@ def tree_gates(res, live_dir, new_dir, changed, added, removed, failed_n, n_page
             continue
         old = os.path.join(live_dir, rel) if rel in changed else None
         pairs.append((rel, old, os.path.join(new_dir, rel), rel.endswith(plain_ext)))
-    lok = gate_lint(res, pairs, ctx.jobs)
+    lok = gate_lint(res, pairs, ctx.jobs, ctx.accept_lint.get(res["target"]) or
+                    ctx.accept_lint.get(res["target"].split(" ")[0]))
     if not lok and not os.path.isdir(live_dir):
         # A first build (a site version never downloaded): there is nothing
         # better to keep, and the viewer would otherwise fall back to the raw
@@ -4583,7 +4750,7 @@ def _build_site_staged(name, version, base, archive, site, new, ctx, res):
             built[rel] = (read_anc(p[:-3] + ".anc"), read_text(p, ""))
     if not built:
         return None
-    write_atomic(os.path.join(new, "index.tsv"), "".join(site_index_rows(ordered, titles, built)))
+    write_atomic(os.path.join(new, "index.tsv"), "".join(site_index_rows(ordered, titles, built, name)))
     syms, _missing = site_symbol_rows(inv, built)
     known = {r.split("\t")[0] for r in syms}
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
@@ -4693,18 +4860,33 @@ def update_book(slug, spec, ctx):
     res = new_result(target, "book")
     t0 = time.time()
     dest = os.path.join(DOCS, spec["dest"])
+    pdf = None
     if spec.get("kind") == "pdf":
-        missing = [t for t in ("mutool", "pdfinfo", "pdftotext") if not shutil.which(t)]
+        # a PDF book: pdf_build.sh book mode (pdf2md.py) on the PDF cached by
+        # pdf2md.fetch_pdf; the source revision is the PDF's sha256, and the
+        # build goes through the same staging, gates and promotion as a repo
+        missing = [t for t in ("mutool", "pdfinfo", "pdftotext", "pdftocairo") if not shutil.which(t)]
         if missing:
             res["status"] = "skipped: %s not installed (pdf_build.sh needs it)" % ", ".join(missing)
-        else:
-            res["status"] = "skipped: PDF books are rebuilt by hand (pdf_build.sh book mode)"
-        return res
+            return res
     if not os.path.isdir(dest):
         res["status"] = "skipped: not in the library"
         return res
     head = None
-    if spec.get("repo"):
+    if spec.get("kind") == "pdf":
+        sys.path.insert(0, HERE)
+        import pdf2md
+        cached = os.path.join(pdf2md.PDFCACHE, hashlib.sha256(spec["url"].encode()).hexdigest() + ".pdf")
+        if _RUN["offline"] and not os.path.exists(cached):
+            res["status"] = "kept-old: offline"
+            return res
+        pdf = pdf2md.fetch_pdf(spec["url"])
+        if not pdf:
+            res["status"] = "kept-old: offline"
+            res["fetch"]["pdf"] = "error"
+            return res
+        head = file_sha(pdf)
+    elif spec.get("repo"):
         clone = os.path.join(REPOS, spec["clone"])
         if os.path.isdir(os.path.join(clone, ".git")):
             if not _RUN["offline"]:
@@ -4725,10 +4907,13 @@ def update_book(slug, spec, ctx):
                 res["errors"].append(err[-300:])
                 return res
         rc, head, _e = _git(["-C", clone, "rev-parse", "HEAD"])
-    tools = spec.get("tools") or ["mdrepo_build.py", "mdrepo_polish.py", "mdfix.py", "mdnorm.py"]
+    tools = spec.get("tools") or (["pdf_build.sh", "pdf2md.py", "pdf_extract.js", "folio.awk", "mdnorm.py",
+                                    "mdrepo_polish.py"] if pdf else
+                                   ["mdrepo_build.py", "mdrepo_polish.py", "mdfix.py", "mdnorm.py"])
     ts = {t: file_sha(os.path.join(HERE, t)) or "absent" for t in tools}
     ts["book"] = BOOK_VERSION
-    ts["cmd"] = " ".join(spec.get("cmd") or ["mdrepo_build.py", slug, "{repo}", "{out}"])
+    ts["cmd"] = "pdf_build.sh {pdf} {out} {url} book" if pdf else \
+        " ".join(spec.get("cmd") or ["mdrepo_build.py", slug, "{repo}", "{out}"])
     bi = load_buildinfo(os.path.join(dest, ".buildinfo.json"))
     if not ctx.force and bi.get("head") == head and bi.get("tools") == ts and head is not None:
         res["status"] = "unchanged"
@@ -4742,6 +4927,8 @@ def update_book(slug, spec, ctx):
             c.replace("{repo}", os.path.join(REPOS, spec.get("clone") or "")).replace("{out}", out))
            for i, c in enumerate(spec.get("cmd") or ["mdrepo_build.py", slug, "{repo}", "{out}"])]
     cmd = [sys.executable] + cmd
+    if pdf:
+        cmd = ["sh", os.path.join(HERE, "pdf_build.sh"), pdf, out, spec["url"], "book"]
     progress(target=target, phase="build")
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -5627,6 +5814,63 @@ def write_report(results, ctx, extra, kind="update"):
     return base + ".md"
 
 
+def _lock_path(key):
+    return os.path.join(os.path.dirname(LOCKFILE), "docs-locks",
+                        re.sub(r"[^\w.+-]+", "_", key)[:120] + ".lock")
+
+
+def target_keys(targets):
+    """Lock keys of an update's targets: one per set, script set, site
+    version, book; "git" and "man" for those steps."""
+    keys = []
+    for kind, key, payload in targets:
+        if kind == "site":
+            keys.append("site:%s %s" % (payload[0], payload[1]))
+        elif kind in ("git", "man"):
+            keys.append(kind)
+        else:
+            keys.append("%s:%s" % ("set" if kind == "missing" else kind, key))
+    return keys
+
+
+def acquire_locks(keys, wait=0):
+    """Per-target locks (flock: a killed holder releases them). Two runs
+    that share no target proceed side by side; a run that wants a target
+    another run holds waits up to `wait` seconds, else gives up. All or
+    nothing, taken in sorted order. -> (handles, None) or (None, holder)."""
+    keys = sorted(set(keys))
+    t0 = time.time()
+    while True:
+        got, busy = [], None
+        for k in keys:
+            p = _lock_path(k)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            fh = open(p, "a+")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as e:
+                if e.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                fh.seek(0)
+                busy = "%s (pid %s)" % (k, fh.read().strip() or "?")
+                fh.close()
+                break
+            got.append(fh)
+        if busy is None:
+            for fh in got:
+                fh.seek(0)
+                fh.truncate()
+                fh.write(str(os.getpid()))
+                fh.flush()
+            return got, None
+        for fh in got:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.close()
+        if time.time() - t0 >= wait:
+            return None, busy
+        time.sleep(2)
+
+
 def acquire_lock(wait=0):
     """The update lock (flock: a killed holder releases it). With `wait`,
     try for that many seconds before giving up."""
@@ -5655,10 +5899,23 @@ def acquire_lock(wait=0):
 
 
 def cmd_update(args):
-    """`update`: the verified update. Returns the exit status."""
-    lock, holder = acquire_lock(wait=getattr(args, "wait_lock", 0) or 0)
+    """`update`: the verified update. Returns the exit status. Locks are per
+    target: runs over different sets or site versions proceed side by side."""
+    plan = []
+    if getattr(args, "sites_plan", None):
+        try:
+            with open(args.sites_plan, encoding="utf-8") as fh:
+                plan = json.load(fh)
+        except (OSError, ValueError):
+            plan = []
+    if getattr(args, "rollback", False):
+        keys = ["rollback"] + ["set:%s" % n for n in args.names]
+    else:
+        keys = target_keys(plan_targets(args.names, plan)[0]) or ["(empty)"]
+    lock, holder = acquire_locks(keys, wait=getattr(args, "wait_lock", 0) or 0)
     if lock is None:
-        msg = "another docs update is running (lock %s held by pid %s)" % (LOCKFILE, holder or "?")
+        msg = "another docs update is running (lock on %s; lock dir %s)" % (
+            holder or "?", os.path.dirname(_lock_path("x")))
         log(msg)
         sys.stdout.write("DOCSBUILD-SUMMARY " + json.dumps([dict(
             target="(run)", kind="run", status="skipped: " + msg)]) + "\n")
@@ -5816,12 +6073,14 @@ def cmd_reindex(args):
     index.tsv from the .md files already on disk (each page's own h1, made
     unique per section), keeping the order and the sections. No page is
     rebuilt; each rewritten index is backed up (`update --rollback reindex:NAME`)."""
-    lock, holder = (None, None) if args.dry_run else acquire_lock(wait=7200)
+    want = set(args.names)
+    keys = ["site:%s %s" % (n, v) for n, v, _b, _a in sites_on_disk()
+            if not want or n in want or "%s/%s" % (n, v.replace("/", "~")) in want]
+    lock, holder = (None, None) if args.dry_run else acquire_locks(keys, wait=7200)
     if lock is None and not args.dry_run:
-        log("another docs update is running (lock held by pid %s)" % (holder or "?"))
+        log("another docs update is running (lock on %s)" % (holder or "?"))
         return 3
     ctx = Ctx(args)
-    want = set(args.names)
     results = []
     for name, ver, _b, _a in sites_on_disk():
         one = "%s/%s" % (name, ver.replace("/", "~"))
@@ -5863,6 +6122,7 @@ def cmd_reindex(args):
             if new_sec != "(other)" or it[0] == "(other)":
                 it[0] = new_sec
         del secs
+        items = site_hook_index(name, items, lambda relm: read_text(os.path.join(site, relm), "") or "")
         rows = "".join(unique_titles(items))
         old = read_text(idx, "")
         target = "reindex:%s %s" % (name, ver)
@@ -5898,12 +6158,14 @@ def cmd_resymbol(args):
     symbols.tsv from its objects.inv (the cached copy or the unpacked
     archive; nothing is fetched) and the pages on disk, plus the names the
     inventory lacks (site_extra_symbols). No page is rebuilt; backed up."""
-    lock, holder = (None, None) if args.dry_run else acquire_lock(wait=7200)
+    want = set(args.names)
+    keys = ["site:%s %s" % (n, v) for n, v, _b, _a in sites_on_disk()
+            if not want or n in want or "%s/%s" % (n, v.replace("/", "~")) in want]
+    lock, holder = (None, None) if args.dry_run else acquire_locks(keys, wait=7200)
     if lock is None and not args.dry_run:
-        log("another docs update is running (lock held by pid %s)" % (holder or "?"))
+        log("another docs update is running (lock on %s)" % (holder or "?"))
         return 3
     ctx = Ctx(args)
-    want = set(args.names)
     results = []
     for name, ver, base, arch in sites_on_disk():
         one = "%s/%s" % (name, ver.replace("/", "~"))
@@ -5968,9 +6230,9 @@ def cmd_resymbol(args):
 def cmd_site(args):
     """`site` without --out: build into site.new, verify, promote. Waits
     (up to an hour) for another update or site build to finish."""
-    lock, holder = acquire_lock(wait=3600)
+    lock, holder = acquire_locks(["site:%s %s" % (args.name, args.version)], wait=3600)
     if lock is None:
-        log("another docs update is running (lock held by pid %s)" % (holder or "?"))
+        log("another docs update is running (lock on %s)" % (holder or "?"))
         return 3
     ctx = Ctx(args)
     _RUN["memo"] = {}
@@ -6030,6 +6292,10 @@ def main():
                     help="hours within which a page checked before is not asked again")
     s4.add_argument("--parallel", type=int, default=3, help="frozen sets updated at once")
     s4.add_argument("--skip-gates", default="", help="comma list: audit,tests (debugging only)")
+    s4.add_argument("--accept-lint", action="append", metavar="SET:category=+N",
+                    help="accept a reviewed growth of one lint category for one target (logged "
+                         "in the report); repeatable; never for MUST_BE_ZERO categories")
+    s4.add_argument("--accept-reason", default="", help="why the --accept-lint growth is correct")
     s5 = sub.add_parser("symbols", help="write symbols.tsv for frozen sets "
                         "(all known ones when none is named)")
     s5.add_argument("names", nargs="*")

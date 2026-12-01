@@ -33,7 +33,7 @@ def extract(tree):
     for u in INDEXES:
         f = os.path.join(tree, hashlib.sha256(u.encode()).hexdigest() + ".txt")
         t = open(f, encoding="utf-8", errors="replace").read()
-        for m in re.finditer(r"\[([^\]]+)\]\((https://wiki\.osdev\.org/([^)#\s]+))", t):
+        for m in re.finditer(r"\[([^\]]+)\]\((https://wiki\.osdev\.org/((?:[^()#\s]|\([^()\s]*\))+))", t):
             page = urllib.parse.unquote(m.group(3))
             if ":" in page or page.endswith(".html") or page in seen or page in ("Main_Page", "Expanded_Main_Page", "Categorized_Main_Page"):
                 continue

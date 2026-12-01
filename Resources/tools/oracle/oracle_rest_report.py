@@ -19,11 +19,13 @@ sys.path.insert(0, HERE)
 import oracle_common as C  # noqa: E402
 import oracle_rest_run  # noqa: E402
 
-MODULES = ["python", "rust_std", "rust_reference", "rust_books", "crates", "ocaml", "haskell", "mil",
+MODULES = ["python", "pydoc", "cmake", "rust_std", "rust_reference", "rust_books", "crates", "ocaml", "haskell", "mil",
            "cppreference", "cppstd", "cstd", "z3", "sqlite", "sfml", "sdl2", "sdl3", "opengl", "systemd",
            "docker", "podman", "ansible", "ns3", "herdtools7", "man", "bash", "uefi", "coreboot", "uboot",
            "osdev", "multiboot", "sel4", "netbsd", "bionic", "winsdk", "wdkddi", "pe", "macho", "x86",
            "rbil", "spdm", "lkl", "gem5", "cryptocoding", "books"]
+FOCUS = ["python", "pydoc", "rust_std", "rust_reference", "rust_books", "cppstd", "cstd", "cppreference",
+         "man", "osdev", "docker", "cmake", "qemu_qmp", "qemu_internals", "tame_qemu", "cilium", "gdb_python"]
 BEGIN = "<!-- ORACLE-REST BEGIN -->"
 END = "<!-- ORACLE-REST END -->"
 
@@ -33,8 +35,6 @@ NOT_RUN = [
      "github/codeql /docs on first open), so :DocsGrep/:DocsSymbol/:DocsFile codeql have nothing; no oracle run"),
     ("android-kernel", "Android kernel (ACK)", "not downloaded (data/android-kernel is empty); the kernel API "
      "itself is the Linux oracle's"),
-    ("pydoc", "pydoc (any Python package)", "introspects whatever package is installed when asked; no fixed "
-     "upstream list to check against (the stdlib is the Python oracle)"),
 ]
 
 
@@ -59,9 +59,12 @@ def norm_cause(c):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--modules", nargs="*", default=MODULES)
+    ap.add_argument("--modules", nargs="*", default=None)
+    ap.add_argument("--all", action="store_true", help="every module, not only the round-3 focus entries")
     ap.add_argument("--out", default=os.path.join(C.SCRATCH, "reports", "ORACLE_REST.md"))
     a = ap.parse_args(argv)
+    if a.modules is None:
+        a.modules = MODULES if a.all else FOCUS
     L = ["# Source oracle: the rest of the root (languages, libraries, system tools, firmware, Windows, books)",
          "", "Generated %s by `oracle_rest_report.py` from the TSVs in `%s`." % (
              datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), C.OUT), "",
@@ -103,8 +106,9 @@ def main(argv=None):
                         groups[(o, "source-only", norm_cause(c))].append((v.PROJECT, r))
     L.append("| **all** | | | %d | %d | %d | %s | %d | |" % (
         tot["n"], tot["d"], tot["f"], ("%.1f" % (100.0 * tot["f"] / tot["d"])) if tot["d"] else "-", tot["s"]))
-    L += ["", "Entries with no oracle run:", ""]
-    for k, t, why in NOT_RUN:
+    if a.all:
+        L += ["", "Entries with no oracle run:", ""]
+    for k, t, why in (NOT_RUN if a.all else []):
         L.append("- **%s** (`%s`): %s" % (t, k, why))
     man = os.path.join(C.OUT, "man-pickers.tsv")
     if os.path.exists(man):

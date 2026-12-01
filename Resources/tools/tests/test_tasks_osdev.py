@@ -597,7 +597,10 @@ class TestScopes(unittest.TestCase):
         (styx used to resolve to a dir holding only tags.txt)."""
         for s, want in (("bochs", F("bochs-docs")), ("styx", F("styx-docs")), ("spdm", SPDM)):
             if os.path.isdir(want):
-                self.assertEqual(R["scopes"][s], want, s)
+                # (with a source clone of its own on disk, bochs/master, the
+                # scope is that plus the set: a list holding the set)
+                got = R["scopes"][s]
+                self.assertIn(want, got if isinstance(got, list) else [got], s)
 
     def test_gap_root_keys_scope(self):
         """Every :Docs root key / natural name in this area should work as a :DocsGrep set
@@ -872,6 +875,438 @@ class TestSpeed(unittest.TestCase):
     def test_speed_whole_library(self):
         worst = max(self.ms(i) for i in ("T1.01", "T1.02", "N.leak_all"))
         self.assertLessEqual(worst, 1000, "whole-library search took %d ms" % worst)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# ROUND 2/3 (2026-11-30): project simulation, report scratchpad/reports/
+# tasksim_osdev2.md.  OSDev wiki projects (bootloader, GDT/IDT/TSS, paging,
+# interrupts/APIC/PIC, PIT/HPET, PCI, ATA/AHCI/NVMe, USB, FAT/ext2,
+# scheduling, syscalls, ELF loading), a Multiboot2 kernel (built and booted
+# under qemu-system-x86_64 + OVMF via GRUB), a Docker/Podman image + Compose
+# file, and a C event loop written from man 2/3/7 and POSIX pages.
+#
+# Every row below was first typed into the REAL picker in tmux (results in
+# the report: rank, first-row latency, landing line, ctrl-g back) and the
+# landing page checked against the page text.  Here the same lookups run
+# through the headless real code paths (same nvim as above, via the LOOKUPS /
+# FILES / SYMS / PICKS lists), plus a tmux replay class (DOCS_TMUX_TESTS=1).
+# Latencies are recorded, never asserted (the machine runs at load ~200).
+# ═════════════════════════════════════════════════════════════════════════════
+MAN = os.path.join(DATA, "man/system")
+
+
+def page_any(setname, title, group=None):
+    """sha prefix of a frozen web page whose index row has this title, for
+    both index layouts (title<TAB>url and section<TAB>title<TAB>url)."""
+    p = os.path.join(FROZEN, setname, "index.tsv")
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding="utf-8") as fh:
+        for ln in fh:
+            f = ln.rstrip("\n").split("\t")
+            if len(f) >= 2 and f[-2] == title and (group is None or f[0] == group):
+                return sha(f[-1])[:16]
+    return None
+
+
+X86 = lambda t: page("x86-insns", "[Core Instruction] " + t)  # noqa: E731
+DOCKER = lambda t, g=None: page_any("docker", t, g)  # noqa: E731
+
+# id, scope as typed, query, expected (any), top N in the ranked picker, needs
+R2_GREP = [
+    # bootloader / GDT / IDT / TSS / paging
+    ("OB02", "osdev", "lgdt", [OSDEV("Introduction / GDT Tutorial"), OSDEV("Introduction / Global Descriptor Table")], 3, F("osdev")),
+    ("OB03", "osdev", "task state segment", [OSDEV("Other / Task State Segment")], 3, F("osdev")),
+    ("OB05", "osdev", "PML4", [OSDEV("Design Considerations / X86 Paging (Paging)"), OSDEV("Other / X86 Page Tables")], 3, F("osdev")),
+    ("OB06", "osdev", "CR3", [OSDEV("Hardware / CPU Registers x86 (x86)"), OSDEV("Design Considerations / X86 Paging (Paging)")], 3, F("osdev")),
+    ("OB08", "x86-insns", "INVLPG", [X86("INVLPG — Invalidate TLB Entries")], 1, F("x86-insns")),
+    ("OB09", "osdev", "0x7C00", [OSDEV("Other / My Bootloader Does Not Work"), OSDEV("Introduction / Boot Sequence"), OSDEV("Tools / Rolling Your Own Bootloader")], 5, F("osdev")),
+    ("OB13", "osdev", "E820", [OSDEV("Hardware / Detecting Memory (x86)")], 3, F("osdev")),
+    ("OB15", "osdev", "Interrupt Stack Table", [OSDEV("Hardware / Interrupt Descriptor Table"), OSDEV("Other / Task State Segment")], 3, F("osdev")),
+    # interrupts / APIC / IOAPIC / PIC / PIT / HPET
+    ("OI01", "osdev", "IA32_APIC_BASE", [OSDEV("Hardware / APIC")], 1, F("osdev")),
+    ("OI02", "osdev", "IOREDTBL", [OSDEV("Other / IOAPIC")], 1, F("osdev")),
+    ("OI03", "osdev", "ICW4_8086", [OSDEV("Hardware / 8259 PIC (PIC)")], 1, F("osdev")),
+    ("OI05", "osdev", "rate generator", [OSDEV("Hardware / Programmable Interval Timer")], 1, F("osdev")),
+    ("OI06", "osdev", "1193182", [OSDEV("Hardware / Programmable Interval Timer")], 3, F("osdev")),
+    ("OI07", "osdev", "main counter", [OSDEV("Hardware / HPET")], 1, F("osdev")),
+    ("OI08", "osdev", "Divide Configuration", [OSDEV("Hardware / APIC"), OSDEV("Hardware / APIC Timer")], 3, F("osdev")),
+    ("OI09", "osdev", "MADT", [OSDEV("Other / MADT")], 1, F("osdev")),
+    ("OI10", "x86-insns", "IRETQ", [X86("IRETQ — Interrupt Return (IRET/IRETD/IRETQ)"), X86("IRET — Interrupt Return (IRET/IRETD/IRETQ)")], 1, F("x86-insns")),
+    ("OI13", "osdev", "Spurious Interrupt Vector", [OSDEV("Hardware / APIC")], 3, F("osdev")),
+    # PCI / storage / USB
+    ("OP01", "osdev", "0xCF8", [OSDEV("Hardware / PCI")], 1, F("osdev")),
+    ("OP02", "osdev", "Base Address Register", [OSDEV("Hardware / PCI")], 3, F("osdev")),
+    ("OP04", "osdev", "HBA_PORT", [OSDEV("Hardware / AHCI")], 1, F("osdev")),
+    ("OP05", "osdev", "FIS_TYPE_REG_H2D", [OSDEV("Hardware / AHCI")], 1, F("osdev")),
+    ("OP06", "osdev", "IDENTIFY", [OSDEV("Other / ATA PIO Mode")], 3, F("osdev")),
+    ("OP07", "osdev", "Submission Queue", [OSDEV("Hardware / NVMe")], 1, F("osdev")),
+    ("OP08", "osdev", "xHCI", [OSDEV("Hardware / Universal Serial Bus (USB)"), OSDEV("Other / EXtensible Host Controller Interface")], 2, F("osdev")),
+    ("OP09", "osdev", "MCFG", [OSDEV("Hardware / PCI Express")], 3, F("osdev")),
+    ("OP13", "osdev", "Class Code", [OSDEV("Hardware / PCI")], 3, F("osdev")),
+    # filesystems / scheduling / syscalls / ELF
+    ("OF01", "osdev", "Bytes per sector", [OSDEV("Reference Information / FAT (FAT Details)")], 3, F("osdev")),
+    ("OF03", "osdev", "Block Group Descriptor", [OSDEV("Reference Information / Ext2 (Ext2 Details)")], 3, F("osdev")),
+    ("OF05", "osdev", "round robin", [OSDEV("Design Considerations / Scheduling Algorithms")], 1, F("osdev")),
+    ("OF06", "osdev", "context switch", [OSDEV("Design Considerations / Context Switching"), OSDEV("Other / Kernel Multitasking")], 3, F("osdev")),
+    ("OF08", "x86-insns", "SYSRET", [X86("SYSRET — Return From Fast System Call")], 1, F("x86-insns")),
+    ("OF11", "osdev", "e_phoff", [OSDEV("Other / ELF Tutorial"), OSDEV("Reference Information / ELF")], 3, F("osdev")),
+    # Multiboot2 kernel (the rendered spec)
+    ("MB02", "multiboot", "0xE85250D6", [MB2_KEY], 1, F("osdev")),
+    ("MB03", "multiboot", "MULTIBOOT_HEADER_TAG_END", [MB2_KEY], 1, F("osdev")),
+    ("MB04", "multiboot", "multiboot_tag_mmap", [MB2_KEY], 1, F("osdev")),
+    ("MB05", "multiboot", "MULTIBOOT_TAG_TYPE_FRAMEBUFFER", [MB2_KEY], 1, F("osdev")),
+    ("MB07", "multiboot", "0x36d76289", [MB2_KEY], 1, F("osdev")),
+    ("MB08", "multiboot", "information request", [MB2_KEY], 1, F("osdev")),
+    ("MB13", "multiboot", "MULTIBOOT_TAG_TYPE_CMDLINE", [MB2_KEY], 1, F("osdev")),
+    ("MBX1", "osdev", "0x3F8", [OSDEV("Hardware / Serial Ports"), OSDEV("Other / Serial Port")], 3, F("osdev")),
+    # Docker: Dockerfile / CLI / Compose / networking
+    ("DK02", "docker", "HEALTHCHECK", [DOCKER("Dockerfile reference")], 1, F("docker")),
+    ("DK03", "docker", "--mount=type=cache", [DOCKER("Dockerfile reference"), DOCKER("Building best practices")], 5, F("docker")),
+    ("DK04", "docker", "ENTRYPOINT", [DOCKER("Dockerfile reference")], 1, F("docker")),
+    ("DK05", "docker", "multi-stage", [DOCKER("Building best practices"), DOCKER("Dockerfile reference")], 3, F("docker")),
+    ("DK07", "docker", "--publish", [DOCKER("docker container run"), DOCKER("Port publishing and mapping"), DOCKER("Networking overview")], 5, F("docker")),
+    ("DK08", "docker", "depends_on", [DOCKER("Define services in Docker Compose"), DOCKER("Workload specification")], 3, F("docker")),
+    ("DK11", "docker", "driver_opts", [DOCKER("Define and manage networks in Docker Compose"), DOCKER("Container specification")], 3, F("docker")),
+    ("DK13", "docker", "docker network create", [DOCKER("docker network create")], 1, F("docker")),
+    ("DK16", "docker", "--build-arg", [DOCKER("docker buildx build"), DOCKER("docker image build"), DOCKER("docker build")], 3, F("docker")),
+    # man pages: syscalls / library / overview pages
+    ("MP05", "man2", "EPOLLONESHOT", ["man2/epoll_ctl.2"], 1, MAN),
+    ("MP06", "man2", "MAP_ANONYMOUS", ["man2/mmap.2"], 1, MAN),
+    ("MP07", "man2", "SFD_CLOEXEC", ["man2/signalfd.2"], 1, MAN),
+    ("MP08", "man3", "PTHREAD_MUTEX_INITIALIZER", ["man3/pthread_mutex"], 1, MAN),
+    ("MP09", "man7", "async-signal-safe", ["man7/signal-safety.7"], 1, MAN),
+    ("MP10", "man2", "O_CLOEXEC", ["man2/open.2"], 1, MAN),
+    ("MP13", "man2", "WNOHANG", ["man2/wait.2"], 1, MAN),
+    ("MP16", "man3", "strerror_r", ["man3/strerror.3"], 1, MAN),
+]
+# Found, but ranked below where the developer needs it (ranked row seen in
+# the live picker on 2026-11-30 in the comment): search owner.
+R2_RANK = {
+    "OB04": ("osdev", "ltr", [OSDEV("Other / Task State Segment"), OSDEV("Other / Getting to Ring 3")], 1,
+             "row 1 is 'UltraSPARC' (lowercase 'ltr' matches inside a word) [3]"),
+    "OP03": ("osdev", "MSI-X", [OSDEV("Hardware / PCI")], 2,
+             "three IOMMU '### MSI / MSI-X' headings rank above PCI's 'Enabling MSI-X' [4]"),
+    "OF07": ("osdev", "STAR", [OSDEV("Other / SYSENTER"), OSDEV("Other / System Calls")], 1,
+             "the STAR MSR: 'STARTUP' (linker scripts) ranks first, an all-caps register name should match whole words first [3]"),
+    "OF10": ("osdev", "PT_LOAD", [OSDEV("Other / ELF Tutorial"), OSDEV("Reference Information / ELF")], 2,
+             "linker-script snippets (ZXFL, Limine, HiFive) above the ELF Tutorial's definition [4]"),
+    "OF04": ("osdev", "inode", [OSDEV("Reference Information / Ext2 (Ext2 Details)")], 2,
+             "LEAN / other FS pages above Ext2 [3]"),
+    "MB09": ("osdev", "multiboot2", [OSDEV("Other / Multiboot")], 1,
+             "'Modula-2 Bare Bones' above Other / Multiboot [2]"),
+    "MP15": ("man7", "EPOLLET", ["man7/epoll.7"], 1,
+             "systemd.directives(7) and an epoll_ctl(2) API-index row above epoll(7) [3]"),
+    "DK09": ("docker", "healthcheck", [DOCKER("Define services in Docker Compose")], 3,
+             "Compose 'healthcheck' (services) at 6 behind Workload/Container specification key rows"),
+}
+for _i, _s, _q, _e, _n, _need_ in R2_GREP:
+    L("R2." + _i, _s, _q, _e, [_need_])
+for _i, (_s, _q, _e, _n, _w) in R2_RANK.items():
+    L("R2." + _i, _s, _q, _e, [F("osdev") if _s == "osdev" else (MAN if _s.startswith("man") else F("docker"))])
+
+R2_FILES = [
+    ("R2.F.mb2", "", "multiboot2", ("Multiboot2",), [F("osdev")]),
+    ("R2.F.compose_up", "docker", "docker compose up", ("docker compose up",), [F("docker")]),
+    ("R2.F.timerfd", "man", "timerfd_create", ("timerfd_create",), [MAN]),
+    ("R2.F.osdev_tss", "osdev", "task state segment", ("Task State Segment",), [F("osdev")]),
+]
+FILES.extend(R2_FILES)
+R2_SYMS = [
+    ("R2.S.healthcheck", "docker", "HEALTHCHECK", ("HEALTHCHECK", "docker")),
+    ("R2.S.epoll_wait", "man", "epoll_wait", ("epoll_wait",)),
+    ("R2.S.mb2_tag", "", "multiboot_tag_mmap", ("multiboot_tag_mmap",)),
+]
+SYMS.extend(R2_SYMS)
+R2_PICKS = [
+    ("R2.P.gdt", "osdev", [], "gdt tutorial", "GDT Tutorial", 1),
+    ("R2.P.ioapic", "osdev", [], "ioapic", "IOAPIC", 1),
+    ("R2.P.ahci", "osdev", [], "ahci", "Hardware / AHCI", 1),
+    ("R2.P.nvme", "osdev", [], "nvme", "Hardware / NVMe", 1),
+    ("R2.P.elf", "osdev", [], "elf tutorial", "ELF Tutorial", 1),
+    ("R2.P.syscalls", "osdev", [], "system calls", "Other / System Calls", 1),
+    ("R2.P.idt", "osdev", [], "interrupt descriptor table", "Hardware / Interrupt Descriptor Table", 1),
+    ("R2.P.mb2", "multiboot", [], "multiboot2", "Multiboot2", 1),
+    ("R2.P.compose_net", "docker", ["compose file reference"], "networks", "Define and manage networks", 1),
+    ("R2.P.bridge", "docker", ["networking"], "bridge", "Bridge network driver", 1),
+    ("R2.P.epoll_ctl", "manpages", ["system calls"], "epoll_ctl", "epoll_ctl(2)", 1),
+    ("R2.P.pthread_create", "manpages", ["library functions"], "pthread_create", "pthread_create(3)", 1),
+    ("R2.P.signal7", "manpages", ["miscellaneous"], "signal", "signal(7)", 1),
+    ("R2.P.fork_posix", "manpages", ["posix"], "fork", "fork(3posix)", 1),
+    # gaps / ranking (expected failures below)
+    ("R2.P.pit", "osdev", [], "pit", "Programmable Interval Timer", 5),
+    ("R2.P.paging", "osdev", [], "paging", "X86 Paging", 1),
+    ("R2.P.fat", "osdev", [], "fat", "FAT (FAT Details)", 1),
+    ("R2.P.docker_run", "docker", ["cli reference"], "docker run", "docker container run", 1),
+]
+PICKS.extend([p[:5] for p in R2_PICKS])
+SCOPE_NAMES.extend(["man2", "man7", "manposix", "posix", "docker"])
+
+R2_PICK_GAPS = {
+    "R2.P.pit": "OSDev rows carry the redirect aliases of some pages ('8259 PIC (PIC)') but not of "
+                "'Programmable Interval Timer' (PIT): 'pit' lists 0 of 778 rows",
+    "R2.P.paging": "'paging' puts ARM Paging / Setting Up Paging / X86 Page Tables above X86 Paging (row 4)",
+    "R2.P.fat": "'fat' puts 'Fat imgen' above 'FAT (FAT Details)' (row 2)",
+    "R2.P.docker_run": "'docker run' lists docker pass run / … above docker container run (row 4); the "
+                       "alias 'docker run' is not in the row",
+}
+
+
+class TestR2Grep(Base):
+    """Round 2/3 :DocsGrep lookups (ranked pipeline, top N)."""
+
+
+def _r2_ok(i, n):
+    return lambda self: self.found("R2." + i, n)
+
+
+def _r2_rank(i, n, why):
+    @unittest.expectedFailure
+    def t(self):
+        self.found("R2." + i, n)
+    t.__doc__ = why
+    return t
+
+
+for _i, _s, _q, _e, _n, _need_ in R2_GREP:
+    setattr(TestR2Grep, "test_ok_" + _i, _r2_ok(_i, _n))
+for _i, (_s, _q, _e, _n, _w) in R2_RANK.items():
+    setattr(TestR2Grep, "test_ok_found_" + _i, _r2_ok(_i, None))
+    setattr(TestR2Grep, "test_rank_" + _i, _r2_rank(_i, _n, _w))
+
+
+class TestR2Scopes(unittest.TestCase):
+    def test_ok_man_section_scopes(self):
+        if not os.path.isdir(MAN):
+            self.skipTest("no rendered man pages")
+        for s in ("man2", "man7"):
+            got = R["scopes"][s]
+            self.assertTrue(got and str(got).endswith("/" + s), (s, got))
+
+    @unittest.expectedFailure
+    def test_gap_posix_scope(self):
+        """:Docs manpages lists 1152 POSIX pages (fork(3posix) opens), but ':DocsGrep manposix'
+        says 'not downloaded yet' and 'posix' (a root key word) is 'no doc set'."""
+        self.assertTrue(R["scopes"]["manposix"] or R["scopes"]["posix"])
+
+    def test_neg_man7_scope_stays_in_section_7(self):
+        """Hit rows of ':DocsGrep man7' are section-7 pages (API-index rows may point elsewhere)."""
+        if not os.path.isdir(MAN):
+            self.skipTest("no rendered man pages")
+        rows = R["lookups"]["R2.MP15"].get("rows") or []
+        bad = [r for r in rows if r["kind"] == "m" and "/man7/" not in r["path"] and "API index" not in r["display"]]
+        self.assertFalse(bad, bad[:3])
+
+
+class TestR2Files(unittest.TestCase):
+    def test_ok_file_lookups(self):
+        for f in R2_FILES:
+            with self.subTest(f[0]):
+                _need(self, f[4])
+                top = R["files"][f[0]]["top"]
+                k = next((n for n, row in enumerate(top, 1) if all(w in row for w in f[3])), None)
+                self.assertIsNotNone(k, (f[0], top[:5]))
+                self.assertLessEqual(k, 3, (f[0], top[:k]))
+
+
+class TestR2Symbols(unittest.TestCase):
+    def has(self, i):
+        f = next(x for x in R2_SYMS if x[0] == i)
+        return any(all(w.lower() in row.lower() for w in f[3]) for row in R["symbols"][i]["top"])
+
+    def test_ok_docker_instruction_symbol(self):
+        _need(self, [F("docker")])
+        self.assertTrue(self.has("R2.S.healthcheck"), R["symbols"]["R2.S.healthcheck"]["top"][:3])
+
+    def test_ok_man_symbol(self):
+        _need(self, [MAN])
+        self.assertTrue(self.has("R2.S.epoll_wait"), R["symbols"]["R2.S.epoll_wait"]["top"][:3])
+
+    @unittest.expectedFailure
+    def test_gap_multiboot_symbols(self):
+        """The Multiboot2 spec's multiboot2.h names (multiboot_tag_mmap, MULTIBOOT_TAG_TYPE_*) are
+        no :DocsSymbol rows (0/0 live); the build owner can index the spec's example header."""
+        self.assertTrue(self.has("R2.S.mb2_tag"))
+
+
+class TestR2Pickers(TestPickers):
+    def test_ok_pickers(self):
+        for p in R2_PICKS:
+            if p[0] in R2_PICK_GAPS:
+                continue
+            with self.subTest(p[0]):
+                self.check(p[0], p[5])
+
+    # the inherited checks of round 1 run in TestPickers already
+    test_gap_xen_picker_lists_xl_cfg = test_gap_uefi_wiki_lists_mediawiki = None
+    test_gap_netbsd_mlinks = test_gap_winsdk_camelcase = test_gap_spdm_sections = None
+    test_gap_root_reaches_books = test_rank_picker_exact_first = None
+
+
+def _r2_pick_gap(i, why):
+    @unittest.expectedFailure
+    def t(self):
+        p = next(x for x in R2_PICKS if x[0] == i)
+        self.check(i, p[5])
+    t.__doc__ = why
+    return t
+
+
+for _i, _w in R2_PICK_GAPS.items():
+    setattr(TestR2Pickers, "test_gap_" + _i.replace(".", "_"), _r2_pick_gap(_i, _w))
+
+
+class TestR2LivePicker(unittest.TestCase):
+    """A sample of the round-2/3 lookups replayed in the REAL picker (tmux):
+    rows appear, the expected row's rank, Enter lands on a line holding the
+    query, ctrl-g returns to the picker. Latencies are printed, not asserted.
+    Opt-in: DOCS_TMUX_TESTS=1 (one nvim)."""
+
+    LAT = {}
+    CASES = [  # id, command, menu steps, query, expected row fragment, top N, land fragment
+        ("lgdt", "DocsGrep osdev", [], "lgdt", "GDT Tutorial", 3, "lgdt"),
+        ("ioredtbl", "DocsGrep osdev", [], "IOREDTBL", "IOAPIC", 1, "IOREDTBL"),
+        ("hba_port", "DocsGrep osdev", [], "HBA_PORT", "AHCI", 1, "HBA_PORT"),
+        ("mb2magic", "DocsGrep multiboot", [], "0xE85250D6", "ultiboot", 1, "e85250d6"),
+        ("healthcheck", "DocsGrep docker", [], "HEALTHCHECK", "Dockerfile reference", 1, "HEALTHCHECK"),
+        ("epolloneshot", "DocsGrep man2", [], "EPOLLONESHOT", "epoll_ctl(2)", 1, "EPOLLONESHOT"),
+        ("osdev_ahci", "Docs osdev", [], "ahci", "Hardware / AHCI", 1, None),
+        ("man_epoll_ctl", "Docs manpages", ["system calls"], "epoll_ctl", "epoll_ctl(2)", 1, None),
+        ("compose_up", "DocsFile docker", [], "docker compose up", "docker compose up", 1, None),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        if not os.environ.get("DOCS_TMUX_TESTS") or not shutil.which("tmux"):
+            raise unittest.SkipTest("tmux tests are opt-in: DOCS_TMUX_TESTS=1")
+        import time
+        cls.time = time
+        cls.sess = "osdev2test%d" % os.getpid()
+        cls.state = tempfile.mktemp(prefix="osdev2-state-")
+        subprocess.run(["tmux", "new-session", "-d", "-s", cls.sess, "-x", "200", "-y", "50", "nvim"],
+                       cwd=CONFIG, check=True)
+        time.sleep(8)
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run(["tmux", "kill-session", "-t", cls.sess], capture_output=True)
+        if cls.LAT:
+            print("\nround-2 live picker latencies (s):", json.dumps(cls.LAT, indent=1))
+
+    def pane(self):
+        return subprocess.run(["tmux", "capture-pane", "-t", self.sess, "-p"], capture_output=True, text=True).stdout
+
+    def keys(self, *k, literal=False):
+        subprocess.run(["tmux", "send-keys", "-t", self.sess] + (["-l"] if literal else []) + list(k))
+
+    @staticmethod
+    def rows(p):
+        """(prompt, [row text]) of the float's list panel."""
+        prompt, rows, started = None, [], False
+        for ln in p.split("\n"):
+            i = ln.find("│")
+            if i < 0:
+                continue
+            seg = ln[i + 1:]
+            j = seg.find("│")
+            seg = seg if j < 0 else seg[:j]
+            if prompt is None:
+                if ">" in seg:
+                    prompt = seg.rstrip()
+                continue
+            if seg.strip().startswith("─"):
+                started = True
+            elif started and seg.startswith("▌ "):
+                rows.append(seg[2:])
+        return prompt, rows
+
+    def wait(self, pred, timeout=60):
+        t0 = self.time.time()
+        while self.time.time() - t0 < timeout:
+            self.time.sleep(0.05)
+            p = self.pane()
+            if pred(p):
+                return self.time.time() - t0, p
+        return None, self.pane()
+
+    def settle(self, timeout=60):
+        last, stable, t0 = None, 0, self.time.time()
+        while self.time.time() - t0 < timeout:
+            self.time.sleep(0.05)
+            sig = self.rows(self.pane())
+            stable = stable + 1 if sig == last else 0
+            last = sig
+            if stable >= 12 and sig[1]:
+                return sig
+        return last
+
+    def nvim_state(self):
+        if os.path.exists(self.state):
+            os.remove(self.state)
+        self.keys(":lua vim.fn.writefile({vim.json.encode({name=vim.api.nvim_buf_get_name(0), "
+                  "near=table.concat(vim.api.nvim_buf_get_lines(0, math.max(0, vim.fn.line('.')-3), "
+                  "vim.fn.line('.')+3, false), '\\n')})}, '" + self.state + "')", "Enter")
+        _t, _p = self.wait(lambda p: os.path.exists(self.state), 30)
+        try:
+            with open(self.state) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
+
+    def run_case(self, case):
+        cid, cmd, steps, query, want, top, land = case
+        for _ in range(4):
+            if "╭" in self.pane():
+                self.keys("Escape")
+                self.time.sleep(0.5)
+        self.keys(":silent! only | enew", "Enter")
+        self.time.sleep(0.5)
+        self.keys(":" + cmd, "Enter")
+        t_open, _p = self.wait(lambda p: self.rows(p)[0] is not None)
+        self.assertIsNotNone(t_open, "%s: :%s opened no picker" % (cid, cmd))
+        for st in steps:
+            self.settle(20)
+            self.keys(st, literal=True)
+            self.settle(20)
+            prev = self.rows(self.pane())[0]
+            self.keys("Enter")
+            self.wait(lambda p: self.rows(p)[0] not in (None, prev))
+        self.settle(20)
+        self.keys(query, literal=True)
+        t0 = self.time.time()
+        first, _p = self.wait(lambda p: self.rows(p)[1] and query.strip()[-3:] in (self.rows(p)[0] or ""))
+        prompt, rows = self.settle(60) or (None, [])
+        self.LAT[cid] = {"open": t_open, "first_row": first, "settled": self.time.time() - t0}
+        k = next((n for n, r in enumerate(rows, 1) if want in r), None)
+        self.assertIsNotNone(k, "%s: %r not among %s" % (cid, want, rows[:5]))
+        self.assertLessEqual(k, top, (cid, rows[:k]))
+        for _ in range(k - 1):
+            self.keys("Down")
+            self.time.sleep(0.1)
+        self.keys("Enter")
+        self.wait(lambda p: "╭" not in p, 60)
+        self.time.sleep(1.5)
+        st = self.nvim_state()
+        self.assertTrue((st.get("name") or "").startswith("docs://"), (cid, st))
+        if land:
+            self.assertIn(land.lower(), (st.get("near") or "").lower(), (cid, st))
+        self.keys("C-g")
+        tb, p2 = self.wait(lambda p: (self.rows(p)[0] or "").split(">")[0] == (prompt or "").split(">")[0], 30)
+        self.LAT[cid]["back"] = tb
+        self.assertIsNotNone(tb, "%s: ctrl-g did not return to %r" % (cid, (prompt or "")[:60]))
+
+    def test_ok_live_lookups(self):
+        for case in self.CASES:
+            with self.subTest(case[0]):
+                self.run_case(case)
+
+    @unittest.expectedFailure
+    def test_gap_leading_dashes_in_live_grep(self):
+        """':DocsGrep docker' + '--build-arg' shows 0/0 in the live picker although
+        _grep_pipeline returns 9 rows (docker buildx build:156): a query starting
+        with '--' is taken as rg options by the live command (fzf-lua's ' -- '
+        query split). Same for --publish and --mount=type=cache."""
+        self.run_case(("dashdash", "DocsGrep docker", [], "--build-arg", "docker buildx build", 3, "--build-arg"))
 
 
 if __name__ == "__main__":

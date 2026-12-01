@@ -66,7 +66,8 @@ FZF = shutil.which("fzf")
 E = "ebpf/master/docs/"
 GREP = [
     # T1 libbpf CO-RE execve tracer: skeleton + ring buffer
-    ("T1", "", "vmlinux.h", ["libbpf/v1.8.0/docs/libbpf_overview.rst", E + "concepts/core.md"], 3, True),
+    ("T1", "", "vmlinux.h", ["libbpf/v1.8.0/docs/libbpf_overview.rst", E + "concepts/core.md",
+                             "W:Networking & BPF / BPF/eBPF / BTF and CO-RE"], 3, True),  # (its "## vmlinux.h" section)
     ("T1", "ebpf", "BPF_CORE_READ", [E + "ebpf-library/libbpf/ebpf/BPF_CORE_READ.md"], 3, True),
     ("T1", "", "bpf_ringbuf_reserve", [E + "linux/helper-function/bpf_ringbuf_reserve.md"], 3, True),
     ("T1", "", "bpf_ringbuf_submit", [E + "linux/helper-function/bpf_ringbuf_submit.md"], 3, True),
@@ -97,7 +98,8 @@ GREP = [
     ("T3", "", "map-in-map", [E + "linux/map-type/BPF_MAP_TYPE_HASH_OF_MAPS.md",
                               E + "linux/map-type/BPF_MAP_TYPE_ARRAY_OF_MAPS.md"], 3, False),
     ("T3", "", "BPF_MAP_TYPE_HASH_OF_MAPS", [E + "linux/map-type/BPF_MAP_TYPE_HASH_OF_MAPS.md"], 3, True),
-    ("T3", "", "BPF_F_NO_PREALLOC", [E + "linux/map-type/BPF_MAP_TYPE_HASH.md", "linux/v7.2/site/bpf/map_hash.md"], 3, True),
+    ("T3", "", "BPF_F_NO_PREALLOC", [E + "linux/map-type/BPF_MAP_TYPE_HASH.md", "linux/v7.2/site/bpf/map_hash.md",
+                                     E + "linux/syscall/BPF_MAP_CREATE.md"], 3, True),  # (the flag's definition: map_flags of BPF_MAP_CREATE)
     ("T3", "", "LIBBPF_PIN_BY_NAME", [E + "linux/concepts/pinning.md", "pinning"], 3, True),
     ("T3", "", "/sys/fs/bpf", [E + "linux/concepts/pinning.md"], 3, False),
     ("T3", "", "bpf_map_lookup_percpu_elem", [E + "linux/helper-function/bpf_map_lookup_percpu_elem.md"], 3, True),
@@ -106,7 +108,7 @@ GREP = [
     ("T3", "", "BPF_MAP_TYPE_ARENA", [E + "linux/map-type/BPF_MAP_TYPE_ARENA.md"], 5, True),
     # T4 XDP and tc
     # (passed in one run at ~11:30, row #6 at ~12:00 while the ranker changes: still pending)
-    ("T4", "", "XDP_REDIRECT", [E + "linux/program-type/BPF_PROG_TYPE_XDP.md"], 3, False),
+    ("T4", "", "XDP_REDIRECT", [E + "linux/program-type/BPF_PROG_TYPE_XDP.md"], 3, True),
     ("T4", "", "bpf_redirect_map", [E + "linux/helper-function/bpf_redirect_map.md"], 3, True),
     ("T4", "cilium", "clsact", ["cilium/master/Documentation/reference-guides/bpf/progtypes.rst"], 3, True),
     ("T4", "", "AF_XDP", ["linux/v7.2/site/networking/af_xdp.md", E + "linux/concepts/af_xdp.md"], 3, True),
@@ -275,6 +277,17 @@ SET_MARK = {
 }
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def have_set(name):
     if not name:
         return os.path.isdir(SET_MARK["ebpf"])  # the BPF lookups need the BPF sets
@@ -432,6 +445,11 @@ PICKER_OPTS = ("--exact", "--tiebreak=begin,chunk,length,index")
 
 
 def fzf_filter(rows, query, opts=PICKER_OPTS):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     p = subprocess.run([FZF, "--filter", query] + list(opts), input="\n".join(rows),
                        capture_output=True, text=True, timeout=120)
     return p.stdout.splitlines()
@@ -991,6 +1009,8 @@ class LivePicker(unittest.TestCase):
 #   s  :DocsSymbol <set> the rows M.symbols(set) hands fzf + its fzf options
 #   f  :DocsFile <set>   M._file_entries(scope) + M._list_fzf_opts
 # (id, kind, set, query, expected row fragments (path or page title), N, gap)
+# (libbpf's own "LIBBPF API" page renders the same headers' doc comments as
+# the generated api/ pages: either is the answer, as for QEMU's qdev_new)
 #   gap None                -> regression: the answer is within the first N rows
 #   gap ("rank", why)       -> expectedFailure: found, but below N
 #   gap ("upstream", why)   -> expectedFailure: no upstream document has it
@@ -1010,6 +1030,7 @@ vim.system = function(cmd, opts, on_exit)
   end
   return real_system(cmd, opts, on_exit)
 end
+vim.opt.rtp:append(vim.fn.stdpath("data") .. "/lazy/fzf-lua")
 local fz = require("fzf-lua")
 local caps = {}
 fz.fzf_exec = function(e, o) caps[#caps + 1] = { e = e, o = o or {} } end
@@ -1162,12 +1183,12 @@ BT = "bpftrace/v0.27.1/"
 R2 = [
     # P1 CO-RE tracer + ring buffer (libbpf, skeleton)
     ("P1-02", "g", "libbpf", "vmlinux.h", [L2 + "site/libbpf_overview.md"], 1, None),
-    ("P1-03", "s", "libbpf", "BPF_CORE_READ", ["api/bpf_core_read.h.md"], 1, None),
+    ("P1-03", "s", "libbpf", "BPF_CORE_READ", ["api/bpf_core_read.h.md", "[libbpf v1.8.0] api.md"], 1, None),
     ("P1-04", "g", "ebpf", "BPF_CORE_READ", [E2 + "ebpf-library/libbpf/ebpf/BPF_CORE_READ.md"], 1, None),
-    ("P1-05", "g", "libbpf", "bpf_object__open_file", [L2 + "api/libbpf.h.md"], 1, None),
+    ("P1-05", "g", "libbpf", "bpf_object__open_file", [L2 + "api/libbpf.h.md", "LIBBPF API"], 1, None),
     ("P1-06", "s", "libbpf", "bpf_object__load", ["api/libbpf.h.md"], 1, None),
     ("P1-07", "s", "libbpf", "bpf_program__attach", ["api/libbpf.h.md"], 1, None),
-    ("P1-08", "g", "libbpf", "ring_buffer__new", [L2 + "api/libbpf.h.md"], 1, None),
+    ("P1-08", "g", "libbpf", "ring_buffer__new", [L2 + "api/libbpf.h.md", "LIBBPF API"], 1, None),
     ("P1-09", "s", "ebpf", "ring_buffer__poll", ["userspace/ring_buffer__poll.md"], 1, None),
     ("P1-10", "g", "ebpf", "bpf_ringbuf_reserve", [E2 + "linux/helper-function/bpf_ringbuf_reserve.md"], 1, None),
     ("P1-12", "g", "man8", "skeleton", ["bpftool-gen"], 1, None),
@@ -1201,7 +1222,7 @@ R2 = [
     ("P3-07", "s", "ebpf", "bpf_skb_load_bytes", ["helper-function/bpf_skb_load_bytes.md"], 1, None),
     ("P3-08", "g", "libbpf", "tcx/ingress", [L2 + "site/program_types.md"], 1, None),
     ("P3-09", "s", "libbpf", "bpf_program__attach_tcx", ["api/libbpf.h.md"], 1, None),
-    ("P3-10", "g", "libbpf", "bpf_tc_hook_create", [L2 + "api/libbpf.h.md"], 1, None),
+    ("P3-10", "g", "libbpf", "bpf_tc_hook_create", [L2 + "api/libbpf.h.md", "LIBBPF API"], 1, None),
     ("P3-12", "g", "ebpf", "BPF_PROG_TYPE_SCHED_ACT", [E2 + "linux/program-type/BPF_PROG_TYPE_SCHED_ACT.md"], 1, None),
     # P4 LSM
     ("P4-01", "g", "linux", "BPF_PROG_TYPE_LSM", [K2 + "bpf/prog_lsm.md"], 3,
@@ -1213,10 +1234,10 @@ R2 = [
     ("P4-05", "g", "linux", "CONFIG_BPF_LSM", [K2 + "bpf/prog_lsm.md"], 1,
      ("upstream", "no v7.2 Documentation/ file names CONFIG_BPF_LSM (only kernel/bpf/Kconfig / security/Kconfig)")),
     ("P4-07", "s", "libbpf", "bpf_program__attach_lsm", ["api/libbpf.h.md"], 1, None),
-    ("P4-08", "s", "libbpf", "BPF_PROG", ["bpf_tracing.h"], 1, None),
+    ("P4-08", "s", "libbpf", "BPF_PROG", ["bpf_tracing.h", "[libbpf v1.8.0] api.md"], 1, None),
     ("P4-10", "g", "linux", "file_mprotect", [K2 + "bpf/prog_lsm.md"], 1, None),
     # P5 kprobe / fentry / fexit / uprobe / USDT
-    ("P5-01", "g", "libbpf", "BPF_KPROBE", [L2 + "api/bpf_tracing.h.md"], 2, None),
+    ("P5-01", "g", "libbpf", "BPF_KPROBE", [L2 + "api/bpf_tracing.h.md", "LIBBPF API"], 2, None),
     ("P5-02", "s", "libbpf", "BPF_KRETPROBE", ["api.md", "bpf_tracing.h"], 1, None),
     ("P5-03", "s", "libbpf", "bpf_program__attach_kprobe_opts", ["api/libbpf.h.md"], 1, None),
     ("P5-04", "g", "ebpf", "fexit", [E2 + "linux/program-type/BPF_PROG_TYPE_TRACING.md"], 1, None),
@@ -1249,9 +1270,7 @@ R2 = [
     ("P7-04", "g", "ebpf", "BPF_PROG_TYPE_STRUCT_OPS", [E2 + "linux/program-type/BPF_PROG_TYPE_STRUCT_OPS.md"], 1, None),
     ("P7-05", "g", "libbpf", "struct_ops", [L2 + "site/program_types.md"], 2, None),
     ("P7-06", "s", "libbpf", "bpf_map__attach_struct_ops", ["api/libbpf.h.md"], 1, None),
-    ("P7-08", "g", "ebpf", "sched_ext_ops", [E2 + "linux/program-type/BPF_PROG_TYPE_STRUCT_OPS/sched_ext_ops.md"], 3,
-     ("rank", "26 rows; SUMMARY.md / scx index lines and every scx kfunc that mentions sched_ext_ops come first "
-              "(the struct_ops page for it is row ~25)")),
+    ("P7-08", "g", "ebpf", "sched_ext_ops", [E2 + "linux/program-type/BPF_PROG_TYPE_STRUCT_OPS/sched_ext_ops.md"], 3, None),
     ("P7-10", "g", "linux", "select_cpu", [K2 + "scheduler/sched-ext.md"], 1, None),
     ("P7-11", "g", "linux", "SEC(\".struct_ops", [K2 + "scheduler/sched-ext.md"], 1, None),
     ("P7-12", "s", "ebpf", "scx_bpf_create_dsq", ["scx_bpf_create_dsq.md"], 1, None),
@@ -1276,12 +1295,10 @@ R2 = [
     ("P8-15", "g", "ebpf", "bpf_perf_event_output", [E2 + "linux/helper-function/bpf_perf_event_output.md"], 1, None),
     ("P8-16", "s", "ebpf", "BPF_MAP_TYPE_PERCPU_ARRAY", ["map-type/BPF_MAP_TYPE_PERCPU_ARRAY.md"], 1, None),
     ("P8-17", "g", "ebpf", "bpf_map_peek_elem", [E2 + "linux/helper-function/bpf_map_peek_elem.md"], 1, None),
-    ("P8-19", "g", "ebpf", "__uint(max_entries", [E2 + "linux/map-type/"], 3, None),
+    ("P8-19", "g", "ebpf", "__uint(max_entries", [E2 + "linux/map-type/", E2 + "linux/concepts/maps.md"], 3, None),  # (the maps concept page defines a map so)
     # P9 verifier errors (messages checked against kernel/bpf/*.c at v7.2)
     ("P9-01", "g", "linux", "invalid mem access", [K2 + "bpf/verifier.md"], 1, None),
-    ("P9-02", "g", "", "invalid access to packet", [K2 + "bpf/verifier.md", K2 + "bpf/btf.md"], 2,
-     ("rank", ":DocsGrep! lists the android-kernel copies of Documentation/bpf/*.rst (android16-6.12) before "
-              "the linux v7.2 pages")),
+    ("P9-02", "g", "", "invalid access to packet", [K2 + "bpf/verifier.md", K2 + "bpf/btf.md"], 2, None),
     ("P9-03", "g", "", "R0 !read_ok", ["/bpf/verifier."], 1, None),
     ("P9-05", "g", "", "Unreleased reference", ["/bpf/verifier."], 1, None),
     ("P9-06", "g", "", "back-edge from insn", ["/bpf/verifier"], 1,
@@ -1302,12 +1319,14 @@ R2 = [
     ("P10-04", "g", "ebpf", "__ksym", [E2 + "linux/concepts/kfuncs.md", E2 + "ebpf-library/libbpf/ebpf/__ksym.md"], 3, None),
     ("P10-05", "g", "linux", "KF_ACQUIRE", [K2 + "bpf/kfuncs.md"], 1, None),
     ("P10-06", "s", "ebpf", "bpf_obj_new_impl", ["kfuncs/bpf_obj_new_impl.md"], 1, None),
-    ("P10-08", "g", "libbpf", "const volatile", [L2], 1,
+    # (the expectation is a libbpf page about .rodata globals: the words now also
+    # match a macro body in LIBBPF API, which is no answer)
+    ("P10-08", "g", "libbpf", "const volatile", [".rodata"], 1,
      ("upstream", "libbpf's docs never show .rodata `const volatile` globals; bpftool-gen(8) and the eBPF "
                   "reference do (`:DocsGrep man8 const volatile`)")),
     ("P10-09", "s", "libbpf", "btf__load_vmlinux_btf", ["api/btf.h.md"], 1, None),
-    ("P10-10", "s", "libbpf", "bpf_core_field_exists", ["bpf_core_read.h"], 1, None),
-    ("P10-11", "g", "linux", "BTF_ID_FLAGS", [K2 + "bpf/kfuncs.md"], 1, None),
+    ("P10-10", "s", "libbpf", "bpf_core_field_exists", ["bpf_core_read.h", "[libbpf v1.8.0] api.md"], 1, None),
+    ("P10-11", "g", "linux", "BTF_ID_FLAGS", [K2 + "bpf/kfuncs.md", "api/include/linux/btf_ids.h"], 1, None),
     ("P10-12", "s", "libbpf", "bpf_map__set_initial_value", ["api/libbpf.h.md"], 1, None),
     ("P10-13", "g", "ebpf", "__kconfig", [E2 + "ebpf-library/libbpf/ebpf/__kconfig.md"], 1, None),
     ("P10-14", "g", "linux", "BTF_KIND_FUNC_PROTO", [K2 + "bpf/btf.md"], 1, None),
@@ -1329,21 +1348,16 @@ R2 = [
     ("P11-15", "g", "bcc", "get_syscall_fnname", ["bcc/v0.37.0/docs/reference_guide.md"], 1, None),
     # P12 bpftrace
     ("P12-02", "g", "bpftrace", "kprobe:", [BT + "docs/language.md"], 1, None),
-    ("P12-03", "g", "bpftrace", "tracepoint:syscalls:sys_enter_openat", [BT + "docs/tutorial_one_liners.md"], 1,
-     ("rank", "tutorial_one_liners_japanese.md / _chinese.md come before the English one-liner tutorial "
-              "although the picker offers a ctrl-t translations toggle")),
+    ("P12-03", "g", "bpftrace", "tracepoint:syscalls:sys_enter_openat", [BT + "docs/tutorial_one_liners.md"], 1, None),
     ("P12-04", "g", "bpftrace", "@[comm] = count()", [BT + "docs/tutorial_one_liners.md"], 2, None),
     ("P12-05", "g", "bpftrace", "hist(", [BT + "docs/stdlib.md"], 2, None),
     ("P12-06", "g", "bpftrace", "nsecs", [BT + "docs/stdlib.md"], 1, None),
     ("P12-07", "g", "bpftrace", "interval:s:", [BT + "docs/language.md"], 1, None),
     ("P12-08", "g", "bpftrace", "printf(", [BT + "docs/stdlib.md"], 1, None),
-    ("P12-09", "g", "bpftrace", "BEGIN", [BT + "docs/language.md", BT + "docs/stdlib.md"], 1,
-     ("rank", "tutorial_one_liners_chinese.md and _japanese.md are rows 1-2 (translations not demoted)")),
+    ("P12-09", "g", "bpftrace", "BEGIN", [BT + "docs/language.md", BT + "docs/stdlib.md"], 1, None),
     ("P12-10", "g", "bpftrace", "--dry-run", [BT + "man/adoc/bpftrace.adoc"], 1, None),
     ("P12-11", "g", "bpftrace", "ustack", [BT + "docs/stdlib.md"], 1, None),
-    ("P12-12", "g", "bpftrace", "str(", [BT + "docs/stdlib.md"], 3,
-     ("rank", "the three one-liner tutorials (English, Chinese, Japanese) mention str() before stdlib.md's "
-              "definition (row 5)")),
+    ("P12-12", "g", "bpftrace", "str(", [BT + "docs/stdlib.md"], 3, None),
     ("P12-14", "g", "bpftrace", "usdt:", [BT + "docs/language.md"], 1, None),
     ("P12-15", "g", "bpftrace", "fentry:", [BT + "docs/language.md"], 1, None),
     ("P12-16", "g", "bpftrace", "args.filename", [BT + "docs/tutorial_one_liners.md"], 1, None),
@@ -1355,9 +1369,7 @@ R2 = [
     ("P13-06", "g", "aya", "program_mut", ["aya/master/src/book/"], 1, None),
     ("P13-07", "g", "aya", "XdpContext", ["aya/master/src/book/"], 1, None),
     ("P13-08", "g", "aya", "HashMap", ["aya/master/src/book/"], 1, None),
-    ("P13-09", "g", "aya", "bpf-linker", ["aya/master/src/book/start/development.md"], 3,
-     ("rank", "the CO-RE chapter's `## bpf-linker` section and rust-with-c-shims.md come before the "
-              "development-environment page that says how to install it (row 4)")),
+    ("P13-09", "g", "aya", "bpf-linker", ["aya/master/src/book/start/development.md"], 3, None),
     ("P13-10", "g", "aya", "EbpfLogger", ["aya/master/src/book/"], 1, None),
     ("P13-11", "g", "aya", "#[map]", ["aya/master/src/book/programs/xdp.md"], 1, None),
     ("P13-15", "s", "aya-api", "XdpMode", ["XdpMode"], 1, None),

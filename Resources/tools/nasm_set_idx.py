@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Index and symbol index of the frozen NASM manual (set nasm-docs, recipe
-`nasm,anc,abs,fold`: nasmdoc HTML, one page per chapter / appendix, plus the
+`nasm,anc,abs,fold,symbols=module:nasm_set_idx`: nasmdoc HTML, one page per chapter / appendix, plus the
 manual's own Index page).
 
     nasm_set_idx.py index [SET [BASE_URL]]
@@ -17,7 +17,10 @@ manual's own Index page).
 
     nasm_set_idx.py symbols [SET]
         Resources/docs/SET/symbols.tsv (name<TAB>kind<TAB>url<TAB>line) read
-        from the built pages (docsbuild's .webcache, no request). Kinds:
+        from the built pages (docsbuild's .webcache, no request). The same
+        rows come from rows(index, text, anc), which docsbuild calls for the
+        recipe's `symbols=module:nasm_set_idx` (`docsbuild.py symbols
+        nasm-docs`, and :DocsUpdate on the staged pages). Kinds:
           nasm:option          every nasm command-line option (-o, -f, -Lb,
                                -MG, --gprefix, --limit-passes, ...) and
                                "-f FORMAT" for each output format
@@ -42,7 +45,11 @@ manual's own Index page).
           nasm:warning         every warning class, group and alias
           ndisasm:cli-option   ndisasm's -b, -o, -s, ...
           nasm:insn            every mnemonic of Appendix F's instruction
-                               list, at its first table line
+                               list, at its first table line (the
+                               families too: Jcc, CMOVcc, CCMPscc ...)
+          nasm:insn-cc(FAMILY) every concrete form of a condition-code
+                               family (JNE, JZ, CMOVGE, SETNBEZU, CCMPT,
+                               CMPLEXADD ...), on the family's line
           nasm:index           the remaining code terms of the manual's
                                Index, at the first section it names
         The line is where the name is defined (its heading, its list item,
@@ -129,6 +136,25 @@ def good_option(opt):
     return "warning-class" not in opt and not opt.endswith("-")
 
 
+# The condition codes of the families Appendix F lists as Jcc, CMOVcc,
+# SETcc, SETccZU, CFCMOVcc, CMPccXADD (cc) and CCMPscc, CTESTscc (scc, the
+# APX source condition: no parity forms, plus T and F). The manual has no
+# table of them; these are exactly the forms NASM itself accepts (checked
+# by assembling every candidate with nasm 3.01, e.g. `jnle l`, `setnbezu al`,
+# `ccmpt {dfv=of} rax, rbx`; `ccmpp` and `ccmpse` are rejected).
+CC = ["O", "NO", "B", "C", "NAE", "AE", "NB", "NC", "E", "Z", "NE", "NZ", "BE", "NA", "A",
+      "NBE", "S", "NS", "P", "PE", "NP", "PO", "L", "NGE", "GE", "NL", "LE", "NG", "G", "NLE"]
+SCC = [c for c in CC if c not in ("P", "PE", "NP", "PO")] + ["T", "F"]
+
+
+def cc_forms(family):
+    """JNE, JZ, ... for "Jcc"; CCMPT, ... for "CCMPscc"; [] for a plain mnemonic."""
+    m = re.fullmatch(r"([A-Z0-9]*)(scc|cc)([A-Z0-9]*)", family)
+    if not m:
+        return []
+    return [m.group(1) + c + m.group(3) for c in (SCC if m.group(2) == "scc" else CC)]
+
+
 def codes(text):
     return [m.group(2).strip() for m in CODE.finditer(text)]
 
@@ -192,8 +218,6 @@ def first_mention(page, name, lo=1, hi=None, sec=None):
 def page_symbols(pages, index_page, out):
     chap = {}
     for p in pages:
-        if p.heads:
-            m = re.match(r"(?:chapter|appendix)-", "")
         for n, lvl, num, text in p.heads:
             if lvl == 1 and num:
                 chap[num] = p
@@ -427,9 +451,14 @@ def page_symbols(pages, index_page, out):
         for n, line in enumerate(p.lines, 1):
             if not p.in_code[n - 1] or p.sec(n) == "F.1.1":
                 continue
-            m = re.match(r"^([A-Z][A-Z0-9_]*)(?:\s|$)", line)
+            m = re.match(r"^([A-Z][A-Za-z0-9_]*)(?:\s|$)", line)
             if m and len(m.group(1)) > 1:
-                out.add(m.group(1), "nasm:insn", p.url, n)
+                name = m.group(1)
+                out.add(name, "nasm:insn", p.url, n)
+                # a condition-code family (Jcc, CMOVcc, SETccZU, CCMPscc,
+                # CMPccXADD ...): every concrete form, on the family's line
+                for form in cc_forms(name):
+                    out.add(form, "nasm:insn-cc(%s)" % name, p.url, n)
 
     # the manual's Index: every remaining code term
     if index_page is not None:
@@ -448,13 +477,11 @@ def page_symbols(pages, index_page, out):
             if not cs:
                 continue
             name = cs[0].replace("\\|", "|")
-            rest = CODE.sub("", term).strip(" ,")
-            if len(cs) > 1 or (rest and rest not in ("operator", "directive", "prefix",
-                                                     "option", "function", "macro",
-                                                     "keyword", "pseudo-instruction",
-                                                     "pseudo-op", "section", "format")):
-                pass
             if out.has(name) or out.has(name.rstrip("()")) or len(name) < 1:
+                continue
+            # an option family ("--limit-": its members --limit-passes ...
+            # come from section 2.1.32) or an option with its argument
+            if name.startswith("-") and not good_option(name):
                 continue
             # a host or a mailing list the Index names is not a symbol;
             # nor is a fragment of a placeholder ("__?USE_")
@@ -509,7 +536,9 @@ def rows(index, text, anc, log=None):
     keep, dropped = [], []
     for r in out.rows:
         short = re.sub(r"\(.*$", "", re.split(r"[.:]", r[0])[-1] or r[0]).lower()
-        if short in texts.get(r[2], "") or (len(short) <= 2 and r[3] > 1):
+        fam = re.fullmatch(r"nasm:insn-cc\((.+)\)", r[1])
+        if short in texts.get(r[2], "") or (len(short) <= 2 and r[3] > 1) or \
+                (fam and fam.group(1).lower() in texts.get(r[2], "")):
             keep.append(r)
         else:
             dropped.append(r[0])

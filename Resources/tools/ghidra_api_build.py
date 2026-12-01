@@ -275,17 +275,28 @@ def _cell(c):
     if link is not None:
         name, full = _flat(link), _flat(c)
         rest = full[len(name):] if full.startswith(name) else ""
-        return '<a href="%s"><code>%s</code></a>%s' % (
-            html.escape(link.get("href", ""), quote=True), html.escape(name),
-            "<code>%s</code>" % html.escape(rest) if rest.strip() else "")
+        # ONE code span, the whole signature linked: two touching spans
+        # (`name``(params)`) show stray backticks once the viewer delinks
+        return '<a href="%s"><code>%s</code></a>' % (
+            html.escape(link.get("href", ""), quote=True), html.escape(name + rest))
     blk = c.find("div", class_="block")
     if blk is not None:
         inner = blk.decode_contents()
     elif "col-last" in (c.get("class") or []):
         inner = c.decode_contents()
     else:
-        _split_code(c)
-        inner = c.decode_contents()
+        # a type: one code span (links between touching spans, `List``<`,
+        # leave stray backticks once delinked); linked when it is one type
+        flat = _flat(c)
+        if not flat:
+            return ""
+        links = c.find_all("a")
+        mods = flat[:-len(_flat(links[0]))].strip() if len(links) == 1 and flat.endswith(_flat(links[0])) else None
+        if mods is not None:
+            return '%s<a href="%s"><code>%s</code></a>' % (
+                "<code>%s</code> " % html.escape(mods) if mods else "",
+                html.escape(links[0].get("href", ""), quote=True), html.escape(_flat(links[0])))
+        return "<code>%s</code>" % html.escape(flat)
     inner = re.sub(r"<wbr\s*/?>", "", inner)
     return re.sub(r"\s*\n\s*", " ", inner.replace("\xa0", " ")).strip()
 
@@ -548,7 +559,13 @@ def _work(rel):
         else:
             page, title, members, simple, kind, pkg = class_page(text, rel, _W["pages"])
             meta = ("class", title, members, simple, kind, pkg)
-        md, anchors = d.convert(page, "content", "main", "", "anc", "", anc_path=os.devnull)
+        try:
+            md, anchors = d.convert(page, "content", "main", "", "anc", "", anc_path=os.devnull)
+        except d.ConvertError:
+            # a converter subprocess that died under load (an empty extract of a
+            # page that converts fine): once more before calling it failed
+            time.sleep(1)
+            md, anchors = d.convert(page, "content", "main", "", "anc", "", anc_path=os.devnull)
         return rel, md, anchors, meta
     except Exception as e:  # one page must not stop the rest
         return rel, None, "%s: %s" % (type(e).__name__, e), None
@@ -560,7 +577,9 @@ def page_list(names):
         if not (n.startswith("api/") and n.endswith(".html")):
             continue
         rel = n[4:]
-        if "/" not in rel or rel.startswith(("legal/", "resources/", "script-dir/")) or "/class-use/" in rel:
+        # (resources/ and resources/icons/ are Ghidra's own packages, not
+        # javadoc's asset folder: every .html under them is a class page)
+        if "/" not in rel or rel.startswith(("legal/", "script-dir/", "resource-files/")) or "/class-use/" in rel:
             continue
         b = os.path.basename(rel)
         if b.startswith("package-") and b != "package-summary.html":

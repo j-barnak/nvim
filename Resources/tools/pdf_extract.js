@@ -6,6 +6,11 @@
 //   G <kind> <x0> <y0> <x1> <y1> <colour>  graphics: F fill, S stroke, I image
 //   L <x0> <y0> <x1> <y1> <dirx> <diry>    text line start
 //   K <x0> <y0> <x1> <y1> <uri>            an external link annotation
+//   J <x0> <y0> <x1> <y1> <page> <y> <name> an internal link (GoTo): its
+//                                          destination page (-1 when the PDF's
+//                                          named destination is missing), y
+//                                          (-1 unknown), and the destination's
+//                                          name ("listing.12", "section.3")
 //   S <font> <flags> <size> <baseline> <json text> <x positions>
 //                                          a run of one font on that line;
 //                                          flags: m mono, b bold, i italic;
@@ -81,6 +86,18 @@ for (var pn = first; pn <= last && pn <= total; pn++) {
       var lk = links[li], lu = lk.getURI ? lk.getURI() : lk.uri;
       if (lu && /^[a-z][a-z0-9+.-]*:/i.test(lu) && !/^#/.test(lu))
         print("K\t" + rect(lk.getBounds ? lk.getBounds() : lk.bounds) + "\t" + lu.replace(/\s+/g, ""));
+      else if (lu && /^#/.test(lu)) {
+        var jp = -1, jy = -1;
+        try {
+          var jd = doc.resolveLinkDestination(lu);
+          if (jd && typeof jd.page === "number" && jd.page >= 0) {
+            jp = jd.page + 1;
+            if (typeof jd.y === "number" && !isNaN(jd.y)) jy = jd.y;
+          }
+        } catch (e) {}
+        var nm = (lu.match(/nameddest=([^&]*)/) || [])[1] || "";
+        print("J\t" + rect(lk.getBounds ? lk.getBounds() : lk.bounds) + "\t" + jp + "\t" + f1(jy) + "\t" + nm);
+      }
     }
   } catch (e) {}
   var st;

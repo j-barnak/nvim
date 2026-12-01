@@ -241,7 +241,7 @@ class Prose(unittest.TestCase):
                   # a sentence the listings 42/43 float interrupted
                   "line (usually called *CS*). We will cover how *CS* lines",
                   # italics and bold where the PDF sets them
-                  "tools like *Avatar2*\\[[1](015%20References.md#ref-1)\\], *Panda*\\[[12](",
+                  "tools like *Avatar2*[[1]](015%20References.md#ref-1), *Panda*[[12]](",
                   "(stands for *SER*ial *COM*munication)",
                   "(for *G*eneral *P*urpose *I*nput/*O*utput)",
                   "**to understand why it has been implemented this way**",
@@ -250,7 +250,30 @@ class Prose(unittest.TestCase):
         # two paragraphs a listing's gutter numbers used to run together
         self.assertRegex(md, r"after creation\.\n\n")
         self.assertRegex(md, r"\n\nQEMU’s official documentation details")
-        self.assertIn("(see 5.2).\n\nUsing nested structures", md)
+        self.assertRegex(md, r"\(see \[5\.2\]\([^)]*#section-5\.2\)\)\.\n\nUsing nested structures")
+
+    def test_internal_links(self):
+        """The PDF's own cross-references ("listing 42", "Fig 9", "Section 8",
+        "see 5.2") are links to anchors recorded in each chapter's .anc file:
+        a listing's opening fence, a figure's image, a heading."""
+        import urllib.parse
+        n = 0
+        for f in files():
+            md = read(f)
+            for m in re.finditer(r"\[([^\]]+)\]\(([^)#]*)#((listing|fig|section)-[\w.]+)\)", md):
+                n += 1
+                target = urllib.parse.unquote(m.group(2)) or f
+                self.assertEqual(m.group(3).split("-", 1)[1], m.group(1), m.group(0))
+                with open(os.path.join(BOOK, target[:-3] + ".anc"), encoding="utf-8") as fh:
+                    anc = dict(r.rstrip("\n").split("\t") for r in fh if r.strip())
+                line = read(target).split("\n")[int(anc[m.group(3)]) - 1]
+                want = {"listing": "```", "fig": "![", "section": "#"}[m.group(4)]
+                self.assertTrue(line.startswith(want), (m.group(0), line))
+        self.assertEqual(66, n)
+        md = "\n".join(read(f) for f in files())
+        for s_ in ("(listing [42](#listing-42))", "as shown in figure [9](#fig-9)",
+                   "Section [8](009%208%20Step%205%3A%20implementing%20SERCOM%20peripherals.md#section-8)"):
+            self.assertIn(s_, md)
 
     def test_no_paragraph_twice(self):
         seen = collections.Counter(l for _, _, l in self.all_prose() if len(l) > 40)
@@ -278,7 +301,7 @@ class Prose(unittest.TestCase):
         book = "\n".join(read(f) for f in files())
         # no bare "[N]" citation left (the viewer would show "Avatar21")
         self.assertEqual([], re.findall(r"\w\[\d{1,2}\](?!\()", "\n".join(split(book)[0])))
-        cites = re.findall(r"\\\[\[(\d+)\]\(015%20References\.md#ref-(\d+)\)\\\]", book)
+        cites = re.findall(r"\[\[(\d+)\]\]\(015%20References\.md#ref-(\d+)\)", book)
         self.assertEqual(15, len(cites))
         self.assertTrue(all(a == b for a, b in cites))
         self.assertIn("<https://ww1.microchip.com/downloads/en/DeviceDoc/SAM_D21_DA1_Family_DataSheet_DS40001882F.pdf>",
@@ -287,7 +310,8 @@ class Prose(unittest.TestCase):
     def test_figures(self):
         md = "\n".join(read(f) for f in files())
         # alt text = the label only (the viewer shows it; the caption follows)
-        imgs = re.findall(r"^!\[([^\]]*)\]\((media/[^)]+)\)\n\n\*Fig\. (\d+)\.\* \S", md, re.M)
+        # (the caption on the line right under its image: one figure block)
+        imgs = re.findall(r"^!\[([^\]]*)\]\((media/[^)]+)\)\n\*Fig\. (\d+)\.\* \S", md, re.M)
         self.assertEqual(list(range(1, 13)), [int(i[2]) for i in imgs])
         for alt, path, n in imgs:
             self.assertTrue(os.path.getsize(os.path.join(BOOK, path)) > 500, path)

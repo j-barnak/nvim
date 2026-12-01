@@ -18,6 +18,7 @@ struct free_area {
 		struct list_head free_list[MIGRATE_TYPES];
 		unsigned long nr_free;
 };
+
 ```
 
 Note that the buddy allocator (and the slab allocator) allocate physically contiguous memory blocks. The third allocator in the Linux kernel, vmalloc() (which won’t be discussed for the time being) on the other hand, allocates memory that is ONLY virtually contiguous but not necessarily physical. It is primarily used for very large allocations, and cannot be used in cases where virtual addressing is not possible (e.g., devices)
@@ -70,6 +71,7 @@ kmalloc-64         25933  26496     64   64    1 : tunables    0    0    0 : sla
 kmalloc-32         15150  15616     32  128    1 : tunables    0    0    0 : slabdata    122    122      0
 kmalloc-16         18432  18432     16  256    1 : tunables    0    0    0 : slabdata     72     72      0
 kmalloc-8          10149  10240      8  512    1 : tunables    0    0    0 : slabdata     20     20      0
+
 ```
 
 - `unsigned int gfporder` : defines the order (in powers of two – 2^n) of pages per slab. This is used by the slab allocator to request memory from the buddy allocator.

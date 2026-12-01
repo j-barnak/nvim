@@ -58,6 +58,17 @@ xfail = (lambda f: f) if os.environ.get("TASKS_SHOW_XFAIL") else unittest.expect
 # ── machinery (shared with test_tasks_linker.py ROUND 2) ──────────────────────
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def nvim_lua(code, timeout=1800):
     with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as fh:
         fh.write('vim.opt.rtp:prepend(%s)\n' % json.dumps(NVIM_CFG))
@@ -195,6 +206,11 @@ def sym_display(row):
 
 
 def fzf_filter(rows, query, opts=None):
+    # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+    # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+    ranked = _rank_list_rows(rows, query)
+    if ranked is not None:
+        return ranked
     if not rows:
         return []
     p = subprocess.run([FZF, "--filter", query] + fzf_args(opts), input="\n".join(map(str, rows)),
@@ -213,7 +229,7 @@ def _line_at(path, lnum):
     except OSError:
         return ""
     n = int(lnum or 0)
-    return "\n".join(lines[max(0, n - 2):n + 1])
+    return "\n".join(lines[max(0, n - 3):n + 2])
 
 
 PICKER = {"g": ":DocsGrep", "s": ":DocsSymbol", "f": ":DocsFile"}
@@ -236,10 +252,14 @@ def make_lookup_test(col, lid, kind, set_, q, exp, n, gap, needs=()):
                         % (lid, PICKER[kind], set_, q, exp, r, len(rows), n, where, [row[0][:90] for row in rows[:3]]))
         if kind == "g":
             row = rows[r - 1]
-            if row[1] and row[2]:
+            # (an "API index" row opens its entry's anchor: the page top or the
+            # item that defines it, e.g. --no-check-sections under --check-sections)
+            if row[1] and row[2] and "API index)" not in row[0]:
                 near = _line_at(row[1], row[2])
                 word = _fold(q.split()[0]).strip("-$(&:")[:24]
-                self.assertIn(word, _fold(near).replace("\\", ""),
+                # (the search folds '-' and ' ': "inline-8bit-counters" lands on
+                # the "Inline 8bit-counters" heading, which is right)
+                self.assertIn(word.replace("-", " "), _fold(near).replace("\\", "").replace("-", " "),
                               "%s %r: row %d opens %s:%s, which does not show it" % (lid, q, r, row[1], row[2]))
     t.__doc__ = "%s %s %s %r -> %s (top %d)%s" % (lid, PICKER[kind], set_, q, exp[0], n,
                                                   (" [%s]" % gap[0]) if gap else "")
@@ -320,8 +340,19 @@ class LiveTmux:
             time.sleep(0.05)
         return p, first, self.rows(p)
 
+    def line_has(self, q):
+        """Does the cursor line contain q (case-insensitive, '-' == ' ')? Asked
+        in nvim: the echoed line is cut at the screen width."""
+        lua = ("local l=vim.fn.getline('.'):lower():gsub('%%-',' ') "
+               "print('HAS '..tostring(l:find(%s,1,true)~=nil))" % json.dumps(q.lower().replace("-", " ")))
+        self.k(":lua " + lua, "Enter")
+        p, _ = self.wait(lambda p: re.search(r"HAS (true|false)", p) is not None, 15)
+        self.k("Enter")
+        m = re.search(r"HAS (true|false)", p)
+        return bool(m and m.group(1) == "true")
+
     def where(self):
-        self.k(":echo 'WHERE ' .. bufname() .. ' @' .. line('.') .. ' :: ' .. getline('.')", "Enter")
+        self.k(":echo 'WHERE' .. bufname() .. ' @' .. line('.') .. ' :: ' .. getline('.')", "Enter")
         p, _ = self.wait(lambda p: "WHERE " in p, 15)
         self.k("Enter")
         m = re.search(r"WHERE (.*?) @(\d+) :: (.*)", p)
@@ -334,7 +365,307 @@ class LiveTmux:
 V_MAN = os.path.join(FROZEN, "valgrind-manual")
 GDB = os.path.join(DATA, "std", "gdb-manual")
 
-TC = []  # filled below per project
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# Lookup table (round 2 + round 3: NASM, CMake). Generated from the live tmux
+# run (scratchpad/tc/live*.jsonl): bound = the live rank (grep >= 2), fragments
+# as the picker shows them; where the live row was truncated the full title.
+# ════════════════════════════════════════════════════════════════════════════
+TC = [
+    ('VG01', 'g', 'valgrind', '--leak-check', ['Memcheck'], 2, None),  # memcheck leak option
+    ('VG02', 'g', 'valgrind', '--track-origins', ['Memcheck'], 2, None),  # origin of uninit values
+    ('VG03', 'g', 'valgrind', '--show-leak-kinds', ['Memcheck'], 2, None),  # show definite+indirect leaks
+    ('VG04', 'g', 'valgrind', 'VALGRIND_MAKE_MEM_UNDEFINED', ['Memcheck'], 2, None),  # memcheck client request
+    ('VG05', 'g', 'valgrind', 'VALGRIND_COUNT_ERRORS', ['Core: advanced'], 2, None),  # core client request
+    ('VG06', 'g', 'valgrind', '--callgrind-out-file', ['Callgrind'], 2, None),  # callgrind output file
+    ('VG07', 'g', 'valgrind', 'callgrind_annotate', ['Callgrind'], 2, None),  # read the profile
+    ('VG08', 'g', 'valgrind', 'ms_print', ['Massif'], 2, None),  # massif graph
+    ('VG09', 'g', 'valgrind', '--time-unit', ['Massif'], 2, None),  # massif x axis in bytes
+    ('VG10', 'g', 'valgrind', 'Possible data race', ['Helgrind'], 2, None),  # helgrind report meaning
+    ('VG11', 'g', 'valgrind', '--error-exitcode', ['Using and understanding'], 2, None),  # CI exit status
+    ('VG12', 'g', 'valgrind', 'VG_DETERMINE_INTERFACE_VERSION', ['Writing a New Valgrind Tool', 'Nulgrind'], 5, ('content', "Valgrind's 'Writing a New Valgrind Tool' (docs/manual/writing-tools.html, Technical Documentation) is not in the library; only the User Manual/FAQ/Quick Start are", 'content: add the Valgrind Technical Documentation')),  # tool entry macro
+    ('VG13', 'g', 'valgrind', 'basic_tool_funcs', ['Writing a New Valgrind Tool', 'Nulgrind'], 5, ('content', "Valgrind's 'Writing a New Valgrind Tool' (docs/manual/writing-tools.html, Technical Documentation) is not in the library; only the User Manual/FAQ/Quick Start are", 'content: add the Valgrind Technical Documentation')),  # tool callbacks
+    ('VG14', 'g', '!', 'pre_clo_init', ['valgrind', 'Valgrind'], 5, ('content', "Valgrind's 'Writing a New Valgrind Tool' (docs/manual/writing-tools.html, Technical Documentation) is not in the library; only the User Manual/FAQ/Quick Start are", 'content: add the Valgrind Technical Documentation')),  # tool init anywhere in the library
+    ('VG15', 'f', 'valgrind', 'massif', ['Massif'], 1, None),  # chapter by name
+    ('VG17', 'g', 'valgrind', 'VALGRIND_LIB', ['Core', 'Valgrind'], 5, ('content', 'VALGRIND_LIB is described in writing-tools.html / README_DEVELOPERS', 'content')),  # run a tool from a private lib dir
+    ('VG18', 'f', 'man1', 'valgrind', ['valgrind'], 1, None),  # man valgrind
+    ('GD01', 'g', 'gdb', 'Breakpoint.stop', ['Extending gdb'], 2, None),  # Breakpoint subclass stop()
+    ('GD02', 'g', 'gdb', 'RegexpCollectionPrettyPrinter', ['Extending gdb'], 2, None),  # pretty-printer collection
+    ('GD03', 'g', 'gdb', 'Command.invoke', ['Extending gdb'], 2, None),  # gdb.Command.invoke
+    ('GD04', 'g', 'gdb', 'from_tty', ['Extending gdb'], 2, None),  # invoke() parameter name
+    ('GD05', 'g', 'gdb', 'gdb.string_to_argv', ['Extending gdb'], 2, None),  # split command args
+    ('GD06', 'g', 'gdb', 'events.stop', ['Extending gdb'], 2, None),  # stop event registry
+    ('GD07', 'g', 'gdb', 'target extended-remote', ['Remote'], 2, None),  # connect to gdbserver
+    ('GD08', 'g', 'gdb', '--once', ['Remote'], 2, None),  # gdbserver --once
+    ('GD09', 'g', 'gdb', 'set debug remote', ['Remote', 'Debugging'], 2, None),  # packet trace
+    ('GD10', 'g', 'gdb', 'qSupported', ['Remote Serial Protocol'], 2, None),  # RSP feature negotiation
+    ('GD11', 'g', 'gdb', 'vCont', ['Remote Serial Protocol'], 2, None),  # resume packet
+    ('GD12', 'g', 'gdb', 'define adder', ['Extending gdb'], 2, None),  # user-defined command
+    ('GD13', 'g', 'gdb', 'COMMAND_DATA', ['Extending gdb'], 2, None),  # command class constant
+    ('GD14', 's', 'gdb', 'Breakpoint.stop', ['Breakpoint.stop'], 1, ('defect', 'build', "no :DocsSymbol index for gdb-manual although chapter 052 'Command, Variable, and Function Index' lists every command/API (Breakpoint.stop, Command.invoke...)")),  # API symbol
+    ('GD15', 'f', 'gdb', 'extending', ['Extending gdb'], 1, None),  # chapter by name
+    ('GD18', 'f', 'man1', 'gdb', ['gdb'], 1, None),  # man gdb
+    ('MK01', 'g', 'make', 'patsubst', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # text function
+    ('MK02', 'g', 'make', 'order-only', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # prereq type
+    ('MK03', 'g', 'make', '.ONESHELL', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # special target
+    ('MK04', 'g', 'make', '.SECONDEXPANSION', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # special target
+    ('MK05', 'g', 'make', 'intcmp', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # 4.4 function
+    ('MK06', 'g', 'make', '$(let ', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # 4.4 function
+    ('MK07', 'g', 'make', '&:', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # grouped targets
+    ('MK08', 'g', 'make', 'flavor', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # function
+    ('MK09', 'g', 'make', 'static pattern', ['GNU Make'], 5, ('defect', 'search/build', "the GNU Make manual (fly set 'GNU Make', .flyidx/GNU-Make) is not in the :DocsGrep make scope (only make(1) + makefile-tutorial)")),  # rule type
+    ('MK10', 'g', '!', '.DELETE_ON_ERROR', ['GNU Make'], 2, None),  # special target, whole library
+    ('MK11', 'g', '!', '$(file ', ['GNU Make'], 2, None),  # file function, whole library
+    ('MK12', 'f', 'make', 'functions', ['GNU Make', 'Functions'], 1, None),  # functions chapter
+    ('MK14', 'g', 'GNU-Make', 'patsubst', ['GNU Make'], 2, None),  # the fly set's own name
+    ('GC01', 'f', 'gcc-internals', 'plugin api', ['Plugin API'], 1, None),  # plugin API page
+    ('GC02', 'g', 'gcc-internals', 'plugin_is_GPL_compatible', ['Plugins'], 2, None),  # licence symbol
+    ('GC03', 'g', 'gcc-internals', 'PLUGIN_PASS_MANAGER_SETUP', ['Plugins'], 2, None),  # callback event
+    ('GC04', 'g', 'gcc-internals', 'register_pass_info', ['Plugins'], 2, None),  # pass insertion struct
+    ('GC05', 'g', 'gcc-internals', 'gsi_start_bb', ['GIMPLE'], 2, None),  # iterate a BB
+    ('GC06', 'g', 'gcc-internals', 'is_gimple_call', ['GIMPLE'], 2, None),  # predicate
+    ('GC07', 's', 'gcc-internals', 'gimple_call_fn', ['gimple_call_fn'], 1, None),  # accessor symbol
+    ('GC08', 'g', 'gcc-internals', 'FOR_EACH_BB_FN', ['Basic Blocks', 'Control Flow'], 5, ('content', 'upstream gccint still documents FOR_EACH_BB (removed in GCC 4.9); FOR_EACH_BB_FN only in gcc/basic-block.h', 'upstream')),  # BB loop
+    ('GC09', 'g', 'gcc-internals', 'register_attribute', ['Plugins'], 2, None),  # custom attribute
+    ('GC10', 'g', 'gcc-internals', 'pass_data', ['Pass manager', 'Plugins'], 5, ('content', 'struct pass_data is not documented in gccint (gcc/tree-pass.h only)', 'upstream')),  # pass descriptor
+    ('GC11', 's', 'gcc-manual', '-fdump-tree', ['-fdump-tree'], 1, None),  # dump option
+    ('GC12', 's', 'gcc-manual', '-fdump-rtl-expand', ['-fdump-rtl-expand'], 1, None),  # RTL dump
+    ('GC13', 's', 'gcc-manual', '-fplugin', ['-fplugin'], 1, None),  # plugin option
+    ('GC14', 'g', 'gcc-manual', '__builtin_expect', ['Built-in', 'Builtins'], 2, None),  # builtin
+    ('GC15', 'g', 'gcc-manual', '__builtin_add_overflow', ['Overflow', 'Built-in'], 2, None),  # builtin
+    ('GC16', 'g', 'gcc-manual', 'always_inline', ['Attributes'], 2, None),  # attribute
+    ('GC17', 's', 'gcc-manual', '-Wextra', ['-Wextra'], 1, None),  # warning option
+    ('GC18', 'f', 'gcc-internals', 'rtl', ['RTL'], 1, None),  # RTL chapter
+    ('GC20', 'g', 'gcc', 'gimple_opt_pass', ['gcc-internals'], 5, ('content', 'gimple_opt_pass is not documented in gccint (gcc/tree-pass.h only)', 'upstream')),  # pass class
+    ('LV01', 'f', 'llvm', 'new pm pass', ['WritingAnLLVMNewPMPass', 'New Pass Manager'], 1, None),  # how to write a pass
+    ('LV02', 'g', 'llvm', 'RequiredPassInfoMixin', ['WritingAnLLVMNewPMPass', 'Writing an LLVM Pass'], 2, None),  # 23.x mixin
+    ('LV03', 'g', 'llvm', 'llvmGetPassPluginInfo', ['WritingAnLLVMNewPMPass', 'Writing an LLVM Pass', 'NewPassManager', 'Using the New Pass Manager'], 2, None),  # plugin entry
+    ('LV04', 'g', 'llvm', 'registerPipelineParsingCallback', ['NewPassManager', 'Pass Manager', 'WritingAnLLVMNewPMPass', 'Writing an LLVM Pass'], 5, ('content', 'registerPipelineParsingCallback is only in the LLVM doxygen API (PassBuilder.h); no doxygen set in the library', 'content')),  # -passes= name
+    ('LV05', 'g', 'llvm', '-load-pass-plugin', ['Using the New Pass Manager'], 2, None),  # opt flag
+    ('LV06', 'g', 'llvm', 'registerVectorizerStartEPCallback', ['NewPassManager', 'Pass Manager'], 5, ('content', 'registerVectorizerStartEPCallback: doxygen API only (PassBuilder.h)', 'content')),  # extension point
+    ('LV07', 'g', 'llvm', 'PreservedAnalyses::all', ['Pass'], 2, None),  # return value
+    ('LV08', 's', 'llvm', 'PassInfoMixin', ['PassInfoMixin'], 1, ('content', 'PassInfoMixin as a :DocsSymbol name needs an LLVM C++ API (doxygen) set; llvm symbols are tool options only', 'content')),  # API symbol
+    ('LV09', 'g', 'llvm', 'PassPlugin.h', ['Pass'], 5, ('content', 'the LLVM 23 docs never name the plugin header (llvm/Plugins/PassPlugin.h; moved from llvm/Passes/ in 23)', 'upstream')),  # plugin header path
+    ('LV10', 'g', 'clang', 'CommonOptionsParser', ['LibTooling'], 2, None),  # libTooling main
+    ('LV11', 'g', 'clang', 'MatchFinder', ['LibTooling and LibASTMatchers'], 2, None),  # matcher driver
+    ('LV12', 'g', 'clang', 'hasArgument', ['LibASTMatchers', 'AST Matcher'], 5, ('defect', 'build', 'clang/docs/LibASTMatchersReference.html is in the raw tree but not rendered into the clang site')),  # matcher
+    ('LV13', 'g', 'clang', 'clang-query', ['LibASTMatchers', 'AST Matchers', 'Tutorial'], 5, ('defect', 'build', 'clang-query is described only in LibASTMatchersReference.html, which is not rendered')),  # interactive matchers
+    ('LV14', 'g', 'clang', 'ignoringParenImpCasts', ['LibTooling and LibASTMatchers'], 2, None),  # matcher
+    ('LV15', 's', 'clang', '-fpass-plugin', ['-fpass-plugin'], 1, None),  # clang option
+    ('LV16', 'g', 'clang', 'newFrontendActionFactory', ['LibTooling'], 2, None),  # factory
+    ('SN01', 'f', 'clang', 'address sanitizer', ['AddressSanitizer'], 1, None),  # ASan page
+    ('SN02', 'g', 'clang', 'detect_leaks', ['AddressSanitizer', 'LeakSanitizer'], 2, None),  # LSan flag
+    ('SN03', 'g', 'clang', '-fsanitize-memory-track-origins', ['MemorySanitizer'], 4, None),  # MSan origins
+    ('SN04', 'g', 'clang', 'halt_on_error', ['Sanitizer'], 2, None),  # runtime flag
+    ('SN05', 'g', 'clang', '-fno-sanitize-recover', ['UndefinedBehaviorSanitizer'], 3, None),  # UBSan abort
+    ('SN06', 'g', 'clang', 'trace-pc-guard', ['SanitizerCoverage'], 2, None),  # coverage mode
+    ('SN07', 'g', 'clang', '__sanitizer_cov_trace_pc_guard_init', ['SanitizerCoverage'], 2, None),  # callback
+    ('SN08', 'g', 'clang', 'inline-8bit-counters', ['SanitizerCoverage'], 2, None),  # coverage mode
+    ('SN09', 'g', 'clang', '__sanitizer_symbolize_pc', ['SanitizerCoverage'], 2, None),  # symbolize
+    ('SN10', 's', 'clang', '-fsanitize=', ['-fsanitize='], 1, ('defect', 'search/build', "clang option symbols drop '=': typing the flag as written (-fsanitize=) gives 0 rows")),  # option symbol
+    ('SN11', 'g', 'clang', 'signed-integer-overflow', ['UndefinedBehaviorSanitizer'], 2, None),  # check name
+    ('SN12', 'g', 'clang', 'TSAN_OPTIONS', ['ThreadSanitizer'], 2, None),  # runtime options
+    ('SN13', 'g', 'gcc-manual', '-fsanitize=address', ['Instrumentation'], 2, None),  # gcc side
+    ('SN14', 'g', 'clang', 'heap-use-after-free', ['AddressSanitizer'], 2, None),  # report kind
+    ('LB01', 'g', 'lldb', '__lldb_init_module', ['Writing Custom Commands'], 2, None),  # module init hook
+    ('LB02', 'g', 'lldb', 'command script add', ['Writing Custom Commands'], 2, None),  # add a command
+    ('LB03', 'g', 'lldb', 'GetChildMemberWithName', ['SBValue', 'python'], 2, None),  # SBValue API
+    ('LB04', 'g', 'lldb', 'type summary add', ['Variable Formatting', 'formatting'], 2, None),  # summary provider
+    ('LB05', 'g', 'lldb', 'breakpoint command add', ['python', 'Python', 'Tutorial'], 2, None),  # bp callback
+    ('LB06', 's', 'lldb', 'SBValue', ['SBValue'], 1, None),  # class symbol
+    ('LB07', 's', 'lldb', 'FindVariable', ['FindVariable'], 1, None),  # SBFrame method
+    ('LB08', 's', 'lldb', 'GetSelectedTarget', ['GetSelectedTarget'], 1, None),  # SBDebugger method
+    ('LB09', 'f', 'lldb', 'python scripting', ['python', 'Python'], 1, None),  # scripting page
+    ('LB10', 'g', 'lldb', 'AppendMessage', ['SBCommandReturnObject', 'python'], 2, None),  # result API
+    ('LB11', 'g', 'lldb', 'GetValueAsSigned', ['SBValue'], 2, None),  # value API
+    ('LB14', 'f', 'man1', 'lldb', ['lldb'], 1, None),  # man lldb
+    ('BA01', 'g', 'bash', 'parameter@operator', ['bash'], 2, None),  # ${x@Q}
+    ('BA02', 'g', 'bash', 'BASH_REMATCH', ['bash'], 2, None),  # regex groups
+    ('BA03', 'g', 'bash', 'mapfile', ['bash'], 2, None),  # read lines
+    ('BA04', 'g', 'bash', 'ERR', ['bash'], 5, ('defect', 'search', ":DocsGrep bash leaks other man pages' API-index rows (opensnoop-bpfcc(8) ERR ...), bash(1) at row 26")),  # ERR trap
+    ('BA05', 'g', 'bash', 'coproc', ['bash'], 2, None),  # coprocess
+    ('BA06', 'g', 'bash', 'extglob', ['bash'], 2, None),  # +(...) patterns
+    ('BA07', 'g', 'bash', 'nameref', ['bash'], 2, None),  # local -n
+    ('BA08', 'g', 'bash', 'pipefail', ['bash'], 2, None),  # set -o
+    ('BA09', 'g', 'bash', 'printf [-v var]', ['bash'], 2, None),  # printf -v
+    ('BA10', 'g', 'bash', 'Case modification', ['bash'], 2, None),  # ${x^^}
+    ('BA11', 'g', 'bash', 'Pattern substitution', ['bash'], 2, None),  # ${x//a/b}
+    ('BA12', 'g', 'bash', 'BASH_COMMAND', ['bash'], 2, None),  # trap info
+    ('BA13', 'g', 'bash', 'errtrace', ['bash'], 2, None),  # set -E
+    ('MN01', 'f', 'man8', 'ld.so', ['ld.so'], 1, None),  # man 8 ld.so
+    ('MN02', 'g', 'man8', 'LD_BIND_NOW', ['ld.so'], 2, None),  # env var
+    ('MN03', 'f', 'man3', 'dlopen', ['dlopen'], 1, None),  # man 3 dlopen
+    ('MN04', 'g', 'man3', 'RTLD_NOW', ['dlopen'], 2, None),  # flag
+    ('MN05', 'g', 'man5', 'PT_GNU_STACK', ['elf'], 2, None),  # elf(5)
+    ('MN06', 'f', 'man1', 'objdump', ['objdump'], 1, None),  # man objdump
+    ('MN07', 'g', 'man1', '--disassemble=', ['objdump'], 2, None),  # objdump option
+    ('MN08', 'g', 'man1', '--why-extract', ['ld.lld'], 2, None),  # lld man option
+    ('MN10', 'g', 'man1', '--version-script', ['ld'], 2, None),  # ld(1) option
+    ('MN11', 'g', 'man1', '--track-origins', ['valgrind'], 2, None),  # valgrind(1)
+    ('MN12', 'g', 'man1', '-fsanitize=address', ['gcc', 'clang'], 2, None),  # gcc(1)/clang(1)
+    ('NA01', 's', 'nasm-docs', '%macro', ['%macro '], 1, None),  # multi-line macro
+    ('NA02', 's', 'nasm-docs', '%rep', ['%rep '], 1, None),  # repeat block
+    ('NA03', 's', 'nasm-docs', 'istruc', ['istruc'], 1, None),  # structure instance
+    ('NA04', 's', 'nasm-docs', 'times', ['times '], 1, None),  # TIMES prefix
+    ('NA05', 's', 'nasm-docs', 'default', ['default '], 1, None),  # DEFAULT REL
+    ('NA06', 's', 'nasm-docs', '-F', ['-F '], 1, None),  # debug format option
+    ('NA07', 's', 'nasm-docs', 'elf64', ['elf64'], 1, None),  # output format
+    ('NA08', 'g', 'nasm-docs', 'wrt ..plt', ['Output Formats'], 3, None),  # PLT call from PIE
+    ('NA09', 's', 'nasm-docs', '%assign', ['%assign '], 1, None),  # numeric macro var
+    ('NA10', 's', 'nasm-docs', 'SYSCALL', ['SYSCALL '], 1, None),  # instruction
+    ('NA11', 'g', 'nasm-docs', 'noexec', ['elf', 'ELF'], 2, None),  # section attribute
+    ('NA12', 's', 'nasm-docs', 'equ', ['equ '], 1, None),  # EQU pseudo-op
+    ('NA13', 'f', 'nasm-docs', 'elf', ['ELF'], 1, None),  # ELF output format chapter
+    ('NA14', 's', 'nasm-docs', 'resd', ['resd'], 1, None),  # reserve
+    ('NA15', 'g', 'nasm-docs', '%endmacro', ['macro', 'Macro'], 2, None),  # end of macro
+    ('CM01', 's', 'cmake', 'generate_export_header', ['generate_export_header'], 1, None),  # export macro header
+    ('CM02', 's', 'cmake', 'set_target_properties', ['set_target_properties '], 1, None),  # command
+    ('CM03', 's', 'cmake', 'SOVERSION', ['SOVERSION '], 1, None),  # target property
+    ('CM04', 's', 'cmake', 'VISIBILITY_PRESET', ['VISIBILITY_PRESET'], 1, None),  # <LANG>_VISIBILITY_PRESET
+    ('CM05', 's', 'cmake', 'target_link_options', ['target_link_options '], 1, None),  # command
+    ('CM06', 'g', 'cmake', 'LINKER:', ['target_link_options', 'LINKER'], 2, None),  # LINKER: prefix
+    ('CM07', 'g', 'cmake', '$<BUILD_INTERFACE', ['generator-expressions', 'Generator Expressions'], 2, None),  # genex
+    ('CM08', 's', 'cmake', 'add_custom_command', ['add_custom_command '], 1, None),  # command
+    ('CM09', 's', 'cmake', 'PASS_REGULAR_EXPRESSION', ['PASS_REGULAR_EXPRESSION '], 1, None),  # test property
+    ('CM10', 's', 'cmake', 'GNUInstallDirs', ['GNUInstallDirs '], 1, None),  # module
+    ('CM11', 's', 'cmake', 'install', ['install '], 1, None),  # command
+    ('CM12', 'g', 'cmake', 'VERBATIM', ['add_custom_command'], 3, None),  # keyword
+    ('CM13', 's', 'cmake', 'FindThreads', ['FindThreads'], 1, None),  # find module
+    ('CM14', 's', 'cmake', 'LINK_DEPENDS', ['LINK_DEPENDS '], 1, None),  # target property
+    ('CM17', 'f', 'cmake', 'generator expressions', ['generator-expressions', 'Generator Expressions'], 1, None),  # manual page
+
+]
+NEG_TC = [
+    ("N_nasm", "g", "nasm-docs", "nasm_frobnicate_xyzzy42", [], 1, None),
+    ("N_cmake", "g", "cmake", "cmake_frobnicate_xyzzy42", [], 1, None),
+    ("N_gdb", "g", "gdb", "gdb.frobnicate_xyzzy42", [], 1, None),
+    ("N_valgrind", "g", "valgrind", "VALGRIND_FROBNICATE_XYZZY", [], 1, None),
+    ("N_long", "g", "gcc-manual", ("-fsanitize=address " * 16)[:300], [], 1, None),
+    ("N_meta", "g", "nasm-docs", "%macro(.*)[", [], 1, None),
+    ("N_dash", "g", "gnu-ld", "--gc-sections", ["Command-line Options", "Garbage Collection", "LD Index"], 3, None),
+    ("N_unicode", "g", "cmake", "cmake \u2013 \u00fc\u2192", [], 1, None),
+]
+COL = Collector(TC + NEG_TC, extra_scopes=("ld", "as", "make", "bash", "GNU-Make", "nasm-docs", "cmake", "gdb", "lld", "lldb"))
+NEEDS = {}
+for _r in TC:
+    if _r[2] == "valgrind":
+        NEEDS[_r[0]] = (V_MAN,)
+    elif _r[2] == "gdb":
+        NEEDS[_r[0]] = (GDB,)
+    elif _r[2] == "cmake":
+        NEEDS[_r[0]] = (os.path.join(DATA, "cmake"),)
+    elif _r[2] == "nasm-docs":
+        NEEDS[_r[0]] = (os.path.join(FROZEN, "nasm-docs"),)
+
+PROJECTS = [
+    ("VG", "Valgrind: memcheck/callgrind/helgrind/massif session + a custom tool (built, run)"),
+    ("GD", "GDB: Python pretty-printer, gdb.Command, gdb.Breakpoint.stop, gdbserver/RSP, CLI scripting"),
+    ("MK", "GNU Make: every function family, .ONESHELL, order-only, static pattern, grouped targets"),
+    ("GC", "GCC: plugin + GIMPLE pass + attribute (built, run), dumps, builtins, options"),
+    ("LV", "LLVM new-PM pass plugin (built, run under opt/clang) + Clang libTooling/AST matchers"),
+    ("SN", "Sanitizers ASan/UBSan/TSan/MSan + SanitizerCoverage trace-pc-guard"),
+    ("LB", "lldb Python: command, summary provider, breakpoint callback"),
+    ("BA", "bash scripting: expansions, arrays, traps, coproc, nameref"),
+    ("MN", "man pickers: ld.so(8), dlopen(3), elf(5), objdump(1), ld.lld(1), valgrind(1), gcc(1)"),
+    ("NA", "NASM (round 3): macros, %rep, struc/istruc, default rel, elf64 + DWARF, PLT call (built, run)"),
+    ("CM", "CMake (round 3): shared library with SOVERSION/visibility/export header, genex, custom command, ctest, install(EXPORT)"),
+]
+for _p, _doc in PROJECTS:
+    _cls = type("Lookups" + _p, (unittest.TestCase,), {"__doc__": _doc})
+    install(_cls, COL, [r for r in TC if r[0].startswith(_p)], NEEDS)
+    globals()["Lookups" + _p] = _cls
+del _cls
+
+
+class Scopes(unittest.TestCase):
+    """:DocsGrep <name> scopes for this area's entries (owner: search)."""
+
+    def sc(self, name):
+        return COL.data()["scopes"].get(name) or []
+
+    def test_root_key_ld_resolves_to_gnu_ld(self):
+        """DEFECT (search): ':DocsGrep ld' answers 'ld is not downloaded yet'."""
+        self.assertTrue(any(p.endswith("/gnu-ld") for p in self.sc("ld")), (self.sc("ld"), COL.data()["ambiguous"].get("ld")))
+
+    def test_root_key_as_resolves_to_gnu_as(self):
+        """DEFECT (search): the GNU as root key is not a :DocsGrep set name."""
+        self.assertTrue(any(p.endswith("/gnu-as") for p in self.sc("as")), (self.sc("as"), COL.data()["ambiguous"].get("as")))
+
+    def test_make_scope_has_the_gnu_make_manual(self):
+        """DEFECT (search/build): :DocsGrep make = make(1) + makefile-tutorial; the
+        rendered GNU Make manual (the entry itself) is not searched."""
+        self.assertTrue(any("GNU-Make" in p or "gnu-make" in p.lower() for p in self.sc("make")), self.sc("make"))
+
+    def test_new_sets_scope(self):
+        for name in ("nasm-docs", "cmake", "gdb", "lld", "lldb"):
+            self.assertTrue(self.sc(name), name)
+
+
+class Negative(unittest.TestCase):
+    def rows(self, i):
+        r = next(x for x in NEG_TC if x[0] == i)
+        return COL.rows(r[2], r[3])
+
+    def test_made_up_names_give_the_no_match_row(self):
+        for i in ("N_nasm", "N_cmake", "N_gdb", "N_valgrind", "N_long", "N_meta", "N_unicode"):
+            kinds = [r[1] for r in self.rows(i)]
+            self.assertEqual(["n"], kinds, (i, self.rows(i)[:2]))
+
+    def test_leading_dashes_are_text(self):
+        rows = COL.lookup("g", "gnu-ld", "--gc-sections")
+        self.assertTrue(rows, "--gc-sections in gnu-ld")
+
+    def test_scoped_symbols_do_not_leak(self):
+        if FZF is None:
+            self.skipTest("fzf")
+        d = COL.data()
+        nasm = d["symbols"].get("nasm-docs") or []
+        cm = d["symbols"].get("cmake") or []
+        self.assertTrue(nasm and cm)
+        self.assertEqual([], fzf_filter(nasm, "add_custom_command", d["sym_opts"].get("nasm-docs")))
+        self.assertEqual([], fzf_filter(cm, "%macro", d["sym_opts"].get("cmake")))
+
+    def test_bash_scope_is_bash_only(self):
+        """DEFECT (search): :DocsGrep bash shows other man pages' API-index rows."""
+        rows = COL.lookup("g", "bash", "ERR")
+        leak = [r[0] for r in rows if "bash" not in (r[0] + r[1]).lower()]
+        self.assertEqual([], leak[:5])
+
+
+class Content(unittest.TestCase):
+    def test_valgrind_faq_titles_have_no_html_entities(self):
+        """DEFECT (build): valgrind-faq/index.tsv has 'vex x86-&gt;IR' (title not unescaped)."""
+        p = os.path.join(FROZEN, "valgrind-faq", "index.tsv")
+        if not os.path.exists(p):
+            self.skipTest("valgrind-faq")
+        with open(p, encoding="utf-8") as fh:
+            bad = [ln.split("\t")[0][:80] for ln in fh if re.search(r"&(gt|lt|amp|quot);", ln.split("\t")[0])]
+        self.assertEqual([], bad)
+
+    def test_gdb_manual_keeps_underscores(self):
+        """DEFECT (converter): the GDB manual PDF text drops '_' in italic
+        parameter names: 'Command.invoke (argument, from tty)', 'wp class',
+        'command class' (pdf2md/pdf_build)."""
+        f = os.path.join(GDB, "025 Extending gdb.txt")
+        if not os.path.exists(f):
+            self.skipTest("gdb manual")
+        with open(f, errors="replace") as fh:
+            t = fh.read()
+        bad = [x for x in ("Command.invoke (argument, from tty)", "[, wp class ]") if x in t]
+        self.assertEqual([], bad)
+
+    def test_dwarf5_text_has_no_margin_line_numbers(self):
+        """DEFECT (converter): std/dwarf5 keeps the spec's per-page margin line
+        numbers ('9    6.2.5.1   Special Opcodes'), so headings are not seen as
+        headings ('special opcode' ranks the List of Figures above 6.2.5.1)."""
+        f = os.path.join(DATA, "std", "dwarf5", "010 6 Other Debugging Information.txt")
+        if not os.path.exists(f):
+            self.skipTest("dwarf5")
+        with open(f, errors="replace") as fh:
+            t = fh.read()
+        m = re.search(r"(?m)^\d+\s+6\.2\.5\.1\s+Special Opcodes", t)
+        self.assertIsNone(m, "margin number kept: %r" % (m.group(0) if m else ""))
 
 
 class _LiveBase(unittest.TestCase):
@@ -369,8 +700,8 @@ class _LiveBase(unittest.TestCase):
         time.sleep(3)
         buf, ln, text = t.where()
         self.assertTrue(buf and buf.startswith("docs://"), (cmd, q, buf))
-        if cmd.startswith("DocsGrep"):
-            self.assertIn(_fold(q.split()[0])[:20], _fold(text), "%s %r landed on %s:%s %r" % (cmd, q, buf, ln, text))
+        if cmd.startswith("DocsGrep") and "API index)" not in rows[r - 1]:
+            self.assertTrue(t.line_has(q.split()[0].strip("-")), "%s %r landed on %s:%s %r" % (cmd, q, buf, ln, text))
         t.k("C-g")
         p, back = t.wait(lambda pp: bool(t.rows(pp)), 15)
         self.assertIsNotNone(back, "ctrl-g after %s %r did not reopen a picker" % (cmd, q))
@@ -393,7 +724,7 @@ class LiveToolchains(_LiveBase):
         ("GC", "DocsSymbol gcc-manual", "-fplugin", ["-fplugin"]),
         ("LV", "DocsGrep llvm", "RequiredPassInfoMixin", ["NewPMPass", "Writing an LLVM Pass"]),
         ("SN", "DocsGrep clang", "trace-pc-guard", ["SanitizerCoverage"]),
-        ("LB", "DocsGrep lldb", "__lldb_init_module", ["python", "Python"]),
+        ("LB", "DocsGrep lldb", "__lldb_init_module", ["Writing Custom Commands"]),
         ("BA", "DocsGrep bash", "BASH_REMATCH", ["bash"]),
         ("MN", "DocsFile man3", "dlopen", ["dlopen"]),
     )

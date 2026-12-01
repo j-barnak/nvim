@@ -2,9 +2,9 @@
 
 ## Synopsis
 
-- **volatility [-h] [-c CONFIG] [–parallelism [{processes,threads,off}]]**
+- **volatility [-h] [-c CONFIG] [--parallelism [{processes,threads,off}]]**
 
-  [-e EXTEND] [-p PLUGIN_DIRS] [-s SYMBOL_DIRS] [-v] [-l LOG] [-o OUTPUT_DIR] [-q] [-r RENDERER] [-f FILE] [–write-config] [–save-config SAVE_CONFIG] [–clear-cache] [–cache-path CACHE_PATH] [–offline] [–single-location SINGLE_LOCATION] [–stackers [STACKERS …]] [–single-swap-locations SINGLE_SWAP_LOCATIONS] `<plugin>` …
+  [-e EXTEND] [-p PLUGIN_DIRS] [-s SYMBOL_DIRS] [-v] [-l LOG] [-o OUTPUT_DIR] [-q] [-r RENDERER] [-f FILE] [--write-config] [--save-config SAVE_CONFIG] [--clear-cache] [--cache-path CACHE_PATH] [--offline] [--single-location SINGLE_LOCATION] [--stackers [STACKERS …]] [--single-swap-locations SINGLE_SWAP_LOCATIONS] `<plugin>` …
 
 ## Description
 
@@ -12,7 +12,7 @@ Volatility is a program used to analyze memory images from a computer and extrac
 
 The command line tool allows developers to distribute and easily use the plugins of the framework against memory images of their choice.
 
-Plugins may define their own options, these are dynamic and therefore not listed in this man page. Plugin options must be listed after the plugin name. A list of the options for a specific plugin is available by running “**volatility** `<plugin>` –help”.
+Plugins may define their own options, these are dynamic and therefore not listed in this man page. Plugin options must be listed after the plugin name. A list of the options for a specific plugin is available by running “**volatility** `<plugin>` --help”.
 
 ## Options
 
@@ -24,9 +24,9 @@ Plugins may define their own options, these are dynamic and therefore not listed
 
   Loads a JSON configuration from the CONFIG file
 
-- **–parallelism [{processes,threads,off}]**
+### `--parallelism [{processes,threads,off}]`
 
-  Enables parallelism (defaults to processes if no argument given). The parallelism can be either off, or multithreaded (but due to python’s GIL still only takes up a single CPU) or multiprocessed (which spawns other processes, but can use the whole of the CPU). Currently parallelism is *experimental* and provides minimal benefits whilst still being developed
+Enables parallelism (defaults to processes if no argument given). The parallelism can be either off, or multithreaded (but due to python’s GIL still only takes up a single CPU) or multiprocessed (which spawns other processes, but can use the whole of the CPU). Currently parallelism is *experimental* and provides minimal benefits whilst still being developed
 
 - **`-e EXTEND, --extend EXTEND`**
 
@@ -62,11 +62,11 @@ Plugins may define their own options, these are dynamic and therefore not listed
 
 - **`-f FILE, --file FILE`**
 
-  This takes the FILE value, and formats it as a [file://](file://) URL for use with the –single-location field, which is the image that the automagic will attempt to build upon, and can be considered the input for the program.
+  This takes the FILE value, and formats it as a [file://](file://) URL for use with the --single-location field, which is the image that the automagic will attempt to build upon, and can be considered the input for the program.
 
 - **`--write-config`**
 
-  *Deprecated* Use of *–write-config* has been deprecated, replaced by *–save-config*
+  *Deprecated* Use of *--write-config* has been deprecated, replaced by *--save-config*
 
 - **`--save-config`**
 

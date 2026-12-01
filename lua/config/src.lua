@@ -21,15 +21,22 @@ local EXCLUDE = {
 	"vendor", "third_party", "testdata", "corpus", ".venv", "venv", "__pycache__",
 	-- what src_prepare.py adds to a tree (kernel O= dir, clangd's index, the
 	-- databases), and JSON that is data rather than declarations
-	".build", ".cache", "compile_commands.json", "rust-project.json", ".src_prepare.json",
+	".build", ".cdb", ".cache", "compile_commands.json", "rust-project.json", ".src_prepare.json",
 	"package-lock.json", "*.min.js",
 }
 -- Universal Ctags languages. Make/Kconfig/Asm/DTS cover the kernel's and
--- QEMU's build files, entry code and device trees; QEMU's QAPI schemas are
--- read as JSON. Bump TAGS_VERSION when this list changes: a tree indexed
--- with another list is re-indexed on its next open.
-local LANGS = "C,C++,C#,Python,Go,Rust,Java,JavaScript,TypeScript,Lua,Ruby,Sh,Make,Kconfig,Asm,DTS,Yaml,JSON"
-local TAGS_VERSION = "2 " .. LANGS
+-- QEMU's build files, entry code and device trees. *.json goes to QAPI, a
+-- one-regex language for QEMU's schema definitions ({ 'command': 'name' ...);
+-- ctags' own JSON parser would index every key of every data file (AFL++'s
+-- grammar automata alone came to 900k tags) and finds no QAPI names anyway.
+-- Bump TAGS_VERSION when this changes: a tree indexed otherwise is
+-- re-indexed on its next open.
+local LANGS = "C,C++,C#,Python,Go,Rust,Java,JavaScript,TypeScript,Lua,Ruby,Sh,Make,Kconfig,Asm,DTS,Yaml,QAPI"
+local QAPI = {
+	"--langdef=QAPI", "--map-QAPI=+.json",
+	"--regex-QAPI=/^\\{ *'(struct|union|enum|command|event|alternate)': *'([A-Za-z0-9_-]+)'/\\2/d,definition/",
+}
+local TAGS_VERSION = "3 " .. LANGS
 
 -- cwd = repo root, so ctags writes "." -relative paths; the tag file lives at
 -- the root and Neovim resolves those against it ('tagrelative'). `excl` adds
@@ -38,7 +45,11 @@ local function ctags_argv(tagfile, excl)
 	local uni = is_universal()
 	local extra = uni and "--extras=+q" or "--extra=+q" -- Exuberant uses the singular flag
 	local langs = uni and LANGS or "C,C++,C#,Python,Go,Java,JavaScript,Lua,Ruby,Sh"
-	local argv = { "ctags", extra, "--fields=+n", "--languages=" .. langs, "--sort=yes" }
+	local argv = { "ctags", extra, "--fields=+n" }
+	if uni then
+		vim.list_extend(argv, QAPI)
+	end
+	vim.list_extend(argv, { "--languages=" .. langs, "--sort=yes" })
 	for _, p in ipairs(EXCLUDE) do
 		argv[#argv + 1] = "--exclude=" .. p
 	end
@@ -84,13 +95,35 @@ local function arm_restore(win, dir, restore_fn)
 			local f = vim.api.nvim_buf_get_name(ev.buf)
 			if f:sub(1, #dir) == dir and vim.api.nvim_get_current_win() == win then
 				pcall(vim.api.nvim_del_augroup_by_id, grp)
+				-- A named group (cleared each arm, and by the restore itself) so
+				-- a re-armed restore never leaves a stale handler behind.
+				local rgrp = vim.api.nvim_create_augroup("SrcBackRestore", { clear = true })
 				vim.api.nvim_create_autocmd("WinClosed", {
-					-- A named group (cleared each arm) so a re-armed restore never
-					-- leaves a stale one-shot handler behind.
-					group = vim.api.nvim_create_augroup("SrcBackRestore", { clear = true }),
+					group = rgrp,
 					pattern = tostring(win),
 					once = true,
 					callback = function() vim.schedule(restore_fn) end,
+				})
+				-- :q in the source window when it is the only one would quit
+				-- Neovim: give it a sibling first, so :q closes just the source
+				-- window and the restore fills the sibling with the doc/menu.
+				vim.api.nvim_create_autocmd("QuitPre", {
+					group = rgrp,
+					callback = function()
+						if vim.api.nvim_get_current_win() ~= win then
+							return
+						end
+						local normal = 0
+						for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+							if vim.api.nvim_win_get_config(w).relative == "" then
+								normal = normal + 1
+							end
+						end
+						if normal == 1 and #vim.api.nvim_list_tabpages() == 1 then
+							vim.cmd("belowright split")
+							vim.api.nvim_set_current_win(win)
+						end
+					end,
 				})
 			end
 		end,
@@ -196,18 +229,17 @@ local function ensure_clone(name, url, cb, ref, sub, sparse)
 			"git -C " .. shq(tmp) .. " sparse-checkout set --no-cone " .. paths,
 			"git -C " .. shq(tmp) .. " checkout",
 		}
-		if sub then -- init only the submodules that live under a checked-out path
-			steps[#steps + 1] = "git -C " .. shq(tmp) .. " submodule update --init --recursive --depth 1"
-		end
+		-- (submodules are fetched lazily, see M.fetch_submodules)
 		steps[#steps + 1] = "mv " .. shq(tmp) .. " " .. shq(dir)
 	else
 		steps = {
 			"rm -rf " .. shq(tmp) .. " " .. shq(dir),
-			-- `sub` recurses git submodules (AFL++ vendors qemuafl/unicornafl/… as
-			-- submodules; without this they come down as empty gitlink placeholders).
-			-- --shallow-submodules keeps each submodule a depth-1 clone.
+			-- Submodules are NOT cloned here: AFL++'s (qemuafl, QEMU-Nyx,
+			-- qemu-libafl-bridge, unicornafl, ...) came to ~4.5 GB, and most have
+			-- their own :Docs entries. They are fetched on demand, shallow and
+			-- blobless, when a path inside one is opened or by :SrcSubmodules
+			-- (M.fetch_submodules).
 			"git -c core.autocrlf=false clone --depth=1 --single-branch --no-tags "
-				.. (sub and "--recurse-submodules --shallow-submodules " or "")
 				.. (ref and ("--branch " .. shq(ref) .. " ") or "")
 				.. shq(url) .. " " .. shq(tmp),
 			"mv " .. shq(tmp) .. " " .. shq(dir),
@@ -234,11 +266,29 @@ function M.open(name, url, restore_fn, excl, ref, sub, sparse)
 	local win = vim.api.nvim_get_current_win()
 	-- Entered from a menu (the version picker's "Explore source", :Src)
 	-- rather than from a page: ctrl-g / :q go back to that menu instead.
-	restore_fn = restore_fn or M._back_to_menu(win)
+	local back = restore_fn or M._back_to_menu(win)
+	-- Going back (<C-g> or :q) disarms the :q hook, so a later :q in that
+	-- window, now showing the doc/menu again, does not "go back" twice.
+	restore_fn = function()
+		pcall(vim.api.nvim_del_augroup_by_name, "SrcBackRestore")
+		pcall(vim.api.nvim_del_augroup_by_name, "SrcBack")
+		back()
+	end
 	ensure_clone(name, url, function(dir)
 		-- (ref is consumed by ensure_clone; the tree on disk is already at it)
 		open_picker(win, dir, dir .. "/.srctags", restore_fn)
 		M._index(name, dir, excl)
+		if vim.uv.fs_stat(dir .. "/.gitmodules") then
+			watch_submodules(dir)
+			local n = 0
+			for _, sm in ipairs(M.submodules(dir)) do
+				n = n + (sm.fetched and 0 or 1)
+			end
+			if n > 0 then
+				vim.notify(("Src: %d submodule%s not fetched (opening a path inside one fetches it; :SrcSubmodules lists them)")
+					:format(n, n > 1 and "s" or ""))
+			end
+		end
 	end, ref, sub, sparse)
 end
 
@@ -257,8 +307,10 @@ function M._back_to_menu(win)
 		end
 	end
 	return function()
-		if prev and vim.api.nvim_buf_is_valid(prev) and vim.api.nvim_win_is_valid(win) then
-			pcall(vim.api.nvim_win_set_buf, win, prev)
+		-- (the window is gone after :q; the restore then lands in the current one)
+		local target = vim.api.nvim_win_is_valid(win) and win or vim.api.nvim_get_current_win()
+		if prev and vim.api.nvim_buf_is_valid(prev) then
+			pcall(vim.api.nvim_win_set_buf, target, prev)
 		end
 		if snap then
 			-- Not fzf-lua's resume(): that first un-hides the files picker
@@ -296,6 +348,132 @@ function M._index(name, dir, excl, cb)
 	require("config.src_lsp").prepare(name:match("^[^/]+"), dir)
 end
 
+-- ── submodules, on demand ────────────────────────────────────────────────
+
+--- The tree's submodules: { {path=, name=, url=, fetched=bool}, ... }.
+local subcache = {} -- dir -> list (git config is read once per tree; fetches refresh .fetched)
+function M.submodules(dir)
+	if subcache[dir] then
+		for _, sm in ipairs(subcache[dir]) do
+			sm.fetched = sm.fetched or vim.uv.fs_stat(sm.abs .. "/.git") ~= nil
+		end
+		return subcache[dir]
+	end
+	local out = {}
+	local res = vim.system({ "git", "-C", dir, "config", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$" },
+		{ text = true }):wait(10000)
+	for line in (res.stdout or ""):gmatch("[^\n]+") do
+		local name, path = line:match("^submodule%.(.-)%.path%s+(.+)$")
+		if path then
+			local abs = dir .. "/" .. path
+			out[#out + 1] = {
+				name = name, path = path, abs = abs,
+				fetched = vim.uv.fs_stat(abs .. "/.git") ~= nil,
+			}
+		end
+	end
+	subcache[dir] = out
+	return out
+end
+
+local fetching = {} -- abs path -> true while its fetch runs
+M._fetching = fetching
+--- Fetch submodules of `dir` (all unfetched ones when `paths` is nil):
+--- depth 1, blobless, and their own submodules only one level at a time
+--- (they are fetched lazily too). cb(ok) when done.
+function M.fetch_submodules(dir, paths, cb)
+	local todo = {}
+	for _, s in ipairs(M.submodules(dir)) do
+		if not s.fetched and not fetching[s.abs] and (not paths or vim.tbl_contains(paths, s.path)) then
+			todo[#todo + 1] = s
+			fetching[s.abs] = true
+		end
+	end
+	if #todo == 0 then
+		return cb and cb(true)
+	end
+	local list = vim.tbl_map(function(s) return s.path end, todo)
+	vim.notify("Src: fetching submodule" .. (#todo > 1 and "s " or " ") .. table.concat(list, ", ") .. " (shallow) …")
+	local argv = { "git", "-C", dir, "-c", "protocol.file.allow=always", "submodule", "update", "--init",
+		"--depth", "1", "--filter=blob:none", "--" }
+	vim.list_extend(argv, list)
+	vim.system(argv, { text = true, timeout = 1800000 }, function(res)
+		vim.schedule(function()
+			for _, s in ipairs(todo) do
+				fetching[s.abs] = nil
+			end
+			if res.code ~= 0 then
+				vim.notify("Src: submodule fetch failed:\n" .. (res.stderr or ""):sub(1, 300), vim.log.levels.ERROR)
+			else
+				vim.notify("Src: fetched " .. table.concat(list, ", "))
+				-- the new files need tags (and the database, for C)
+				pcall(vim.fn.delete, dir .. "/.srctags.version")
+			end
+			if cb then
+				cb(res.code == 0)
+			end
+		end)
+	end)
+end
+
+-- Opening a path inside a submodule that is not fetched yet fetches it,
+-- then reloads the buffer (an empty directory or a "new file" before).
+local function watch_submodules(dir)
+	vim.api.nvim_create_autocmd({ "BufEnter", "BufNewFile" }, {
+		group = vim.api.nvim_create_augroup("SrcSub:" .. dir, { clear = true }),
+		-- any buffer: a directory opened in a file explorer is named by it
+		-- (oil://..., trailing slash), not by the plain path
+		callback = function(ev)
+			local f = vim.api.nvim_buf_get_name(ev.buf):gsub("^%a[%w+.-]*://", ""):gsub("/+$", "")
+			if f:sub(1, #dir + 1) ~= dir .. "/" then
+				return
+			end
+			for _, s in ipairs(M.submodules(dir)) do
+				if not s.fetched and (f == s.abs or f:sub(1, #s.abs + 1) == s.abs .. "/") then
+					M.fetch_submodules(dir, { s.path }, function(ok)
+						if ok and vim.api.nvim_buf_is_valid(ev.buf) then
+							vim.api.nvim_buf_call(ev.buf, function()
+								pcall(vim.cmd, "edit!")
+							end)
+						end
+					end)
+					return
+				end
+			end
+		end,
+	})
+end
+M._watch_submodules = watch_submodules
+
+vim.api.nvim_create_user_command("SrcSubmodules", function(o)
+	local cur = vim.api.nvim_buf_get_name(0)
+	local dir = require("config.src_lsp").tree_of(cur ~= "" and cur or (vim.fn.getcwd() .. "/x"))
+	if not dir then
+		return vim.notify("Not in a source tree", vim.log.levels.WARN)
+	end
+	if o.args == "all" then
+		return M.fetch_submodules(dir)
+	end
+	local rows = {}
+	for _, s in ipairs(M.submodules(dir)) do
+		rows[#rows + 1] = (s.fetched and "fetched  " or "-        ") .. s.path
+	end
+	if #rows == 0 then
+		return vim.notify("No submodules in " .. dir)
+	end
+	fzf().fzf_exec(rows, {
+		prompt = "submodules (enter fetches)> ",
+		actions = { default = function(sel)
+			local paths = {}
+			for _, r in ipairs(sel or {}) do
+				paths[#paths + 1] = r:gsub("^%S+%s+", "")
+			end
+			M.fetch_submodules(dir, paths)
+		end },
+	})
+end, { nargs = "?", complete = function() return { "all" } end,
+	desc = "Source tree: list / fetch git submodules (shallow, on demand)" })
+
 -- True when the tree has no tag file, or one built with another language
 -- list (TAGS_VERSION).
 function M.tags_stale(dir)
@@ -308,6 +486,91 @@ function M.tags_stale(dir)
 	end
 	local ok, v = pcall(vim.fn.readfile, tagfile .. ".version")
 	return not (ok and v[1] == TAGS_VERSION)
+end
+
+-- A directory that is not a clone: an installed Python package in
+-- site-packages (:DocsPython's "Browse source"). The same picker, keys,
+-- ctrl-g back and language server as a cloned tree (src_lsp.register_tree),
+-- with two differences: the directory may not be writable, so the tag file
+-- lives in `opts.tagfile` (absolute paths in it), and the files listed and
+-- indexed are only `opts.paths` (the package's own, relative to `dir`),
+-- not everything else installed beside it.
+--   opts = { tagfile, paths = { "pwnlib", "pwn" }, title, venv, python, restore,
+--            langs = "Python" (ctags --languages), on_tags(tagfile), file (open it, no picker) }
+function M.open_dir(dir, opts)
+	opts = opts or {}
+	dir = vim.fs.normalize(dir):gsub("/$", "")
+	local win = vim.api.nvim_get_current_win()
+	local restore_fn = opts.restore or M._back_to_menu(win)
+	local tagfile = opts.tagfile or (vim.fn.stdpath("cache") .. "/src-tags/" .. vim.fn.sha256(dir):sub(1, 16) .. ".tags")
+	local paths = opts.paths and #opts.paths > 0 and opts.paths or { "." }
+	-- this package's paths: their tag file and ctrl-g back
+	local tagmap, pats = {}, {}
+	for _, p in ipairs(paths) do
+		local full = p == "." and dir or vim.fs.normalize(dir .. "/" .. p)
+		local isdir = vim.fn.isdirectory(full) == 1
+		tagmap[#tagmap + 1] = { prefix = isdir and (full .. "/") or full, tags = tagfile }
+		pats[#pats + 1] = isdir and (full .. "/*") or full
+	end
+	require("config.src_lsp").register_tree(dir, {
+		tagmap = tagmap, venv = opts.venv, conda = opts.conda, python = opts.python,
+	})
+	if vim.api.nvim_win_is_valid(win) then
+		vim.api.nvim_set_current_win(win)
+		pcall(vim.cmd, "lcd " .. vim.fn.fnameescape(dir))
+	end
+	vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+		group = vim.api.nvim_create_augroup("SrcTags:" .. tagfile, { clear = true }),
+		pattern = pats,
+		callback = function(ev)
+			vim.bo[ev.buf].tags = tagfile
+			vim.keymap.set("n", "<C-g>", function() vim.schedule(restore_fn) end,
+				{ buffer = ev.buf, silent = true, desc = "src: back to documentation" })
+		end,
+	})
+	arm_restore(win, dir, restore_fn)
+	local quoted = table.concat(vim.tbl_map(shq, paths), " ")
+	if opts.file then
+		-- straight to one file (gs on a module's page)
+		vim.cmd.edit(vim.fn.fnameescape(opts.file))
+	else
+		fzf().files({
+			cwd = dir,
+			prompt = opts.title or (vim.fs.basename(dir) .. " src> "),
+			cmd = "find " .. quoted .. " -type f ! -name '*.pyc' ! -path '*/__pycache__/*' 2>/dev/null | sed 's#^\\./##'",
+		})
+	end
+	if have("ctags") and vim.fn.filereadable(tagfile) == 0 then
+		vim.fn.mkdir(vim.fs.dirname(tagfile), "p")
+		local argv = ctags_argv(tagfile .. ".tmp")
+		argv[#argv] = nil -- "." -> the package's own paths, absolute
+		if opts.langs then
+			-- (an installed package: its code, not the data files it ships)
+			for i, x in ipairs(argv) do
+				if x:match("^%-%-languages=") then
+					argv[i] = "--languages=" .. opts.langs
+				end
+			end
+		end
+		for _, p in ipairs(paths) do
+			argv[#argv + 1] = p == "." and dir or vim.fs.normalize(dir .. "/" .. p)
+		end
+		vim.system(argv, { cwd = dir, text = true, timeout = 600000 }, function(res)
+			vim.schedule(function()
+				if res.code == 0 and vim.fn.filereadable(tagfile .. ".tmp") == 1 then
+					vim.uv.fs_rename(tagfile .. ".tmp", tagfile)
+					if opts.on_tags then
+						opts.on_tags(tagfile)
+					end
+				else
+					pcall(vim.fn.delete, tagfile .. ".tmp")
+				end
+			end)
+		end)
+	elseif opts.on_tags then
+		opts.on_tags(tagfile)
+	end
+	return tagfile
 end
 
 -- For tests and tools: clone a tree exactly as Explore source does, and the

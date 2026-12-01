@@ -44,11 +44,14 @@ def make_extract(sec):
     def extract(tree):
         rows = []
         for name, s, desc in whatis():
-            if s[:1] != sec:
-                continue
+            if s[:1] != sec or name.endswith("..."):
+                continue   # (whatis truncates very long names with "...")
             page = os.path.join(R.DATA, "man", "system", "man" + sec, "%s.%s.txt" % (name, s))
             rows.append({"name": name, "kind": "man" + s, "where": "%s(%s)" % (name, s), "cls": "documented",
-                         "need": "def", "file": name, "evidence": "whatis: %s (%s) - %s" % (name, s, desc[:60]),
+                         # the NAME line lists every name a page documents
+                         # ("CPU_SET, CPU_CLR, ... - macros for ..."): any
+                         # row showing the name there counts
+                         "need": "mention", "file": name, "evidence": "whatis: %s (%s) - %s" % (name, s, desc[:60]),
                          "page_exists": os.path.isfile(page)})
         return rows
     return extract

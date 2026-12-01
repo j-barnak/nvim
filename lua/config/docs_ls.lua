@@ -131,6 +131,19 @@ M._long_path = long_path
 -- a name repaired from the page, below), g|x (the row is in the symbol list
 -- cache / in extra.tsv), byte offset of the row, set, kind, length of the
 -- row's name, 1 for a generated api/ header page, length of the name keyed.
+-- pydoc's rendered pages' symbol file (:DocsPython): its own stamp, so a
+-- newly rendered module reaches the key file without a :DocsSymbol rebuild
+function M._pydoc_stamp()
+	local root = (vim.env.NVIM_DOCS_DATA and vim.env.NVIM_DOCS_DATA ~= "") and vim.fs.normalize(vim.env.NVIM_DOCS_DATA)
+		or (vim.fn.stdpath("data") .. "/docs")
+	local out = {}
+	for _, f in ipairs({ "/.webcache/local/symbols.tsv", "/.webcache/local/pydoc-names/list.tsv" }) do
+		local st = uv.fs_stat(root .. f)
+		out[#out + 1] = st and (st.mtime.sec .. "." .. st.mtime.nsec .. ":" .. st.size) or ""
+	end
+	return table.concat(out, ";")
+end
+
 local function file_stamp(path)
 	local st = uv.fs_stat(path)
 	return st and (st.mtime.sec .. "." .. st.size) or nil
@@ -279,6 +292,8 @@ function M._build_index()
 			newest[v.prov] = v.ver -- listed newest first
 		end
 	end
+	-- frozen sets kept one per release (gdb-python-18.1, -17.1): the newest
+	newest["gdb-python"] = D._gdbpy and D._gdbpy.versions()[1] or nil
 	local keys = assert(io.open(KEYS .. ".unsorted", "wb"))
 	local function emit(name, src, off, set, kind, api, alias, nlen)
 		local tail = "\t" .. src .. "\t" .. off .. "\t" .. set .. "\t" .. kind .. "\t" .. (nlen or #name) .. "\t"
@@ -338,6 +353,39 @@ function M._build_index()
 			end
 		end
 	end
+	-- 1b. pydoc's name index: every name of every installed Python package
+	-- (rows already in this form; opening one renders its page at the name)
+	local plist = D._pydoc_names_dir and (D._pydoc_names_dir .. "/list.tsv")
+	if plist and uv.fs_stat(plist) then
+		for ln in io.lines(plist) do
+			local name, kind = ln:match("^([^\t]+)\t  %(([^)]*)%)")
+			if name then
+				local row = ln .. "\n"
+				emit(name, "x", xoff, "pydoc", kind, false)
+				extra:write(row)
+				xoff = xoff + #row
+			end
+		end
+	end
+	-- 1c. the names on pydoc's rendered pages, at their lines
+	local psym = D._fly_symbol_index and D._fly_symbol_index(nil)
+	if psym then
+		local reg = D._rendered()
+		for ln in io.lines(psym) do
+			local sym, kind, rel, lnum = ln:match("^([^\t]+)\t([^\t]*)\t([^\t]+)\t(%d+)$")
+			local m = sym and reg[rel:sub(1, -5)]
+			if m then
+				local row = table.concat({
+					clean(sym), clean(string.format("  (%s)  [pydoc] %s", kind, m.title)), "r",
+					clean(vim.fs.dirname(psym) .. "/" .. rel), lnum, "1", "pydoc", clean(m.title), clean(sym), "1", "l",
+					"", "", "", "markdown", "",
+				}, "\t") .. "\n"
+				emit(sym, "x", xoff, "pydoc", kind, false)
+				extra:write(row)
+				xoff = xoff + #row
+			end
+		end
+	end
 	extra:close()
 	-- 2. the :DocsSymbol list itself
 	local f = assert(io.open(SYMS, "rb"))
@@ -349,6 +397,10 @@ function M._build_index()
 			local label = rest:match("%[([^%]]+)%]") or ""
 			local set, ver = label:match("^(%S+)%s+(%S+)$")
 			set = set or label
+			local fam, fver = set:match("^(gdb%-python)%-(%d[%d.]*)$")
+			if fam then
+				set, ver = fam, fver
+			end
 			-- one version of a provider: the newest (python lists all five)
 			if not (ver and newest[set] and ver ~= newest[set]) then
 				local api = rest:match("%] api/") ~= nil
@@ -372,7 +424,7 @@ function M._build_index()
 	assert(uv.fs_rename(EXTRA .. ".tmp", EXTRA))
 	assert(uv.fs_rename(KEYS .. ".tmp", KEYS))
 	local mf = assert(io.open(META, "w"))
-	mf:write(vim.json.encode({ syms = file_stamp(SYMS), built = os.time(), version = 2 }))
+	mf:write(vim.json.encode({ syms = file_stamp(SYMS), pydoc = M._pydoc_stamp(), built = os.time(), version = 2 }))
 	mf:close()
 end
 
@@ -390,6 +442,7 @@ end
 local function index_fresh()
 	local meta = read_meta()
 	return meta and meta.version == 2 and meta.syms == file_stamp(SYMS) and uv.fs_stat(KEYS) ~= nil
+		and (meta.pydoc or "") == M._pydoc_stamp()
 end
 
 -- (Re)build the key file in a child nvim, in the background.
@@ -433,7 +486,7 @@ local PREF = {
 	cpp = { "cppreference", "qbdi-docs", "lief-docs", "llvm", "clang", "sfml-docs", "capstone", "unicorn", "keystone",
 		"linux", "qemu", "man", "gcc-manual" },
 	python = { "python", "pwntools-docs", "angr-docs", "lief-docs", "drgn-docs", "z3py-api", "qbindiff-docs",
-		"pyelftools", "volatility", "frida-docs", "miasm-docs" },
+		"pyelftools", "volatility", "frida-docs", "miasm-docs", "pydoc", "gdb-python" },
 	rust = { "rust-std", "libafl-api", "aya-api", "aya", "crate-docs", "rust", "rust-books" },
 	sh = { "man", "systemd", "bashguide", "abs", "docker", "ansible-modules" },
 	make = { "makefile-tutorial", "gnu-make", "make", "man" },
@@ -443,7 +496,7 @@ PREF.bash = PREF.sh
 -- Sets that document one language's API, for rows whose kind does not say.
 local FAMILY = {}
 for _, s in ipairs({ "python", "pwntools-docs", "angr-docs", "drgn-docs", "z3py-api", "qbindiff-docs", "pyelftools",
-	"volatility", "miasm-docs", "angr" }) do
+	"volatility", "miasm-docs", "angr", "pydoc", "gdb-python" }) do
 	FAMILY[s] = "python"
 end
 for _, s in ipairs({ "rust-std", "libafl-api", "aya-api", "aya", "crate-docs", "rust", "rust-books", "libafl" }) do
@@ -510,6 +563,7 @@ local HINTS = {
 		{ "#%s*include%s*<keystone/", "keystone" }, { "#%s*include%s*<Uefi", "uefi" }, { "#%s*include%s*<sqlite3%.h>", "sqlite-docs" } },
 	python = { { "^%s*from%s+pwn", "pwntools-docs" }, { "^%s*import%s+pwn", "pwntools-docs" }, { "^%s*import%s+angr", "angr-docs" },
 		{ "^%s*from%s+angr", "angr-docs" }, { "^%s*import%s+lief", "lief-docs" }, { "^%s*from%s+lief", "lief-docs" },
+		{ "^%s*import%s+gdb%f[^%w_]", "gdb-python" }, { "^%s*from%s+gdb[%s.]", "gdb-python" },
 		{ "^%s*import%s+drgn", "drgn-docs" }, { "^%s*from%s+drgn", "drgn-docs" }, { "^%s*from%s+z3", "z3py-api" },
 		{ "^%s*import%s+z3", "z3py-api" }, { "^%s*from%s+elftools", "pyelftools" }, { "^%s*import%s+qbindiff", "qbindiff-docs" } },
 	rust = { { "^%s*use%s+libafl", "libafl-api" }, { "^%s*use%s+aya", "aya-api" } },

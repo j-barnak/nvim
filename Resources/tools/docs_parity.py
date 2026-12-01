@@ -172,8 +172,9 @@ SPECS.update({
                                     "https://www.fuzzingbook.org/html/", r"\.html$")]),
     "valgrind-manual": dict(inventory=[("hop", ["https://valgrind.org/docs/manual/manual.html"],
                                         "https://valgrind.org/docs/manual/", r"\.html$")]),
-    "rust-books": dict(inventory=[("hop", ["https://doc.rust-lang.org/book/", "https://doc.rust-lang.org/nomicon/",
-                                           "https://doc.rust-lang.org/cargo/", "https://rust-lang.github.io/async-book/"],
+    # mdBook >= 0.4.41 keeps the sidebar in toc.js; toc.html is its no-script copy
+    "rust-books": dict(inventory=[("hop", ["https://doc.rust-lang.org/book/toc.html", "https://doc.rust-lang.org/nomicon/toc.html",
+                                           "https://doc.rust-lang.org/cargo/toc.html", "https://rust-lang.github.io/async-book/toc.html"],
                                    ["https://doc.rust-lang.org/book/", "https://doc.rust-lang.org/nomicon/",
                                     "https://doc.rust-lang.org/cargo/", "https://rust-lang.github.io/async-book/"],
                                    r"(\.html|/)$")]),
@@ -234,7 +235,11 @@ CHROME = ["script", "style", "noscript", "template", "button", "a.headerlink",
           "div.navbox", "div#toc", "div.toc", "div#catlinks", "div.printfooter", "table.navbox",
           "div.mw-jump-link", "a.mw-jump-link", "div.sister-wikipedia",
           # cppreference: the collapsible section navbar
-          "div.t-navbar", "div.t-example-live-link"]
+          "div.t-navbar", "div.t-example-live-link",
+          # VuePress line-number gutter
+          "div.line-numbers-wrapper",
+          # kernel.org (alabaster): the translations switcher
+          "div.language-selection"]
 
 
 def log(msg):
@@ -927,7 +932,7 @@ def upstream_inventory(spec, our_urls, max_age):
     # generated listings that are not documents, on every generator
     for u in list(pages):
         b = os.path.basename(urllib.parse.urlsplit(u).path)
-        if re.fullmatch(r"(genindex(-\w+)?|search|py-modindex|modindex|404)\.html", b):
+        if re.fullmatch(r"(genindex(-\w+)?|search|py-modindex|modindex|404|toc|print)\.html", b):
             pages.pop(u)
     return pages, names, kinds
 
@@ -1191,8 +1196,9 @@ def run_common(target, kind, pages, rows, up, names, kinds, inv_err, args, pool,
     return out
 
 
-VERSION = 5
+VERSION = 7
 THRESH = 0.99
+BAG_OK = 0.995
 
 
 def page_defects(r):
@@ -1201,7 +1207,10 @@ def page_defects(r):
         d.append("error")
         return d
     if r.get("coverage", 1) < THRESH:
-        d.append("coverage")
+        # every word is there but some moved (a prefilter put a revision
+        # marker before its text, a table became labelled lists): reordered,
+        # not lost
+        d.append("reordered" if r.get("bag", 0) >= BAG_OK else "coverage")
     if r.get("headings_missing"):
         d.append("headings")
     c = r.get("code", {})
@@ -1238,7 +1247,8 @@ def summarise(out):
                 compared=len(covs), min_coverage=min(covs) if covs else None,
                 mean_coverage=round(sum(covs) / len(covs), 5) if covs else None,
                 words=words, word_coverage=round(1 - lost / words, 5) if words else None,
-                below_99=sum(1 for c in covs if c < THRESH), defects=dict(by), code=dict(code))
+                below_99=sum(1 for p in pages if "coverage" in page_defects(p)),
+                reordered=sum(1 for p in pages if "reordered" in page_defects(p)), defects=dict(by), code=dict(code))
 
 
 # ── site targets ────────────────────────────────────────────────────────────

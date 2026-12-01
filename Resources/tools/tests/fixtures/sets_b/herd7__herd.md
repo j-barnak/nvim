@@ -19,6 +19,7 @@ let com = rf | fr | co
 
 (* Sequential consistency condition *)
 acyclic po | com as sc
+
 ```
 
 The model above illustrates some features of model definitions:

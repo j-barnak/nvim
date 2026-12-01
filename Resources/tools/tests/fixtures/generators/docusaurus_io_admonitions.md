@@ -37,19 +37,19 @@ Some **content** with _Markdown_ `syntax`. Check [this `api`](#).
 ```
 
 > [!NOTE]
-> Some **content** with *Markdown* `syntax`. Check [this `api`](#).
+> Some **content** with *Markdown* `syntax`. Check this `api`.
 
 > [!TIP]
-> Some **content** with *Markdown* `syntax`. Check [this `api`](#).
+> Some **content** with *Markdown* `syntax`. Check this `api`.
 
 > [!NOTE]
-> Some **content** with *Markdown* `syntax`. Check [this `api`](#).
+> Some **content** with *Markdown* `syntax`. Check this `api`.
 
 > [!WARNING]
-> Some **content** with *Markdown* `syntax`. Check [this `api`](#).
+> Some **content** with *Markdown* `syntax`. Check this `api`.
 
 > [!CAUTION]
-> Some **content** with *Markdown* `syntax`. Check [this `api`](#).
+> Some **content** with *Markdown* `syntax`. Check this `api`.
 
 ## Specifying title
 

@@ -192,6 +192,9 @@ and every one is documented at the point it runs:
     rsh        react-syntax-highlighter's inline line-number spans
                (<span class="react-syntax-highlighter-line-number">), welded
                into the <code> gutter (gregorygaines.com)
+    mdlinks    relative links to a sibling page's markdown source ("x.md#y")
+               point at the rendered page ("x.html#y"): Jekyll sites
+               (qemu_blog) that link .md files the server does not have
     precode    a <pre>\n<code class="language-X"> whose whitespace between the
                tags makes pandoc write an indented, unlabelled block instead of
                a fence (andrewkelley.me, mattkeeter.com)
@@ -304,6 +307,7 @@ awk sed regex ebnf bnf abnf pseudocode
 cobol dts fortran modula2 nix objdump pascal vbnet vbscript winbatch zig
 pycon python3 ipython ipython3 pytb py3tb irb rbcon kconfig devicetree qmp hmp
 coq gallina isabelle agda lean idris ql asciidoc smt smt2 smtlib properties justfile
+hcl terraform tf
 """.split())
 
 # A language name that means "no highlighting": Sphinx writes highlight-none
@@ -1719,9 +1723,33 @@ def trim_pre(el):
             if last is first:
                 last = pre.find_all(string=True)[0] if new else None
         if last is not None:
-            new = re.sub(r"(?:\r?\n[ \t]*)+$", "\n", str(last))
+            # (a line of only spaces/tabs at the end is the closing tag's
+            # indentation; an EMPTY last line is the author's blank line,
+            # kept byte-exact, ruling 7: qemu_blog regions "bios\n\n")
+            new = re.sub(r"(?:\r?\n[ \t]*[ \t])+(\r?\n)?$", "\n", str(last))
             if new != str(last) and (new.strip() or len(texts) > 1):
                 last.replace_with(NavigableString(new))
+
+
+_KEEP_BLANK = "\ue031"
+
+
+def keep_trailing_blanks(el):
+    """pandoc ends a code block at its last non-empty line, so a listing whose
+    <pre> ends in an empty line ("bios\n\n": qemu_blog's regions, interrupts
+    and runstate blocks) lost it. Each trailing empty line travels as a
+    private-use marker line the clean pass empties again (ruling 7: code is
+    byte-exact; nothing is added that the page does not have)."""
+    for pre in el.find_all("pre"):
+        texts = [t for t in pre.find_all(string=True) if type(t) is NavigableString]
+        if not texts or not pre.get_text().strip():
+            continue
+        last = texts[-1]
+        m = re.search(r"\n(\n+)$", str(last))
+        if not m or not pre.get_text().rstrip("\n"):
+            continue
+        k = len(m.group(1))
+        last.replace_with(NavigableString(str(last)[:m.start()] + "\n" + (_KEEP_BLANK + "\n") * k))
 
 
 def fence_bare_pre(el, s):
@@ -1750,7 +1778,8 @@ def fence_bare_pre(el, s):
         text = pre.get_text()
         if not text.strip():
             continue
-        new = code_block(text.rstrip("\n") + "\n", "", s)
+        # (trailing empty lines are the author's: kept, ruling 7)
+        new = code_block(text if text.endswith("\n") else text + "\n", "", s)
         if pre.get("id"):
             new["id"] = pre["id"]
         pre.replace_with(new)
@@ -2886,7 +2915,10 @@ def drop_link_titles(el):
     # a link with no target ("<a href="">Cilium Slack</a>", a "#" that goes
     # nowhere): the words stay, the "[x]()" goes
     for a in el.find_all("a", href=True):
-        if not a["href"].strip() and not a.get("id") and not a.get("name"):
+        # (and a bare "#": Sphinx writes a :doc: reference to the page it
+        # sits on as href="#" - 272 on the kernel site, "refer to
+        # [Workqueue](#)" - a link that goes nowhere: the words stay)
+        if a["href"].strip() in ("", "#") and not a.get("id") and not a.get("name"):
             a.unwrap()
 
 
@@ -3071,6 +3103,10 @@ def realign_table(rows):
 
 
 if mode == "clean":
+    # trailing empty lines of a listing (keep_trailing_blanks)
+    if _KEEP_BLANK in raw:
+        raw = re.sub(r"^([ \t>]*)" + _KEEP_BLANK + r"[ \t]*$", lambda m: m.group(1).rstrip(), raw, flags=re.M)
+        raw = raw.replace(_KEEP_BLANK, "")
     # Post-pandoc pass over the markdown. Three jobs, all of which have to know
     # where the code blocks are, so they share one walk:
     #
@@ -7134,6 +7170,15 @@ if mode == "content":
     drop_note_roles(el)
     if opt("anc"):
         mark_anchors(el)
+    if opt("mdlinks"):
+        # mdlinks: a GitHub-Pages/Jekyll site whose posts link the markdown
+        # SOURCE of a sibling page ("exec.md#translation" on qemu_blog):
+        # the .md is not served, the rendered .html is. Opt-in per recipe,
+        # because only the recipe knows the site works this way.
+        for a in el.find_all("a", href=True):
+            h_ = a["href"]
+            if re.match(r"^(?![a-z][a-z0-9+.-]*:|/|#)[^?#]*\.md(#.*)?$", h_, re.I):
+                a["href"] = re.sub(r"\.md(?=#|$)", ".html", h_, count=1, flags=re.I)
     if base:
         # <base href> is what a browser resolves against, not the address
         # bar: collabora.com serves every post with <base href="/">, so each
@@ -7145,6 +7190,7 @@ if mode == "content":
     literal_backticks(el, s)
     protect_backslashes(el)
     flatten_tables(el, s)
+    keep_trailing_blanks(el)
     sys.stdout.write(str(el))
 elif mode == "mediawiki":
     # A rendered MediaWiki page (used for the offline OSDev wiki dump). The

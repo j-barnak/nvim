@@ -75,7 +75,7 @@ PKG = {
     "flex": "flex", "bison": "bison", "bc": "bc", "perl": "perl", "make": "make",
     "gelf.h": "libelf-dev", "openssl": "libssl-dev", "meson": "meson", "ninja": "ninja-build",
     "cmake": "cmake", "pkg-config": "pkgconf", "cc": "gcc", "clang": "clang", "cargo": "cargo",
-    "rustc": "rustc", "python3-venv": "python3-venv", "glib-2.0": "libglib2.0-dev",
+    "rustc": "rustc", "python2": "python2 (not packaged on Ubuntu 26.04)", "python3-venv": "python3-venv", "glib-2.0": "libglib2.0-dev",
     "pixman-1": "libpixman-1-dev", "slirp": "libslirp-dev",
 }
 
@@ -194,22 +194,37 @@ def parse_dry_run(text, cwd):
     that runs a compiler with -c on one C/C++ source."""
     entries = []
     for line in text.splitlines():
-        if " -c" not in line:
+        if not re.search(r"\.(c|cc|cpp|cxx|c\+\+)\b", line):
             continue
         for seg in re.split(r"\s;\s|;\s|\s&&\s|\|\|", line):
             seg = seg.strip()
-            if " -c" not in seg:
-                continue
             try:
                 toks = shlex.split(seg)
             except ValueError:
                 continue
-            if not toks or not COMPILER_RX.match(toks[0]) or "-c" not in toks:
+            if not toks or not COMPILER_RX.match(toks[0]):
                 continue
             srcs = [t for t in toks[1:] if t.endswith(C_EXTS + CXX_EXTS) and not t.startswith("-")]
-            if len(srcs) != 1:
+            if not srcs:
                 continue
-            entries.append({"directory": cwd, "file": srcs[0], "arguments": toks})
+            if len(srcs) == 1 and "-c" in toks:
+                entries.append({"directory": cwd, "file": srcs[0], "arguments": toks})
+                continue
+            # compile-and-link in one go (AFL++: `cc ... src/afl-fuzz*.c -o
+            # afl-fuzz`): one entry per source, compile-only
+            base, skip = [], False
+            for t in toks:
+                if skip:
+                    skip = False
+                    continue
+                if t == "-o":
+                    skip = True
+                    continue
+                if t in srcs or t.startswith(("-l", "-Wl,")) or t.endswith((".o", ".a", ".so")):
+                    continue
+                base.append(t)
+            for src in srcs:
+                entries.append({"directory": cwd, "file": src, "arguments": base + ["-c", src]})
     return entries
 
 
@@ -431,7 +446,10 @@ def detect_kinds(project, tree):
     has = lambda p: os.path.exists(os.path.join(tree, p))
     if has("Kbuild") and has("Kconfig") and has("arch") and has("Makefile"):
         kinds.append("kernel")
-    elif has("qapi") and has("configure") and (has("meson.build") or has("Makefile")) and has("scripts/qapi-gen.py"):
+    elif has("llvm/CMakeLists.txt") and has("clang/CMakeLists.txt"):
+        kinds.append("llvm")
+    elif has("qapi") and has("configure") and (has("meson.build") or has("Makefile")) and (
+            has("scripts/qapi-gen.py") or has("qapi-schema.json") or has("qapi/qapi-schema.json")):
         kinds.append("qemu")
     else:
         ncc = count_ext(tree, C_EXTS + CXX_EXTS, limit=20)
@@ -668,6 +686,13 @@ def prep_qemu(tree, rec, jobs, log):
     rec["missing_tools"] = miss
     if miss:
         return degrade_generic(tree, rec, files, "needs " + ", ".join(PKG.get(m, m) for m in miss))
+    if not os.path.isfile(os.path.join(tree, "meson.build")):
+        # QEMU before 5.2 (qemuafl's base is 2.1): Makefile-only, and its
+        # configure and generators want Python 2, which current systems lack
+        rec["missing_tools"] = [] if which("python2") else ["python2"]
+        return degrade_generic(tree, rec, files, "QEMU %s predates meson; its configure needs Python 2%s" % (
+            open(os.path.join(tree, "VERSION")).read().strip() if os.path.isfile(os.path.join(tree, "VERSION")) else "?",
+            "" if which("python2") else " (not installed)"))
     cdb = os.path.join(build, "compile_commands.json")
     stamp = os.path.join(build, ".src_prepare_args")
     # Widest first: every target with hexagon's idef-parser needs flex+bison;
@@ -779,6 +804,86 @@ def degrade_generic(tree, rec, files, why):
     return "degraded"
 
 
+# llvm-project: configure llvm/ with the main subprojects, then build only
+# the generated sources (tablegen .inc/.h/.def; that compiles the tblgen
+# tools, nothing else).
+LLVM_PROJECTS = "clang;clang-tools-extra;lld;lldb;mlir;polly;bolt"
+
+
+def generated_targets(build):
+    rc, out = run(["ninja", "-C", build, "-t", "targets", "all"], timeout=600)
+    out_t = []
+    for line in out.splitlines():
+        t, _, kind = line.rpartition(": ")
+        if kind.strip() == "CUSTOM_COMMAND" and re.search(r"\.(h|inc|def)$", t) and "/test" not in t:
+            out_t.append(t)
+    return out_t
+
+
+def llvm_args():
+    args = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+            "-DLLVM_ENABLE_PROJECTS=" + LLVM_PROJECTS, "-DLLVM_TARGETS_TO_BUILD=all",
+            "-DLLDB_ENABLE_PYTHON=OFF", "-DLLDB_ENABLE_LUA=OFF", "-DLLDB_INCLUDE_TESTS=OFF",
+            "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_BENCHMARKS=OFF",
+            # no NDEBUG: code inside assert() stays live for clangd
+            "-DLLVM_ENABLE_ASSERTIONS=ON"]
+    if which("clang") and which("clang++"):
+        args += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
+    return args
+
+
+def prep_llvm(tree, rec, jobs, log):
+    files = [f for f in walk_sources(tree, C_EXTS + CXX_EXTS, skip_top={"build", "llvm-test-suite"})
+             if not re.search(r"(^|/)(test|tests|unittests|benchmarks?)(/|$)", os.path.dirname(f))]
+    miss = [t for t in ("cmake", "ninja") if not which(t)]
+    rec["missing_tools"] = miss
+    if miss:
+        return degrade_generic(tree, rec, files, "needs " + ", ".join(miss))
+    build = os.path.join(tree, "build")
+    cdb = os.path.join(build, "compile_commands.json")
+    args = llvm_args()
+    stamp = os.path.join(build, ".src_prepare_args")
+    want = " ".join(args)
+    ready = os.path.isfile(cdb) and os.path.isfile(os.path.join(build, "build.ninja"))
+    have = open(stamp).read() if os.path.isfile(stamp) else None
+    if not (ready and have == want):
+        step("configure", "cmake llvm/ with " + LLVM_PROJECTS)
+        # cmake reconfigures in place and keeps the old cache on failure
+        os.makedirs(build, exist_ok=True)
+        rc, out = run(["cmake", "-S", os.path.join(tree, "llvm"), "-B", build] + args, log=log, timeout=3600)
+        rec["steps"].append({"name": "cmake", "rc": rc})
+        if rc != 0 or not os.path.isfile(cdb):
+            rec["missing_tools"] = sorted(set(re.findall(r"Could NOT find (\w+)", out)))
+            return degrade_generic(tree, rec, files, "cmake failed: " + out.strip()[-300:])
+        with open(stamp, "w") as fh:
+            fh.write(want)
+    step("generated", "ninja: tablegen outputs only")
+    # The umbrella targets of the tablegen'd sources (they build the *-tblgen
+    # tools and run them, nothing more): every per-file .inc output would
+    # also pull in generators that link whole libraries (libclang, MLIR).
+    rc, out = run(["ninja", "-C", build, "-t", "targets", "all"], timeout=600)
+    names = [l.split(": ")[0] for l in out.splitlines()]
+    targets = sorted({t for t in names if "/" not in t and (
+        re.search(r"(CommonTableGen|tablegen-targets)$", t)
+        or t in ("intrinsics_gen", "omp_gen", "acc_gen", "mlir-headers", "mlir-generic-headers",
+                 "clang-resource-headers"))})
+    gen_rc = 0
+    for i in range(0, len(targets), 400):
+        r, _ = run(["ninja", "-C", build, "-k", "0", "-j%d" % jobs] + targets[i:i + 400], log=log, timeout=7200)
+        gen_rc = gen_rc or r
+    rec["steps"].append({"name": "generated", "rc": gen_rc, "targets": len(targets)})
+    entries = json.load(open(cdb))
+    entries += fill_gaps(entries, tree, files)
+    rec["mode"] = "cmake-llvm"
+    rec["configure_args"] = args
+    rec["coverage"] = coverage(tree, files, entries)
+    enabled = tuple(p + "/" for p in ["llvm"] + LLVM_PROJECTS.split(";"))
+    rec["coverage_enabled_projects"] = coverage(tree, [f for f in files if f.startswith(enabled)], entries)
+    step("write", "compile_commands.json (%d entries)" % len(entries))
+    finish_cdb(tree, entries, rec, "clang")
+    return "ok" if gen_rc == 0 else "degraded"
+
+
 def prep_cmake(tree, rec, jobs, log):
     files = generic_files(tree)
     if not which("cmake"):
@@ -839,7 +944,17 @@ def prep_make(tree, rec, jobs, log):
             rec["coverage"] = coverage(tree, files, entries)
             finish_cdb(tree, entries, rec, "clang")
             return "ok"
-    why = "no compiler lines from make -n (unconfigured autotools tree)" if mf else "no Makefile"
+    if not mf:
+        # C/C++ files in a tree without a C build (a Rust or Python project's
+        # helpers): the synthesised database IS the setup, not a fallback.
+        step("synthesize", "compile_flags.txt and a synthesised database (no C build system)")
+        entries = synth_cdb(tree, files)
+        rec["mode"] = "synthesized"
+        rec["note"] = "no C/C++ build system in this tree"
+        rec["coverage"] = coverage(tree, files, entries)
+        finish_cdb(tree, entries, rec, "clang", strip_probe=False)
+        return "ok"
+    why = "no compiler lines from make -n (unconfigured autotools tree)"
     if which("bear"):
         why += "; bear is installed but a real build is not run in source trees"
     return degrade_generic(tree, rec, files, why)
@@ -1027,6 +1142,7 @@ def main(argv):
             and old.get("status") in ("ok", "degraded") and old.get("kinds") == kinds
             # rerun only when a tool that was missing has been installed since
             and not (set(old.get("missing_probe", [])) - set(missing_now))
+            and not ("llvm" in kinds and old.get("results", {}).get("llvm", {}).get("configure_args") != llvm_args())
             # or a QEMU build is narrower than what can be configured now
             and not ("qemu" in kinds and (old.get("results", {}).get("qemu", {}).get("configure_args")
                                           != qemu_candidates()[0]))):
@@ -1053,6 +1169,8 @@ def main(argv):
                 st = prep_kernel(tree, r, a.jobs, log)
             elif k == "qemu":
                 st = prep_qemu(tree, r, a.jobs, log)
+            elif k == "llvm":
+                st = prep_llvm(tree, r, a.jobs, log)
             elif k == "cmake":
                 st = prep_cmake(tree, r, a.jobs, log)
             elif k == "meson":

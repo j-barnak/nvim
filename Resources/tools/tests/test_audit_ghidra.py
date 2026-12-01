@@ -102,8 +102,10 @@ class GhidraDocsViewer(unittest.TestCase):
     def test_d2_code_blocks_fenced_byte_exact(self):
         bad = []
         for key, v in fx("docs_code_blocks.json").items():
-            blocks = [t for _l, t in fences(shown(v["page"]))]
-            if v["code"] not in blocks:
+            # byte-exact, except that whitespace-only lines at the very start/end of a <pre> may go
+            tail = lambda t: re.sub(r"\A([ \t]*\n)+", "", re.sub(r"(\n[ \t]*)+\Z", "", t))
+            blocks = [tail(t) for _l, t in fences(shown(v["page"]))]
+            if tail(v["code"]) not in blocks:
                 bad.append(key)
         self.assertEqual(bad, [], "upstream <pre> not shown as a byte-exact fenced block")
 
@@ -129,6 +131,7 @@ class GhidraDocsViewer(unittest.TestCase):
                 m = re.match(r"^(#{1,6})\s+(.*?)\s*$", ln)
                 if m:
                     t = re.sub(r"\\(.)", r"\1", m.group(2)).replace("`", "")
+                    t = re.sub(r"^\*+(.*?)\*+$", r"\1", t)  # an emphasised heading (<h3><i>..</i>)
                     got.append([len(m.group(1)), " ".join(t.split())])
             with self.subTest(page=page):
                 missing = [h for h in heads if h not in got]
@@ -208,6 +211,22 @@ class GhidraApi(unittest.TestCase):
                 ws = lambda t: re.sub(r"(?m)[ \t]+$", "", t).strip("\n")
                 codes = [ws(t) for _l, t in fences(md.split("\n"))]
                 self.assertEqual([p[:60] for p in v["pre"] if p.strip() and ws(p) not in codes], [])
+
+    def test_d13_delinked_member_summary_has_no_merged_backticks(self):
+        # Member summary rows are [`name`](#anchor)`(params)`; after the viewer drops the
+        # link the two code spans touch (`name``(...)`) and markdown shows stray backticks.
+        pages = ["ghidra/app/util/headless/AnalyzeHeadless.md", "ghidra/app/script/GhidraScript.md"]
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["nvim", "--headless", "-l", os.path.join(FX, "shown.lua"), td]
+                           + [os.path.join(API, p) for p in pages], check=True, timeout=600,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for i, p in enumerate(pages, 1):
+                lines = open(os.path.join(td, "%d.md" % i), encoding="utf-8").read().split("\n")
+                # the buffer shows each link as its text (the viewer's delink step)
+                lines = [re.sub(r"\[((?:`[^`]*`|[^\]])*)\]\([^()\s]*(?:\([^()]*\)[^()\s]*)*\)", r"\1", l) for l in lines]
+                bad = [l[:100] for l in lines if re.search(r"[\w>\]]``\(", l)]
+                with self.subTest(page=p):
+                    self.assertEqual(bad[:5], [])
 
 
 if __name__ == "__main__":

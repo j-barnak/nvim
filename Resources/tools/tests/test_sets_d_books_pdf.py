@@ -111,8 +111,11 @@ def chk_running_heads(path, text):
     seen = {}
     for n, ln in prose(text):
         s = ln.strip()
+        # (emphasis does not make a label a running head: the seL4 manual's
+        # repeated "*Description:* See Section 2.2" is a field label)
+        e = re.sub(r"(?<!\\)\*+", "", s)
         if 5 <= len(s) <= 80 and not re.match(r"^(#|[-*+] |\d+\. |\||>|\[\^|!\[|\*Figure)", s) \
-                and not re.match(r"^[\W\d]+$", s) and not re.search(r"[.:;]$|^\w[\w ]{0,20}: ", s):
+                and not re.match(r"^[\W\d]+$", s) and not re.search(r"[.:;]$|^\w[\w ]{0,20}: ", e):
             seen.setdefault(s, []).append(n)
     return [(v[0], "%dx %r" % (len(v), k)) for k, v in seen.items() if len(v) >= 3]
 

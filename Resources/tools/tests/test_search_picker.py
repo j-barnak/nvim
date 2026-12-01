@@ -41,6 +41,17 @@ FROZEN = os.path.join(CONFIG, "Resources", "docs")
 TIMINGS = []
 
 
+
+def _rank_list_rows(rows, query):
+    """docs_grep_fmt.rank_rows_auto: the list pickers' ranking (None for
+    menus and other lists, which fzf ranks)."""
+    import importlib
+    import sys as _sys
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if tools not in _sys.path:
+        _sys.path.insert(0, tools)
+    return importlib.import_module("docs_grep_fmt").rank_rows_auto(list(rows), query)
+
 def nvim_lua(code, timeout=120):
     """Run Lua in a headless nvim with docs.lua loaded; return stdout."""
     with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as fh:
@@ -62,7 +73,9 @@ def strip_ansi(s):
 QUERIES = ["qmp", "qemu_plugin_install", "--enable-kvm", "-device", "kmalloc(", "*args", "list[int]",
            "os.path.join(", "lag compensation", "vector<int>", "a\\b", "it's \u201cquoted\u201d", "x \u2014 y",
            "wait...", "50%", "a|b", "{x}", "$HOME", "^x=y+z&", "foo:bar;baz@q?", "C++", "a.b.c",
-           "local-dynamic", "machinestate", "\u00fcber stra\u00dfe", "x" * 300]
+           "local-dynamic", "machinestate", "\u00fcber stra\u00dfe", "x" * 300,
+           "__NASM_VER__", "__?NASM_VER?__", "__init__", "a__b", "x__", "___x", "?__", "__?",
+           "work queue", "page cache", "work  queue", "a b", "x2 y", "ELF.got", "os.path.join(", "a.b", ".x", "x."]
 
 
 class PatternParity(unittest.TestCase):
@@ -398,8 +411,8 @@ class Pipeline(unittest.TestCase):
 
     def test_not_downloaded_message(self):
         out = nvim_lua("vim.notify = function(m) io.stdout:write(m) end\nd._unknown_set('libdrgn')")
-        if "not downloaded" not in out:
-            self.assertIn("no doc set", out)
+        # (not downloaded; or on disk with no pages: "source only"; or unknown)
+        self.assertTrue("not downloaded" in out or "source only" in out or "no doc set" in out, out)
 
     def test_symbol_lists_are_exact(self):
         out = nvim_lua("io.stdout:write(vim.json.encode(d._list_fzf_opts({'a'}, d._SYMBOL_FZF)))")
@@ -464,7 +477,9 @@ class Pipeline(unittest.TestCase):
         if os.path.exists(os.path.join(DATA, ".flyidx", "pydoc.txt")):
             self.assertEqual(r["py"], ["fly:pydoc"])
             rows, _ = pipeline_rows("asyncio", 'd._set_scope("pydoc")')
-            self.assertTrue(rows and rows[0].startswith("[pydoc] asyncio"), rows[:3])
+            # ("[pydoc] asyncio ..." or, with its version, "[pydoc] pydoc asyncio (Python 3.14) ...")
+            self.assertTrue(rows and rows[0].startswith("[pydoc]") and " asyncio " in rows[0] + " "
+                            and "tqdm" not in rows[0], rows[:3])
         if os.path.exists(os.path.join(DATA, ".flyidx", "crate-serde.txt")):
             self.assertEqual(r["serde"][0], "fly:crate-serde")  # (and the serde guide, when frozen)
 
@@ -545,7 +560,8 @@ class Triage(unittest.TestCase):
     def capture(self, call, timeout=300):
         """The rows and fzf options a docs picker is opened with (fzf-lua's
         fzf_exec replaced; a shell command is run for its rows)."""
-        out = nvim_lua("local fz = require('fzf-lua')\nlocal got = {}\n"
+        out = nvim_lua("vim.opt.rtp:prepend(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "local fz = require('fzf-lua')\nlocal got = {}\n"
                        "fz.fzf_exec = function(e, o) got.e, got.o = e, o end\n"
                        "pcall(%s)\n"
                        "if type(got.e) == 'string' then got.e = vim.fn.systemlist({ 'sh', '-c', got.e }) end\n"
@@ -556,6 +572,11 @@ class Triage(unittest.TestCase):
 
     @staticmethod
     def fzf_filter(rows, q, opts):
+        # :DocsSymbol <set> / :DocsFile rows are ranked by the picker's own rule
+        # (docs_grep_fmt.rank_list, the live picker's ranking), not by fzf
+        ranked = _rank_list_rows(rows, q)
+        if ranked is not None:
+            return ranked
         args = ["fzf", "--filter", q]
         for k, v in opts.items():
             if k not in ("--header", "--header-lines", "--prompt", "--preview", "--bind"):
@@ -608,16 +629,18 @@ class Triage(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_6_alias_pages_are_rows_of_their_own(self):
-        """:DocsFile clone3 lists "clone3(2) -> clone(2)" (it opens clone.2)."""
+        """:DocsFile clone3 lists "clone3(2) -> clone(2)", and the row opens clone.2."""
         if not have_set(DATA, "man", "index.tsv"):
             self.skipTest("no pre-rendered man pages")
         out = nvim_lua("for _, x in ipairs(d._file_entries(nil)) do\n"
-                       "  if x:find('^clone3%(') or x:find('^ls%(1%)') then io.stdout:write(x:gsub('\\27%[[%d;]*m', ''), '\\n') end\n"
+                       "  if x:find('^clone3%(') then io.stdout:write((x:gsub('\\27%[[%d;]*m', '')), '\\n') end\n"
                        "end", timeout=600)
-        rows = [l for l in out.splitlines() if l.startswith(("clone3(", "ls(1)"))]
-        clone3 = [r for r in rows if r.startswith("clone3(2) \u2192 clone(2)")]
-        self.assertTrue(clone3, rows)
-        self.assertIn("/man2/clone.2.txt", clone3[0].split("\t")[2])
+        self.assertIn("clone3(2) \u2192 clone(2)", out)
+        cache = os.path.expanduser("~/.cache/nvim/docs-files/all-docs.tsv")
+        with open(cache, encoding="utf-8", errors="replace") as fh:
+            rows = [l.split("\t") for l in fh if l.startswith("clone3(2) \u2192")]
+        self.assertTrue(rows)
+        self.assertTrue(rows[0][2].endswith("/man2/clone.2.txt"), rows[0][:4])
 
     def test_7_staging_dirs_are_never_listed_or_searched(self):
         """A download in progress (*.new, *.tmp, .stage*) is not a doc set."""
@@ -631,6 +654,428 @@ class Triage(unittest.TestCase):
         self.assertEqual([], r["bad"][:5])
         for g in ("!**/*.new/**", "!**/*.tmp/**", "!**/.stage*/**"):
             self.assertIn(g, r["cmd"])
+
+
+    def test_nasm_macro_alias_spelling(self):
+        """NASM's standard macros are written __?NASM_VER?__ and also answer to
+        __NASM_VER__ (never written so): either spelling finds them, in
+        :DocsGrep, the scoped :DocsSymbol list and the global symbol search."""
+        if not have_set(FROZEN, "nasm-docs"):
+            self.skipTest("no nasm-docs")
+        for q in ("__NASM_VER__", "__?NASM_VER?__"):
+            rows, _ = pipeline_rows(q, 'd._set_scope("nasm")')
+            self.assertTrue(rows and "__?NASM_VER?__" in rows[0], (q, rows[:3]))
+        rows, opts = self.capture("d.symbols, 'nasm'")
+        got = self.fzf_filter(rows, "__NASM_VERSION_ID__", opts)
+        self.assertTrue(got and got[0].startswith("__?NASM_VERSION_ID?__"), got[:3])
+        out = nvim_lua("io.stdout:write(d._symbols_ctx())")
+        ctx = out.strip().splitlines()[-1]
+        for q in ("__NASM_VERSION_ID__", "__?NASM_VERSION_ID?__"):
+            r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "docs_grep_fmt.py"), "symbols", ctx, q],
+                               capture_output=True, text=True, timeout=120)
+            names = [strip_ansi(l.split("\t")[0]) for l in r.stdout.splitlines()
+                     if l.count("\t") >= 8 and l.split("\t")[1] in "fwrmyuz"]
+            self.assertTrue(names and names[0].startswith("__?NASM_VERSION_ID?__"), (q, names[:3]))
+        # (and a plain __init__ is still matched as typed)
+        self.assertTrue(fmt.Query("__init__", False).full("__init__"))
+
+
+    def test_4_global_symbols_case_exact_first(self):
+        """:DocsSymbol (all) Mutator: the trait named so first; mutator: a
+        name whose last component is exactly "mutator"."""
+        if not have_set(FROZEN, "libafl-api") and not have_set(DATA, "libafl"):
+            self.skipTest("no libafl")
+        out = nvim_lua("io.stdout:write(d._symbols_ctx())")
+        ctx = out.strip().splitlines()[-1]
+        for q, last in (("Mutator", "::Mutator"), ("mutator", "::mutator")):
+            r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "docs_grep_fmt.py"), "symbols", ctx, q],
+                               capture_output=True, text=True, timeout=120)
+            names = [strip_ansi(l.split("\t")[0]).split("  (")[0] for l in r.stdout.splitlines()
+                     if l.count("\t") >= 8 and l.split("\t")[1] in "fwrmyuz"]
+            self.assertTrue(names and names[0].endswith(last), (q, names[:3]))
+
+    def test_3_sentence_is_prose_and_api_declarations_in_between(self):
+        """A wrapped sentence that starts with a code span is prose, not a
+        definition term. A generated API entry with a body or a doc comment
+        (struct MachineState) leads; a function's bare prototype comes after
+        the hand-written headings, before mentions; an enumerator's or a
+        macro's bare listing after the sentences that mention it."""
+        q = fmt.Query("vmlinux.h", False)
+        self.assertGreaterEqual(fmt.classify(q, "``vmlinux.h`` in your BPF program eliminates dependency", "x")[0], 3)
+        self.assertEqual(fmt.classify(q, "``vmlinux.h``", "x")[0], 2)
+        self.assertEqual(fmt.classify(q, "- `vmlinux.h`: all kernel types", "x")[0], 2)
+        if have_set(DATA, "qemu"):
+            rows, _ = pipeline_rows("monitor_printf", 'd._set_scope("qemu")')
+            api = next((i for i, r in enumerate(rows) if "API index" in r), None)
+            style = next((i for i, r in enumerate(rows) if "QEMU Coding Style" in r), None)
+            howto = next((i for i, r in enumerate(rows) if "How to write monitor commands" in r), None)
+            if None not in (api, style, howto):
+                # (a function's prototype leads; then the how-to that uses it
+                # three times, then the one sentence that names it)
+                self.assertLess(api, howto, rows[:4])
+                self.assertLess(howto, style, rows[:4])
+            rows, _ = pipeline_rows("SCX_DSQ_GLOBAL", 'd._set_scope("linux")') if have_set(DATA, "linux", "v7.2", "api") else ([], "")
+            if rows:
+                self.assertNotIn("API index", rows[0])  # an enumerator's bare listing after the docs' sentence
+            rows, _ = pipeline_rows("MachineState", 'd._set_scope("qemu")')
+            self.assertIn("API index", rows[0])
+
+    def test_family_of_names_is_one_row(self):
+        """hw_compat begins 40 names of boards.h: one row for them, after the
+        page that explains the hw_compat_X_Y arrays."""
+        if not have_set(DATA, "qemu"):
+            self.skipTest("no qemu")
+        rows, _ = pipeline_rows("hw_compat", 'd._set_scope("qemu")')
+        self.assertIn("Backwards compatibility", rows[0])
+        fam = [r for r in rows if "API index" in r and "boards.h" in r]
+        self.assertEqual(1, len(fam), fam[:3])
+        self.assertIn("more names)", fam[0])
+
+    def test_s6_source_api_plugin_header_first(self):
+        """QEMU's Source API menu, "plugin": the public qemu-plugin.h before the
+        internal plugin.h / plugin-gen.h."""
+        import glob
+        vers = sorted(glob.glob(os.path.join(DATA, "qemu", "v*", "api", "index.tsv")))
+        if not vers:
+            self.skipTest("no qemu Source API")
+        ver = os.path.basename(os.path.dirname(os.path.dirname(vers[-1])))
+        rows, opts = self.capture("d._source_api, 'qemu', %s" % json.dumps(ver))
+        got = self.fzf_filter(rows, "plugin", opts)
+        self.assertTrue(got and "qemu-plugin.h" in got[0].split("\t")[1].split(" \u00b7 ")[0], [g[:80] for g in got[:3]])
+
+    def test_sr2_docsfile_arm_virt(self):
+        """:DocsFile qemu, "arm virt": the Arm 'virt' board page before AMD
+        Versal Virt (a title opening with a quoted name starts its row with it)."""
+        if not have_set(DATA, "qemu"):
+            self.skipTest("no qemu")
+        out = nvim_lua("local e = d._file_entries(d._set_scope('qemu'))\n"
+                       "io.stdout:write(vim.json.encode({ e = e, o = d._list_fzf_opts(e, {}) }))", timeout=600)
+        r = json.loads(out[out.index("{"):])
+        got = self.fzf_filter([strip_ansi(x) for x in r["e"]], "arm virt", r["o"])
+        self.assertTrue(got and "system/arm/virt.md" in got[0], got[:3])
+
+
+KERNEL_CASES = [  # (query, what one of the first 3 rows must contain, what must not lead)
+    ("kmalloc", ["Memory Management APIs  kmalloc", "### kmalloc()", "void *kmalloc("], None),
+    ("copy_to_user", ["### copy_to_user()", "#define copy_to_user(", "uaccess.h  copy_to_user"], "copy_to_user_"),
+    ("module_param", ["moduleparam.h  module_param"], "List of maintainers"),
+    ("platform_driver", ["struct platform_driver {", "platform_device.h  platform_driver  ("], "kunit_platform_driver"),
+    ("work queue", ["Workqueue:1"], None),
+    ("of_match_table", ["Device drivers infrastructure", "DeviceTree Kernel API"], None),
+]
+
+
+@unittest.skipUnless(os.path.isdir(os.path.join(DATA, "linux", "v7.2", "site")), "linux v7.2 not downloaded")
+class KernelGrep(unittest.TestCase):
+    """:DocsGrep linux, the owner's queries: the exact name's documentation
+    within the first three rows, never a longer name, a table of
+    maintainers or a mention first."""
+
+    def test_ranked(self):
+        bad = []
+        for q, want, never_first in KERNEL_CASES:
+            rows, _ = pipeline_rows(q, 'd._set_scope("linux")')
+            top = rows[:3]
+            if not any(w in r for r in top for w in want):
+                bad.append((q, top))
+            if never_first and rows and never_first in rows[0]:
+                bad.append((q, "first: " + rows[0][:100]))
+        self.assertEqual([], bad)
+
+    def test_exact_index_row_streams_first(self):
+        """A scope without man pages shows its index's exact row before
+        ripgrep has read the pages (pass 1 output comes first)."""
+        out = nvim_lua("local c = d._grep_pipeline('kmalloc', d._set_scope('linux'), nil)\nio.stdout:write(c)")
+        cmd = out.strip().splitlines()[-1]
+        p = subprocess.Popen(["sh", "-c", cmd], stdout=subprocess.PIPE, text=True)
+        first = [p.stdout.readline() for _ in range(2)]
+        p.kill()
+        p.wait()
+        self.assertTrue(any("kmalloc" in strip_ansi(l) and "API index" in strip_ansi(l) for l in first), first)
+
+    @unittest.skipIf(os.environ.get("DOCS_NO_SPEED"), "DOCS_NO_SPEED set")
+    def test_scoped_speed(self):
+        """First rows of a scoped linux search within 150 ms on an idle machine
+        (skipped when the load average is above the number of CPUs)."""
+        if os.getloadavg()[0] > (os.cpu_count() or 1):
+            self.skipTest("machine busy (load %.0f)" % os.getloadavg()[0])
+        out = nvim_lua("local c = d._grep_pipeline('kmalloc', d._set_scope('linux'), nil)\nio.stdout:write(c)")
+        cmd = out.strip().splitlines()[-1]
+        best = 99.0
+        for _ in range(3):
+            t0 = time.monotonic()
+            p = subprocess.Popen(["sh", "-c", cmd], stdout=subprocess.PIPE, text=True)
+            p.stdout.readline()
+            p.stdout.readline()
+            best = min(best, time.monotonic() - t0)
+            p.kill()
+            p.wait()
+        TIMINGS.append(("DocsGrep linux 'kmalloc' first rows (pipeline)", best))
+        self.assertLess(best, 0.150)
+
+
+class FuzzingSim(unittest.TestCase):
+    """The fuzzing simulation's findings (scratchpad/reports/tasksim_fuzzing.md)."""
+
+    @staticmethod
+    def file_rows(set_):
+        out = nvim_lua("local e = d._file_entries(d._set_scope(%s))\n"
+                       "io.stdout:write(vim.json.encode({ e = e, o = d._list_fzf_opts(e, {}) }))" % json.dumps(set_), timeout=600)
+        r = json.loads(out[out.index("{"):])
+        return [strip_ansi(x) for x in r["e"]], r["o"]
+
+    def test_1_docsfile_readme_by_directory_and_docs_first(self):
+        if not have_set(DATA, "aflpp"):
+            self.skipTest("no aflpp")
+        rows, opts = self.file_rows("aflpp")
+        for q, want in (("qemu_mode", "qemu_mode/README.md"), ("frida", "frida_mode/README.md"),
+                        ("unicorn", "unicorn_mode/README.md"), ("grammar_mutator", "grammar_mutator/README.md")):
+            got = Triage.fzf_filter(rows, q, opts)
+            self.assertTrue(got and got[0].startswith(want), (q, got[:3]))
+        self.assertTrue(any(r.startswith("\u00b7 QEMUAFL_VERSION") for r in rows))  # marked: no document
+        out = nvim_lua("io.stdout:write(vim.json.encode({ d._non_doc_file('LICENSE', 'x/LICENSE'), d._non_doc_file('README', 'x/README'),"
+                       " d._non_doc_file('frida.map', 'x/frida.map'), d._non_doc_file('intro.rst', 'x/intro.rst') }))")
+        self.assertEqual(json.loads(out[out.index("["):]), [True, False, True, False])
+
+    def test_2_symbols_exact_item_before_shallower_paths(self):
+        if not have_set(FROZEN, "libafl-api"):
+            self.skipTest("no libafl-api")
+        rows, opts = Triage().capture("d.symbols, 'libafl'")
+        self.assertEqual(opts.get("--tiebreak"), "index")
+        for q, want in (("BytesInput", "libafl::inputs::bytes::BytesInput"), ("Stage", "libafl::stages::Stage")):
+            got = Triage.fzf_filter(rows, q, opts)
+            self.assertTrue(got and got[0].split("\t")[0] == want, (q, [g.split("\t")[0] for g in got[:3]]))
+
+    def test_4_api_list_before_changelog_and_mentions(self):
+        if not have_set(DATA, "aflpp"):
+            self.skipTest("no aflpp")
+        for q in ("afl_custom_fuzz", "afl_custom_post_process", "afl_custom_queue_get"):
+            rows, _ = pipeline_rows(q, 'd._set_scope("aflpp")')
+            self.assertTrue(rows and "docs/custom_mutators.md" in rows[0], (q, rows[:2]))
+        self.assertTrue(fmt.CHANGELOG_RE.search("Changelog.md") and not fmt.CHANGELOG_RE.search("changelog_parser.md"))
+        q = fmt.Query("afl_custom_fuzz", False)
+        self.assertGreaterEqual(fmt.classify(q, "afl_custom_fuzz() creates additional mutations", "x")[0], 3)
+
+    def test_5_book_heading_before_api_members_for_a_word(self):
+        if not have_set(DATA, "libafl"):
+            self.skipTest("no libafl")
+        rows, _ = pipeline_rows("objective", 'd._set_scope("libafl")')
+        self.assertTrue(rows and "## Objectives" in rows[0], rows[:3])
+
+    def test_6_no_match_for_a_code_name_names_explore_source(self):
+        ctx = {"label": "aflpp v5.03c", "scoped": True}
+        line = fmt.none_line(ctx, "AFL_NYX_HANDLE_INVALID_WRITE")
+        self.assertIn(":Docs aflpp > Explore source", line)
+        self.assertIn("ctrl-s", line)
+        self.assertNotIn("Explore source", fmt.none_line(ctx, "lag compensation"))
+
+    def test_7_source_only_entry_says_so(self):
+        if not os.path.isdir(os.path.join(DATA, "qemuafl")):
+            self.skipTest("no qemuafl checkout")
+        out = nvim_lua("vim.notify = function(m) io.stdout:write(m) end\nd._unknown_set('qemuafl')")
+        self.assertIn("source only", out)
+        self.assertNotIn("not downloaded", out)
+
+    def test_8_root_menu_fuzz(self):
+        rows, opts = Triage().capture("d.open")
+        got = Triage.fzf_filter(rows, "fuzz", opts)[:10]
+        for want in ("AFL++", "LibAFL", "syzkaller", "AFL++ / Nyx companion", "kAFL", "Nyx", "Books"):
+            self.assertTrue(any(g.startswith(want) for g in got), (want, got))
+
+    def test_9_prompt_counter_and_preview(self):
+        out = nvim_lua("local o = d._fit_prompt({ prompt = 'Docs files (libafl 0.16.1 + libafl-api, +source)> ',"
+                       " fzf_opts = { ['--with-nth'] = '1' } })\n"
+                       "io.stdout:write(vim.json.encode({ p = o.prompt, o = o.fzf_opts, w = d._docs_winopts.preview.wrap }))")
+        r = json.loads(out[out.index("{"):])
+        self.assertLessEqual(len(r["p"]), 33)
+        self.assertEqual(r["o"]["--info"], "inline-right")
+        self.assertTrue(r["o"]["--no-hscroll"])
+        self.assertIs(r["w"], False)
+
+    def test_3_scoped_search_reads_only_the_scope_pages(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            wc = os.path.join(tmp, "frozen", ".webcache")
+            os.makedirs(wc)
+            for sha in ("a" * 64, "b" * 64):
+                open(os.path.join(wc, sha + ".txt"), "w").close()
+            with open(os.path.join(tmp, "shas.txt"), "w") as fh:
+                fh.write("a" * 64 + "\n")
+            ctx = json.load(open(write_ctx(tmp, scope_shas=os.path.join(tmp, "shas.txt"))))
+            lib = fmt.Lib(ctx)
+            got = fmt.expand_webcache(lib, [wc, "/x/site"])
+            self.assertEqual(got, ["/x/site", os.path.join(wc, "a" * 64 + ".txt")])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class ListRanking(unittest.TestCase):
+    """:DocsSymbol <set> and :DocsFile rank in docs_grep_fmt.rank_list (the
+    live picker's command and the tests' helper): the name typed first."""
+
+    @staticmethod
+    def sym(name, rest="  (x:y)  [s] p"):
+        return "%s\t%s\tf\t/p\t1\t1\t\t\t\t1" % (name, rest)
+
+    @staticmethod
+    def file(disp, path="/p/x.md"):
+        return "%s\tf\t%s\t1\t1\t\t\t\t0\tl" % (disp, path)
+
+    def names(self, rows, q, kind):
+        return [r.split("\t")[0] for r in fmt.rank_list(rows, q, kind)]
+
+    def test_exact_full_name_before_aliases_and_longer_names(self):
+        rows = [self.sym("docker build", "  (docker:command)  [docker] docker buildx build"),
+                self.sym("docker buildx b", "  (docker:command)  [docker] docker buildx build"),
+                self.sym("docker buildx build")]
+        self.assertEqual(self.names(rows, "docker buildx build", "sym")[0], "docker buildx build")
+
+    def test_last_component_before_shallower_paths(self):
+        rows = [self.sym("libafl::inputs::BytesInputConverter"), self.sym("libafl::inputs::BytesInputConverter::new"),
+                self.sym("tuple_list_ex"), self.sym("libafl::inputs::bytes::BytesInput"),
+                self.sym("libafl_bolts::bolts_prelude::tuple_list!")]
+        self.assertEqual(self.names(rows, "BytesInput", "sym")[0], "libafl::inputs::bytes::BytesInput")
+        self.assertEqual(self.names(rows, "tuple_list", "sym")[0], "libafl_bolts::bolts_prelude::tuple_list!")
+
+    def test_case_typed_first(self):
+        rows = [self.sym("libafl::mutators::Mutator"), self.sym("libafl::grammartec::mutator")]
+        self.assertEqual(self.names(rows, "mutator", "sym")[0], "libafl::grammartec::mutator")
+        self.assertEqual(self.names(rows, "Mutator", "sym")[0], "libafl::mutators::Mutator")
+
+    def test_files_title_stem_man_and_web_paths(self):
+        rows = [self.file("docker compose exec  [docker]  (/reference/cli/docker/compose/exec/)"),
+                self.file("docker container exec  [docker]  (/reference/cli/docker/exec/)"),
+                self.file("\u00b7 bash.dict  [aflpp v5.03c] dictionaries/bash.dict", "/a/bash.dict"),
+                self.file("Bash FAQ  [bashguide]", "/b/faq.md"),
+                self.file("bash(1) \u2014 GNU Bourne-Again SHell  [man system] bash.1", "/m/man1/bash.1.txt")]
+        self.assertTrue(self.names(rows, "docker exec", "file")[0].startswith("docker container exec"))
+        self.assertTrue(self.names(rows, "bash", "file")[0].startswith("bash(1)"))
+        self.assertIsNone(fmt.rank_rows_auto(["Books", "AFL++"], "afl"))  # a menu: fzf ranks it
+
+    def test_live_command_and_entry_point(self):
+        """d._ranked_rows(kind, set, query) - the picker's own path - for the
+        sets on disk."""
+        if not have_set(DATA, "cmake"):
+            self.skipTest("no cmake")
+        out = nvim_lua("vim.opt.rtp:append(vim.fn.stdpath('data') .. '/lazy/fzf-lua')\n"
+                       "io.stdout:write(vim.json.encode({ s = d._ranked_rows('sym', 'cmake', 'CMAKE_BUILD_TYPE'),"
+                       " f = d._ranked_rows('file', 'qemu', 'monitor') }))", timeout=600)
+        r = json.loads(out[out.index("{"):])
+        self.assertIn("(cmake:variable)", r["s"][0])
+        if r["f"]:
+            self.assertTrue(r["f"][0].startswith("QEMU Monitor"), r["f"][:2])
+
+
+class AuditFixes(unittest.TestCase):
+    """CMake, Docker, pydoc and viewer audits (2026-11-30)."""
+
+    def test_link_destination_with_parentheses(self):
+        t = ("- `void` [`launch`](#launch(ghidra.GhidraApplicationLayout,java.lang.String%5B%5D))"
+             "`(GhidraApplicationLayout layout, String[] args)` \u2014 The entry point of 'analyzeHeadless.bat'.")
+        self.assertEqual(fmt.clean(t), "- void launch(GhidraApplicationLayout layout, String[] args) \u2014 "
+                         "The entry point of 'analyzeHeadless.bat'.")
+        self.assertEqual(fmt.clean('see [x](a.md "title") now'), "see x now")
+
+    def test_d6_cmake_variable_before_envvar(self):
+        if not have_set(DATA, "cmake"):
+            self.skipTest("no cmake")
+        for q in ("CMAKE_BUILD_TYPE", "CMAKE_EXPORT_COMPILE_COMMANDS"):
+            rows, _ = pipeline_rows(q, 'd._set_scope("cmake")')
+            self.assertIn("(cmake:variable", rows[0], (q, rows[:2]))
+        rows, opts = Triage().capture("d.symbols, 'cmake'")
+        got = Triage.fzf_filter(rows, "CMAKE_BUILD_TYPE", opts)
+        self.assertIn("(cmake:variable)", got[0])
+
+    def test_d7_page_about_a_file(self):
+        if not have_set(DATA, "cmake"):
+            self.skipTest("no cmake")
+        rows, _ = pipeline_rows("CMakePresets.json", 'd._set_scope("cmake")')
+        self.assertTrue(any("cmake-presets(7)" in r for r in rows[:3]), rows[:3])
+
+    def test_dotted_name_matches_other_separators(self):
+        q = fmt.Query("ELF.got", False)
+        self.assertTrue(q.contains("see ELF::got for the table"))
+        self.assertTrue(q.contains("ELF.got"))
+        self.assertFalse(q.contains("ELFxgot"))
+
+    def test_words_anywhere_on_a_line_after_phrases(self):
+        if not have_set(FROZEN, "angr-docs"):
+            self.skipTest("no angr-docs")
+        rows, _ = pipeline_rows("explore find avoid", 'd._set_scope("angr")')
+        self.assertTrue(rows and "explore" in rows[0].lower(), rows[:2])
+
+    def test_d13_background_warm_up(self):
+        out = nvim_lua("io.stdout:write(type(d._warm))")
+        self.assertIn("function", out)
+
+
+class RankRules(unittest.TestCase):
+    """The 2026-11-30 round-3 ranking rules, on small made-up pages."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.site = os.path.join(self.tmp, "data", "proj", "v2", "site")
+        os.makedirs(self.site)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def page(self, name, text):
+        p = os.path.join(self.site, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write(text)
+        return p
+
+    def rows(self, query, files):
+        pat, ml = fmt.literal_pattern(query)
+        args = ["rg", "--line-number", "--column", "--no-heading", "--with-filename", "--field-match-separator", SEP,
+                fmt.case_flag(query)] + (["--multiline"] if ml else []) + ["-e", pat, "--"] + files
+        out = subprocess.run(args, capture_output=True, text=True).stdout
+        return [strip_ansi(r[0]) for r in rank_rows(self.tmp, query, [ln.split(SEP, 3) for ln in out.splitlines()])]
+
+    def test_code_span_line_is_no_fence(self):
+        """"```x``` instead of ..." opening a line is a code span: the real
+        fence after it still opens a block, so "# comment" in it is no heading."""
+        a = self.page("a.md", "# A\n\n```x``` instead of y.\n\n```Python\n# enable USDT probe\nu = USDT(pid)\n```\n")
+        b = self.page("b.md", "# B\n\n### 6. USDT probes\n\ntext\n")
+        got = self.rows("USDT", [a, b])
+        self.assertIn("USDT probes", got[0])
+
+    def test_translation_after_main_docs(self):
+        a = self.page("tutorial_chinese.md", "# T\n\n- args.filename\u7528\u6765\n")
+        b = self.page("tutorial.md", "# T\n\nsee args.filename for the name.\n")
+        got = self.rows("args.filename", [a, b])
+        self.assertIn("tutorial.md", got[0])
+
+    def test_trailing_paren_finds_the_reference_entry(self):
+        a = self.page("lang.md", "# Lang\n\nside_effects({ printf(\"hi\") })\n")
+        b = self.page("stdlib.md", "# Stdlib\n\n### printf\n\nPrints.\n")
+        got = self.rows("printf(", [a, b])
+        self.assertIn("### printf", got[0])
+
+    def test_page_named_for_it_after_a_prefix(self):
+        a = self.page("invocation.md", "# Invocation\n\n### -icount [shift=N]\n")
+        b = self.page("tcg-icount.md", "# TCG Instruction Counting\n\nicount is the mode.\n")
+        got = self.rows("icount", [a, b])
+        self.assertIn("tcg-icount", got[0])
+
+    def test_entry_that_points_elsewhere_and_best_line(self):
+        """A list entry that only sends the reader to another page ranks after
+        that page, and a page's row shows its best line, not its first."""
+        a = self.page("ftrace.md", "# ftrace\n\n> uprobe_events:\n>\n> > Add probes. See [Uprobe-tracer](uprobetracer.md)\n")
+        b = self.page("uprobetracer.md", "# Uprobe-tracer\n\nBuild with CONFIG_UPROBE_EVENTS=y.\n\n"
+                      "Add probe points via /sys/kernel/tracing/uprobe_events and enable them.\n"
+                      "Write to uprobe_events again.\n")
+        got = self.rows("uprobe_events", [a, b])
+        self.assertIn("uprobetracer", got[0])
+        self.assertIn("probe points via", got[0])
+
+    def test_parameter_in_a_signature_is_a_use(self):
+        a = self.page("qom.md", "# QOM\n\n## bool qdev_realize(DeviceState *dev, Error **errp)\n")
+        b = self.page("errors.md", "# Errors\n\n## Error **errp\n\nThe convention.\n")
+        got = self.rows("Error **errp", [a, b])
+        self.assertIn("errors.md", got[0])
 
 
 MAN_CASES = [  # (query, the man page that must come first)
@@ -690,7 +1135,10 @@ class ManPages(unittest.TestCase):
         self.assertFalse([r for r in self.man_rows if r.endswith(".txt")][:3], "raw man file rows listed")
         self.assertEqual(len(self.man_rows), len(set(self.man_rows)))
         # an alias page (epoll_pwait.2, mmap64.3) is folded into the page it repeats
-        self.assertFalse(any(r.startswith("epoll_pwait(2)") for r in self.man_rows), "alias page listed apart")
+        # (an alias has a row of its own only in the "epoll_pwait(2) \u2192 epoll_wait(2)"
+        # form, opening the page it repeats: never as a page of its own)
+        self.assertFalse(any(r.startswith("epoll_pwait(2) ") and "\u2192" not in r.split("  [")[0] for r in self.man_rows),
+                         "alias page listed apart")
         self.assertTrue(any(r.startswith("epoll_wait(2)") and "epoll_pwait" in r for r in self.man_rows))
 
     def test_docsfile_finds_the_page_by_name(self):
