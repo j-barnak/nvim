@@ -1,10 +1,8 @@
-Interrupts and Interrupt Handling. Part 6.
-================================================================================
+# Interrupts and Interrupt Handling. Part 6.
 
-Non-maskable interrupt handler
---------------------------------------------------------------------------------
+## Non-maskable interrupt handler
 
-It is sixth part of the [Interrupts and Interrupt Handling in the Linux kernel](https://0xax.gitbook.io/linux-insides/summary/interrupts) chapter and in the previous [part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-5) we saw implementation of some exception handlers for the [General Protection Fault](https://en.wikipedia.org/wiki/General_protection_fault) exception, divide exception, invalid [opcode](https://en.wikipedia.org/wiki/Opcode) exceptions, etc. As I wrote in the previous part we will see implementations of the rest exceptions in this part. We will see implementation of the following handlers:
+It is sixth part of the [Interrupts and Interrupt Handling in the Linux kernel](019%20Interrupts%20-%20Overview.md) chapter and in the previous [part](024%20Interrupts%20-%20Implementation%20of%20some%20exception%20handlers.md) we saw implementation of some exception handlers for the [General Protection Fault](https://en.wikipedia.org/wiki/General_protection_fault) exception, divide exception, invalid [opcode](https://en.wikipedia.org/wiki/Opcode) exceptions, etc. As I wrote in the previous part we will see implementations of the rest exceptions in this part. We will see implementation of the following handlers:
 
 * [Non-Maskable](https://en.wikipedia.org/wiki/Non-maskable_interrupt) interrupt;
 * [BOUND](http://pdos.csail.mit.edu/6.828/2005/readings/i386/BOUND.htm) Range Exceeded Exception;
@@ -13,23 +11,22 @@ It is sixth part of the [Interrupts and Interrupt Handling in the Linux kernel](
 
 in this part. So, let's start.
 
-Non-Maskable interrupt handling
---------------------------------------------------------------------------------
+## Non-Maskable interrupt handling
 
 A [Non-Maskable](https://en.wikipedia.org/wiki/Non-maskable_interrupt) interrupt is a hardware interrupt that cannot be ignored by standard masking techniques. In a general way, a non-maskable interrupt can be generated in either of two ways:
 
 * External hardware asserts the non-maskable interrupt [pin](https://en.wikipedia.org/wiki/CPU_socket) on the CPU.
 * The processor receives a message on the system bus or the APIC serial bus with a delivery mode `NMI`.
 
-When the processor receives a `NMI` from one of these sources, the processor handles it immediately by calling the `NMI` handler pointed to by interrupt vector which has number `2` (see table in the first [part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-1)). We already filled the [Interrupt Descriptor Table](https://en.wikipedia.org/wiki/Interrupt_descriptor_table) with the [vector number](https://en.wikipedia.org/wiki/Interrupt_vector_table), address of the `nmi` interrupt handler and `NMI_STACK` [Interrupt Stack Table entry](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/x86/kernel-stacks):
+When the processor receives a `NMI` from one of these sources, the processor handles it immediately by calling the `NMI` handler pointed to by interrupt vector which has number `2` (see table in the first [part](020%20Interrupts%20-%20Introduction.md)). We already filled the [Interrupt Descriptor Table](https://en.wikipedia.org/wiki/Interrupt_descriptor_table) with the [vector number](https://en.wikipedia.org/wiki/Interrupt_vector_table), address of the `nmi` interrupt handler and `NMI_STACK` [Interrupt Stack Table entry](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/x86/kernel-stacks):
 
-```C
+```c
 set_intr_gate_ist(X86_TRAP_NMI, &nmi, NMI_STACK);
 ```
 
-in the `trap_init` function which defined in the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/traps.c) source code file. In the previous [parts](https://0xax.gitbook.io/linux-insides/summary/interrupts) we saw that entry points of the all interrupt handlers are defined with the:
+in the `trap_init` function which defined in the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/traps.c) source code file. In the previous [parts](019%20Interrupts%20-%20Overview.md) we saw that entry points of the all interrupt handlers are defined with the:
 
-```assembly
+```asm
 .macro idtentry sym do_sym has_error_code:req paranoid=0 shift_ist=-1
 ENTRY(\sym)
 ...
@@ -41,7 +38,7 @@ END(\sym)
 
 macro from the [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/entry_64.S) assembly source code file. But the handler of the `Non-Maskable` interrupts is not defined with this macro. It has own entry point:
 
-```assembly
+```asm
 ENTRY(nmi)
 ...
 ...
@@ -51,33 +48,33 @@ END(nmi)
 
 in the same [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/entry_64.S) assembly file. Lets dive into it and will try to understand how `Non-Maskable` interrupt handler works. The `nmi` handlers starts from the call of the:
 
-```assembly
+```asm
 PARAVIRT_ADJUST_EXCEPTION_FRAME
 ```
 
 macro but we will not dive into details about it in this part, because this macro related to the [Paravirtualization](https://en.wikipedia.org/wiki/Paravirtualization) stuff which we will see in another chapter. After this save the content of the `rdx` register on the stack:
 
-```assembly
+```asm
 pushq	%rdx
 ```
 
 And allocated check that `cs` was not the kernel segment when an non-maskable interrupt occurs:
 
-```assembly
+```asm
 cmpl	$__KERNEL_CS, 16(%rsp)
 jne	first_nmi
 ```
 
 The `__KERNEL_CS` macro defined in the [arch/x86/include/asm/segment.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/segment.h) and represented second descriptor in the [Global Descriptor Table](https://en.wikipedia.org/wiki/Global_Descriptor_Table):
 
-```C
+```c
 #define GDT_ENTRY_KERNEL_CS	2
 #define __KERNEL_CS	(GDT_ENTRY_KERNEL_CS*8)
 ```
 
-more about `GDT` you can read in the second [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-2) of the Linux kernel booting process chapter. If `cs` is not kernel segment, it means that it is not nested `NMI` and we jump on the `first_nmi` label. Let's consider this case. First of all we put address of the current stack pointer to the `rdx` and pushes `1` to the stack in the `first_nmi` label:
+more about `GDT` you can read in the second [part](003%20Booting%20-%20First%20steps%20in%20the%20kernel%20setup%20code.md) of the Linux kernel booting process chapter. If `cs` is not kernel segment, it means that it is not nested `NMI` and we jump on the `first_nmi` label. Let's consider this case. First of all we put address of the current stack pointer to the `rdx` and pushes `1` to the stack in the `first_nmi` label:
 
-```assembly
+```asm
 first_nmi:
 	movq	(%rsp), %rdx
 	pushq	$1
@@ -111,13 +108,13 @@ and also an error code if an exception has it. So, after all of these manipulati
 
 In the next step we allocate yet another `40` bytes on the stack:
 
-```assembly
+```asm
 subq	$(5*8), %rsp
 ```
 
 and pushes the copy of the original stack frame after the allocated space:
 
-```C
+```c
 .rept 5
 pushq	11*8(%rsp)
 .endr
@@ -125,7 +122,7 @@ pushq	11*8(%rsp)
 
 with the [.rept](http://tigcc.ticalc.org/doc/gnuasm.html#SEC116) assembly directive. We need in the copy of the original stack frame. Generally we need in two copies of the interrupt stack. First is `copied` interrupts stack: `saved` stack frame and `copied` stack frame. Now we pushes original stack frame to the `saved` stack frame which locates after the just allocated `40` bytes (`copied` stack frame). This stack frame is used to fixup the `copied` stack frame that a nested NMI may change. The second - `copied` stack frame modified by any nested `NMIs` to let the first `NMI` know that we triggered a second `NMI` and we should repeat the first `NMI` handler. Ok, we have made first copy of the original stack frame, now time to make second copy:
 
-```assembly
+```asm
 addq	$(10*8), %rsp
 
 .rept 5
@@ -164,14 +161,14 @@ After all of these manipulations our stack frame will be like this:
 
 After this we push dummy error code on the stack as we did it already in the previous exception handlers and allocate space for the general purpose registers on the stack:
 
-```assembly
+```asm
 pushq	$-1
 ALLOC_PT_GPREGS_ON_STACK
 ```
 
-We already saw implementation of the `ALLOC_PT_GPREGS_ON_STACK` macro in the third part of the interrupts [chapter](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-3). This macro defined in the [arch/x86/entry/calling.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/calling.h) and yet another allocates `120` bytes on stack for the general purpose registers, from the `rdi` to the `r15`:
+We already saw implementation of the `ALLOC_PT_GPREGS_ON_STACK` macro in the third part of the interrupts [chapter](022%20Interrupts%20-%20Interrupt%20handlers.md). This macro defined in the [arch/x86/entry/calling.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/calling.h) and yet another allocates `120` bytes on stack for the general purpose registers, from the `rdi` to the `r15`:
 
-```assembly
+```asm
 .macro ALLOC_PT_GPREGS_ON_STACK addskip=0
 addq	$-(15*8+\addskip), %rsp
 .endm
@@ -179,13 +176,13 @@ addq	$-(15*8+\addskip), %rsp
 
 After space allocation for the general registers we can see call of the `paranoid_entry`:
 
-```assembly
+```asm
 call	paranoid_entry
 ```
 
 We can remember from the previous parts this label. It pushes general purpose registers on the stack, reads `MSR_GS_BASE` [Model Specific register](https://en.wikipedia.org/wiki/Model-specific_register) and checks its value. If the value of the `MSR_GS_BASE` is negative, we came from the kernel mode and just return from the `paranoid_entry`, in other way it means that we came from the usermode and need to execute `swapgs` instruction which will change user `gs` with the kernel `gs`:
 
-```assembly
+```asm
 ENTRY(paranoid_entry)
 	cld
 	SAVE_C_REGS 8
@@ -203,13 +200,13 @@ END(paranoid_entry)
 
 Note that after the `swapgs` instruction we zeroed the `ebx` register. Next time we will check content of this register and if we executed `swapgs` than `ebx` must contain `0` and `1` in other way. In the next step we store value of the `cr2` [control register](https://en.wikipedia.org/wiki/Control_register) to the `r12` register, because the `NMI` handler can cause `page fault` and corrupt the value of this control register:
 
-```C
+```c
 movq	%cr2, %r12
 ```
 
 Now time to call actual `NMI` handler. We push the address of the `pt_regs` to the `rdi`, error code to the `rsi` and call the `do_nmi` handler:
 
-```assembly
+```asm
 movq	%rsp, %rdi
 movq	$-1, %rsi
 call	do_nmi
@@ -217,7 +214,7 @@ call	do_nmi
 
 We will back to the `do_nmi` little later in this part, but now let's look what occurs after the `do_nmi` will finish its execution. After the `do_nmi` handler will be finished we check the `cr2` register, because we can got page fault during `do_nmi` performed and if we got it we restore original `cr2`, in other way we jump on the label `1`. After this we test content of the `ebx` register (remember it must contain `0` if we have used `swapgs` instruction and `1` if we didn't use it) and execute `SWAPGS_UNSAFE_STACK` if it contains `1` or jump to the `nmi_restore` label. The `SWAPGS_UNSAFE_STACK` macro just expands to the `swapgs` instruction. In the `nmi_restore` label we restore general purpose registers, clear allocated space on the stack for this registers, clear our temporary variable and exit from the interrupt handler with the `INTERRUPT_RETURN` macro:
 
-```assembly
+```asm
 	movq	%cr2, %rcx
 	cmpq	%rcx, %r12
 	je	1f
@@ -241,14 +238,14 @@ where `INTERRUPT_RETURN` is defined in the [arch/x86/include/asm/irqflags.h](htt
 
 Now let's consider case when another `NMI` interrupt occurred when previous `NMI` interrupt didn't finish its execution. You can remember from the beginning of this part that we've made a check that we came from userspace and jump on the `first_nmi` in this case:
 
-```assembly
+```asm
 cmpl	$__KERNEL_CS, 16(%rsp)
 jne	first_nmi
 ```
 
 Note that in this case it is first `NMI` every time, because if the first `NMI` caught page fault, breakpoint or another exception it will be executed in the kernel mode. If we didn't come from userspace, first of all we test our temporary variable:
 
-```assembly
+```asm
 cmpl	$1, -8(%rsp)
 je	nested_nmi
 ```
@@ -260,9 +257,9 @@ Now let's look on the `do_nmi` exception handler. This function defined in the [
 * address of the `pt_regs`;
 * error code.
 
-as all exception handlers. The `do_nmi` starts from the call of the `nmi_nesting_preprocess` function and ends with the call of the `nmi_nesting_postprocess`. The `nmi_nesting_preprocess` function checks that we likely do not work with the debug stack and if we on the debug stack set the `update_debug_stack` [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) variable to `1` and call the `debug_stack_set_zero` function from the [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/cpu/common.c). This function increases the `debug_stack_use_ctr` per-cpu variable and loads new `Interrupt Descriptor Table`:
+as all exception handlers. The `do_nmi` starts from the call of the `nmi_nesting_preprocess` function and ends with the call of the `nmi_nesting_postprocess`. The `nmi_nesting_preprocess` function checks that we likely do not work with the debug stack and if we on the debug stack set the `update_debug_stack` [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) variable to `1` and call the `debug_stack_set_zero` function from the [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/cpu/common.c). This function increases the `debug_stack_use_ctr` per-cpu variable and loads new `Interrupt Descriptor Table`:
 
-```C
+```c
 static inline void nmi_nesting_preprocess(struct pt_regs *regs)
 {
         if (unlikely(is_debug_stack(regs->sp))) {
@@ -274,7 +271,7 @@ static inline void nmi_nesting_preprocess(struct pt_regs *regs)
 
 The `nmi_nesting_postprocess` function checks the `update_debug_stack` per-cpu variable which we set in the `nmi_nesting_preprocess` and resets debug stack or in another words it loads origin `Interrupt Descriptor Table`. After the call of the `nmi_nesting_preprocess` function, we can see the call of the `nmi_enter` in the `do_nmi`. The `nmi_enter` increases `lockdep_recursion` field of the interrupted process, update preempt counter and informs the [RCU](https://en.wikipedia.org/wiki/Read-copy-update) subsystem about `NMI`. There is also `nmi_exit` function that does the same stuff as `nmi_enter`, but vice-versa. After the `nmi_enter` we increase `__nmi_count` in the `irq_stat` structure and call the `default_do_nmi` function. First of all in the `default_do_nmi` we check the address of the previous nmi and update address of the last nmi to the actual:
 
-```C
+```c
 if (regs->ip == __this_cpu_read(last_nmi_rip))
     b2b = true;
 else
@@ -285,14 +282,14 @@ __this_cpu_write(last_nmi_rip, regs->ip);
 
 After this first of all we need to handle CPU-specific `NMIs`:
 
-```C
+```c
 handled = nmi_handle(NMI_LOCAL, regs, b2b);
 __this_cpu_add(nmi_stats.normal, handled);
 ```
 
 And then non-specific `NMIs` depends on its reason:
 
-```C
+```c
 reason = x86_platform.get_nmi_reason();
 if (reason & NMI_REASON_MASK) {
 	if (reason & NMI_REASON_SERR)
@@ -307,12 +304,11 @@ if (reason & NMI_REASON_MASK) {
 
 That's all.
 
-Range Exceeded Exception
---------------------------------------------------------------------------------
+## Range Exceeded Exception
 
 The next exception is the `BOUND` range exceeded exception. The `BOUND` instruction determines if the first operand (array index) is within the bounds of an array specified the second operand (bounds operand). If the index is not within bounds, a `BOUND` range exceeded exception or `#BR` is occurred. The handler of the `#BR` exception is the `do_bounds` function that defined in the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/traps.c). The `do_bounds` handler starts with the call of the `exception_enter` function and ends with the call of the `exception_exit`:
 
-```C
+```c
 prev_state = exception_enter();
 
 if (notify_die(DIE_TRAP, "bounds", regs, error_code,
@@ -325,9 +321,9 @@ exception_exit(prev_state);
 return;
 ```
 
-After we have got the state of the previous context, we add the exception to the `notify_die` chain and if it will return `NOTIFY_STOP` we return from the exception. More about notify chains and the `context tracking` functions you can read in the [previous part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-5). In the next step we enable interrupts if they were disabled with the `contidional_sti` function that checks `IF` flag and call the `local_irq_enable` depends on its value:
+After we have got the state of the previous context, we add the exception to the `notify_die` chain and if it will return `NOTIFY_STOP` we return from the exception. More about notify chains and the `context tracking` functions you can read in the [previous part](024%20Interrupts%20-%20Implementation%20of%20some%20exception%20handlers.md). In the next step we enable interrupts if they were disabled with the `contidional_sti` function that checks `IF` flag and call the `local_irq_enable` depends on its value:
 
-```C
+```c
 conditional_sti(regs);
 
 if (!user_mode(regs))
@@ -336,7 +332,7 @@ if (!user_mode(regs))
 
 and check that if we didn't came from user mode we send `SIGSEGV` signal with the `die` function. After this we check is [MPX](https://en.wikipedia.org/wiki/Intel_MPX) enabled or not, and if this feature is disabled we jump on the `exit_trap` label:
 
-```C
+```c
 if (!cpu_feature_enabled(X86_FEATURE_MPX)) {
 	goto exit_trap;
 }
@@ -351,7 +347,7 @@ exit_trap:
 
 If `MPX` feature is enabled we check the `BNDSTATUS` with the `get_xsave_field_ptr` function and if it is zero, it means that the `MPX` was not responsible for this exception:
 
-```C
+```c
 bndcsr = get_xsave_field_ptr(XSTATE_BNDCSR);
 if (!bndcsr)
 		goto exit_trap;
@@ -359,12 +355,11 @@ if (!bndcsr)
 
 After all of this, there is still only one way when `MPX` is responsible for this exception. We will not dive into the details about Intel Memory Protection Extensions in this part, but will see it in another chapter.
 
-Coprocessor exception and SIMD exception
---------------------------------------------------------------------------------
+## Coprocessor exception and SIMD exception
 
 The next two exceptions are [x87 FPU](https://en.wikipedia.org/wiki/X87) Floating-Point Error exception or `#MF` and [SIMD](https://en.wikipedia.org/wiki/SIMD) Floating-Point Exception or `#XF`. The first exception occurs when the `x87 FPU` has detected floating point error. For example divide by zero, numeric overflow, etc. The second exception occurs when the processor has detected [SSE/SSE2/SSE3](https://en.wikipedia.org/wiki/SSE3) `SIMD` floating-point exception. It can be the same as for the `x87 FPU`. The handlers for these exceptions are `do_coprocessor_error` and `do_simd_coprocessor_error` are defined in the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/traps.c) and very similar on each other. They both make a call of the `math_error` function from the same source code file but pass different vector number. The `do_coprocessor_error` passes `X86_TRAP_MF` vector number to the `math_error`:
 
-```C
+```c
 dotraplinkage void do_coprocessor_error(struct pt_regs *regs, long error_code)
 {
 	enum ctx_state prev_state;
@@ -377,7 +372,7 @@ dotraplinkage void do_coprocessor_error(struct pt_regs *regs, long error_code)
 
 and `do_simd_coprocessor_error` passes `X86_TRAP_XF` to the `math_error` function:
 
-```C
+```c
 dotraplinkage void
 do_simd_coprocessor_error(struct pt_regs *regs, long error_code)
 {
@@ -391,7 +386,7 @@ do_simd_coprocessor_error(struct pt_regs *regs, long error_code)
 
 First of all the `math_error` function defines current interrupted task, address of its FPU, string which describes an exception, add it to the `notify_die` chain and return from the exception handler if it will return `NOTIFY_STOP`:
 
-```C
+```c
 	struct task_struct *task = current;
 	struct fpu *fpu = &task->thread.fpu;
 	siginfo_t info;
@@ -404,7 +399,7 @@ First of all the `math_error` function defines current interrupted task, address
 
 After this we check that we are from the kernel mode and if yes we will try to fix an exception with the `fixup_exception` function. If we cannot we fill the task with the exception's error code and vector number and die:
 
-```C
+```c
 if (!user_mode(regs)) {
 	if (!fixup_exception(regs)) {
 		task->thread.error_code = error_code;
@@ -417,7 +412,7 @@ if (!user_mode(regs)) {
 
 If we came from the user mode, we save the `fpu` state, fill the task structure with the vector number of an exception and `siginfo_t` with the number of signal, `errno`, the address where exception occurred and signal code:
 
-```C
+```c
 fpu__save(fpu);
 
 task->thread.trap_nr	= trapnr;
@@ -430,30 +425,28 @@ info.si_code = fpu__exception_code(fpu, trapnr);
 
 After this we check the signal code and if it is non-zero we return:
 
-```C
+```c
 if (!info.si_code)
 	return;
 ```
 
 Or send the `SIGFPE` signal in the end:
 
-```C
+```c
 force_sig_info(SIGFPE, &info, task);
 ```
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
-It is the end of the sixth part of the [Interrupts and Interrupt Handling](https://0xax.gitbook.io/linux-insides/summary/interrupts) chapter and we saw implementation of some exception handlers in this part, like `non-maskable` interrupt, [SIMD](https://en.wikipedia.org/wiki/SIMD) and [x87 FPU](https://en.wikipedia.org/wiki/X87) floating point exception. Finally, we finished with the `trap_init` function in this part and will go ahead in the next part. The next our point is the external interrupts and the `early_irq_init` function from the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c).
+It is the end of the sixth part of the [Interrupts and Interrupt Handling](README.md) chapter and we saw implementation of some exception handlers in this part, like `non-maskable` interrupt, [SIMD](https://en.wikipedia.org/wiki/SIMD) and [x87 FPU](https://en.wikipedia.org/wiki/X87) floating point exception. Finally, we finished with the `trap_init` function in this part and will go ahead in the next part. The next our point is the external interrupts and the `early_irq_init` function from the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c).
 
 If you have any questions or suggestions write me a comment or ping me at [twitter](https://twitter.com/0xAX).
 
 **Please note that English is not my first language, And I am really sorry for any inconvenience. If you find any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [General Protection Fault](https://en.wikipedia.org/wiki/General_protection_fault)
 * [opcode](https://en.wikipedia.org/wiki/Opcode)
@@ -473,8 +466,8 @@ Links
 * [Global Descriptor Table](https://en.wikipedia.org/wiki/Global_Descriptor_Table)
 * [stack frame](https://en.wikipedia.org/wiki/Call_stack)
 * [Model Specific register](https://en.wikipedia.org/wiki/Model-specific_register)
-* [percpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [percpu](../Concepts/linux-cpu-1.md)
 * [RCU](https://en.wikipedia.org/wiki/Read-copy-update)
 * [MPX](https://en.wikipedia.org/wiki/Intel_MPX)
 * [x87 FPU](https://en.wikipedia.org/wiki/X87)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-5)
+* [Previous part](linux-interrupts-5.md)

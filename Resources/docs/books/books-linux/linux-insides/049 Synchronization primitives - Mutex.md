@@ -1,21 +1,18 @@
-Synchronization primitives in the Linux kernel. Part 4.
-================================================================================
+# Synchronization primitives in the Linux kernel. Part 4.
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
-This is the fourth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/syncprim) which describes synchronization primitives in the Linux kernel and in the previous parts we finished to consider different types [spinlocks](https://en.wikipedia.org/wiki/Spinlock) and [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) synchronization primitives. We will continue to learn [synchronization primitives](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29) in this part and consider yet another one which is called - [mutex](https://en.wikipedia.org/wiki/Mutual_exclusion) which is stands for `MUTual EXclusion`.
+This is the fourth part of the [chapter](045%20Synchronization%20primitives%20-%20Overview.md) which describes synchronization primitives in the Linux kernel and in the previous parts we finished to consider different types [spinlocks](https://en.wikipedia.org/wiki/Spinlock) and [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) synchronization primitives. We will continue to learn [synchronization primitives](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29) in this part and consider yet another one which is called - [mutex](https://en.wikipedia.org/wiki/Mutual_exclusion) which is stands for `MUTual EXclusion`.
 
-As in all previous parts of this [book](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md), we will try to consider this synchronization primitive from the theoretical side and only than we will consider [API](https://en.wikipedia.org/wiki/Application_programming_interface) provided by the Linux kernel to manipulate with `mutexes`.
+As in all previous parts of this [book](000%20Overview.md#table-of-contents), we will try to consider this synchronization primitive from the theoretical side and only than we will consider [API](https://en.wikipedia.org/wiki/Application_programming_interface) provided by the Linux kernel to manipulate with `mutexes`.
 
 So, let's start.
 
-Concept of `mutex`
---------------------------------------------------------------------------------
+## Concept of `mutex`
 
-We already familiar with the [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) synchronization primitive from the previous [part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3). It represented by the:
+We already familiar with the [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) synchronization primitive from the previous [part](048%20Synchronization%20primitives%20-%20Semaphores.md). It represented by the:
 
-```C
+```c
 struct semaphore {
 	raw_spinlock_t		lock;
 	unsigned int		count;
@@ -27,7 +24,7 @@ structure which holds information about state of a [lock](https://en.wikipedia.o
 
 The `mutex` synchronization primitive represented by the following:
 
-```C
+```c
 struct mutex {
         atomic_t                count;
         spinlock_t              wait_lock;
@@ -51,7 +48,7 @@ structure in the Linux kernel. This structure is defined in the [include/linux/m
 
 The next two fields of the `mutex` structure - `wait_lock` and `wait_list` are [spinlock](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) for the protection of a `wait queue` and list of waiters which represents this `wait queue` for a certain lock. As you may notice, the similarity of the `mutex` and `semaphore` structures ends. Remaining fields of the `mutex` structure, as we may see depends on different configuration options of the Linux kernel.
 
-The first field - `owner` represents [process](https://en.wikipedia.org/wiki/Process_%28computing%29) which acquired a lock. As we may see, existence of this field in the `mutex` structure depends on the `CONFIG_DEBUG_MUTEXES` or `CONFIG_MUTEX_SPIN_ON_OWNER` kernel configuration options. Main point of this field and the next `osq` fields is support of `optimistic spinning` which we will see later. The last two fields - `magic` and `dep_map` are used only in [debugging](https://en.wikipedia.org/wiki/Debugging) mode. The `magic` field is to storing a `mutex` related information for debugging and the second field - `lockdep_map` is for [lock validator](https://www.kernel.org/doc/Documentation/locking/lockdep-design.txt) of the Linux kernel.
+The first field - `owner` represents [process](https://en.wikipedia.org/wiki/Process_%28computing%29) which acquired a lock. As we may see, existence of this field in the `mutex` structure depends on the [`CONFIG_DEBUG_MUTEXES`](https://github.com/torvalds/linux/blob/master/lib/Kconfig.debug) or [`CONFIG_MUTEX_SPIN_ON_OWNER`](https://github.com/torvalds/linux/blob/master/kernel/Kconfig.locks) kernel configuration options. Main point of this field and the next `osq` fields is support of `optimistic spinning` which we will see later. The last two fields - `magic` and `dep_map` are used only in [debugging](https://en.wikipedia.org/wiki/Debugging) mode. The `magic` field is to storing a `mutex` related information for debugging and the second field - `lockdep_map` is for [lock validator](https://www.kernel.org/doc/Documentation/locking/lockdep-design.txt) of the Linux kernel.
 
 Now, after we have considered the `mutex` structure, we may consider how this synchronization primitive works in the Linux kernel. As you may guess, a process who wants to acquire a lock, must to decrease value of the `mutex->count` if possible. And if a process wants to release a lock, it must to increase the same value. That's true. But as you may also guess, it is not so simple in the Linux kernel.
 
@@ -67,7 +64,7 @@ Yes, this looks pretty easy. But what happens if a process wants to acquire a `m
 
 In the last case, when the `fastpath` and `midpath` may not be executed, the last path - `slowpath` will be executed. This path acts like a [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) lock. If the lock is unable to be acquired by a process, this process will be added to `wait queue` which is represented by the following:
 
-```C
+```c
 struct mutex_waiter {
         struct list_head        list;
         struct task_struct      *task;
@@ -77,9 +74,9 @@ struct mutex_waiter {
 };
 ```
 
-structure from the [include/linux/mutex.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file and will sleep. Before we will consider [API](https://en.wikipedia.org/wiki/Application_programming_interface) which is provided by the Linux kernel for manipulation of `mutexes`, let's consider the `mutex_waiter` structure. If you have read the [previous part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3) of this chapter, you may notice that the `mutex_waiter` structure is similar to the `semaphore_waiter` structure from the [kernel/locking/semaphore.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file:
+structure from the [include/linux/mutex.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file and will sleep. Before we will consider [API](https://en.wikipedia.org/wiki/Application_programming_interface) which is provided by the Linux kernel for manipulation of `mutexes`, let's consider the `mutex_waiter` structure. If you have read the [previous part](048%20Synchronization%20primitives%20-%20Semaphores.md) of this chapter, you may notice that the `mutex_waiter` structure is similar to the `semaphore_waiter` structure from the [kernel/locking/semaphore.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file:
 
-```C
+```c
 struct semaphore_waiter {
         struct list_head list;
         struct task_struct *task;
@@ -91,21 +88,20 @@ It also contains `list` and `task` fields which represent entry of the mutex wai
 
 Now we know what is a `mutex` and how it is represented the Linux kernel. In this case, we may go ahead and start to look at the [API](https://en.wikipedia.org/wiki/Application_programming_interface) which the Linux kernel provides for manipulation of `mutexes`.
 
-Mutex API
---------------------------------------------------------------------------------
+## Mutex API
 
 Ok, in the previous paragraph we knew what is a `mutex` synchronization primitive and saw the `mutex` structure which represents `mutex` in the Linux kernel. Now it's time to consider [API](https://en.wikipedia.org/wiki/Application_programming_interface) for manipulation of mutexes. Description of the `mutex` API is located in the [include/linux/mutex.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file. As always, before we will consider how to acquire and release a `mutex`, we need to know how to initialize it.
 
 There are two approaches to initializing a `mutex`. The first is to do it statically. For this purpose the Linux kernel provides following:
 
-```C
+```c
 #define DEFINE_MUTEX(mutexname) \
         struct mutex mutexname = __MUTEX_INITIALIZER(mutexname)
 ```
 
 macro. Let's consider implementation of this macro. As we may see, the `DEFINE_MUTEX` macro takes name for the `mutex` and expands to the definition of the new `mutex` structure. Additionally new `mutex` structure get initialized with the `__MUTEX_INITIALIZER` macro. Let's look at the implementation of the `__MUTEX_INITIALIZER`:
 
-```C
+```c
 #define __MUTEX_INITIALIZER(lockname)         \
 {                                                             \
        .count = ATOMIC_INIT(1),                               \
@@ -114,11 +110,11 @@ macro. Let's consider implementation of this macro. As we may see, the `DEFINE_M
 }
 ```
 
-This macro is defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file and as we may understand it initializes fields of the `mutex` structure to their initial values. The `count` field get initialized with the `1` which represents `unlocked` state of a mutex. The `wait_lock` [spinlock](https://en.wikipedia.org/wiki/Spinlock) get initialized to the unlocked state and the last field `wait_list` to empty [doubly linked list](https://0xax.gitbook.io/linux-insides/summary/datastructures/linux-datastructures-1).
+This macro is defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file and as we may understand it initializes fields of the `mutex` structure to their initial values. The `count` field get initialized with the `1` which represents `unlocked` state of a mutex. The `wait_lock` [spinlock](https://en.wikipedia.org/wiki/Spinlock) get initialized to the unlocked state and the last field `wait_list` to empty [doubly linked list](064%20Data%20Structures%20in%20the%20Linux%20Kernel%20-%20Doubly%20linked%20list.md).
 
 The second approach allows us to initialize a `mutex` dynamically. To do this we need to call the `__mutex_init` function from the [kernel/locking/mutex.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/mutex.c) source code file. Actually, the `__mutex_init` function is rarely called directly. Instead of the `__mutex_init`, the:
 
-```C
+```c
 # define mutex_init(mutex)                \
 do {                                                    \
         static struct lock_class_key __key;             \
@@ -129,7 +125,7 @@ do {                                                    \
 
 macro is used. We may see that the `mutex_init` macro just defines the `lock_class_key` and call the `__mutex_init` function. Let's look at the implementation of this function:
 
-```C
+```c
 void
 __mutex_init(struct mutex *lock, const char *name, struct lock_class_key *key)
 {
@@ -152,18 +148,18 @@ As we may see the `__mutex_init` function takes three arguments:
 
 At the beginning of the `__mutex_init` function, we may see initialization of the `mutex` state. We set it to `unlocked` state with the `atomic_set` function which atomically sets the variable to the given value. After this we may see initialization of the `spinlock` to the unlocked state which will protect `wait queue` of the `mutex` and initialization of the `wait queue` of the `mutex`. After this we clear owner of the `lock` and initialize optimistic queue by the call of the `osq_lock_init` function from the [include/linux/osq_lock.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/osq_lock.h) header file. This function just sets the tail of the optimistic queue to the unlocked state:
 
-```C
+```c
 static inline bool osq_is_locked(struct optimistic_spin_queue *lock)
 {
         return atomic_read(&lock->tail) != OSQ_UNLOCKED_VAL;
 }
 ```
 
-In the end of the `__mutex_init` function we may see the call of the `debug_mutex_init` function, but as I already wrote in previous parts of this [chapter](https://0xax.gitbook.io/linux-insides/summary/syncprim), we will not consider debugging related stuff in this chapter.
+In the end of the `__mutex_init` function we may see the call of the `debug_mutex_init` function, but as I already wrote in previous parts of this [chapter](045%20Synchronization%20primitives%20-%20Overview.md), we will not consider debugging related stuff in this chapter.
 
 After the `mutex` structure is initialized, we may go ahead and will look at the `lock` and `unlock` API of `mutex` synchronization primitive. Implementation of `mutex_lock` and `mutex_unlock` functions is located in the [kernel/locking/mutex.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/mutex.c) source code file. First of all let's start from the implementation of the `mutex_lock`. It looks:
 
-```C
+```c
 void __sched mutex_lock(struct mutex *lock)
 {
         might_sleep();
@@ -172,13 +168,13 @@ void __sched mutex_lock(struct mutex *lock)
 }
 ```
 
-We may see the call of the `might_sleep` macro from the [include/linux/kernel.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/kernel.h) header file at the beginning of the `mutex_lock` function. Implementation of this macro depends on the `CONFIG_DEBUG_ATOMIC_SLEEP` kernel configuration option and if this option is enabled, this macro just prints a stack trace if it was executed in [atomic](https://en.wikipedia.org/wiki/Linearizability) context. This macro is helper for debugging purposes. In other way this macro does nothing.
+We may see the call of the `might_sleep` macro from the [include/linux/kernel.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/kernel.h) header file at the beginning of the `mutex_lock` function. Implementation of this macro depends on the [`CONFIG_DEBUG_ATOMIC_SLEEP`](https://github.com/torvalds/linux/blob/master/lib/Kconfig.debug) kernel configuration option and if this option is enabled, this macro just prints a stack trace if it was executed in [atomic](https://en.wikipedia.org/wiki/Linearizability) context. This macro is helper for debugging purposes. In other way this macro does nothing.
 
 After the `might_sleep` macro, we may see the call of the `__mutex_fastpath_lock` function. This function is architecture-specific and as we consider [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture in this book, the implementation of the `__mutex_fastpath_lock` is located in the [arch/x86/include/asm/mutex_64.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/mutex_64.h) header file. As we may understand from the name of the `__mutex_fastpath_lock` function, this function will try to acquire lock in a fast path or in other words this function will try to decrement the value of the `count` of the given mutex.
 
-Implementation of the `__mutex_fastpath_lock` function consists of two parts. The first part is [inline assembly](https://0xax.gitbook.io/linux-insides/summary/toolchain/linux-toolchain-4) statement. Let's look at it:
+Implementation of the `__mutex_fastpath_lock` function consists of two parts. The first part is [inline assembly](074%20Toolchain%20and%20binaries%20-%20Inline%20assembly.md) statement. Let's look at it:
 
-```C
+```c
 asm_volatile_goto(LOCK_PREFIX "   decl %0\n"
                               "   jns %l[exit]\n"
                               : : "m" (v->counter)
@@ -188,38 +184,38 @@ asm_volatile_goto(LOCK_PREFIX "   decl %0\n"
 
 First of all, let's pay attention to the `asm_volatile_goto`. This macro is defined in the [include/linux/compiler-gcc.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/compiler-gcc.h) header file and just expands to the two inline assembly statements:
 
-```C
+```c
 #define asm_volatile_goto(x...) do { asm goto(x); asm (""); } while (0)
 ```
 
 The first assembly statement contains `goto` specificator and the second empty inline assembly statement is [barrier](https://en.wikipedia.org/wiki/Memory_barrier). Now let's return to the our inline assembly statement. As we may see it starts from the definition of the `LOCK_PREFIX` macro which just expands to the [lock](http://x86.renejeschke.de/html/file_module_x86_id_159.html) instruction:
 
-```C
+```c
 #define LOCK_PREFIX LOCK_PREFIX_HERE "\n\tlock; "
 ```
 
 As we already know from the previous parts, this instruction allows to execute prefixed instruction [atomically](https://en.wikipedia.org/wiki/Linearizability). So, at the first step in the our assembly statement we try decrement value of the given `mutex->counter`. At the next step the [jns](http://unixwiz.net/techtips/x86-jumps.html) instruction will execute jump at the `exit` label if the value of the decremented `mutex->counter` is not negative. The `exit` label is the second part of the `__mutex_fastpath_lock` function and it just points to the exit from this function:
 
-```C
+```c
 exit:
         return;
 ```
 
-For this moment the implementation of the `__mutex_fastpath_lock` function looks pretty easy. But the value of the `mutex->counter` may be negative after decrement. In this case the: 
+For this moment the implementation of the `__mutex_fastpath_lock` function looks pretty easy. But the value of the `mutex->counter` may be negative after decrement. In this case the:
 
-```C
+```c
 fail_fn(v);
 ```
 
 will be called after our inline assembly statement. The `fail_fn` is the second parameter of the `__mutex_fastpath_lock` function and represents pointer to function which represents `midpath/slowpath` paths to acquire the given lock. In our case the `fail_fn` is the `__mutex_lock_slowpath` function. Before we look at the implementation of the `__mutex_lock_slowpath` function, let's finish with the implementation of the `mutex_lock` function. In the simplest way, the lock will be acquired successfully by a process and the `__mutex_fastpath_lock` will be finished. In this case, we just call the
 
-```C
+```c
 mutex_set_owner(lock);
 ```
 
 in the end of the `mutex_lock`. The `mutex_set_owner` function is defined in the [kernel/locking/mutex.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/mutex.h) header file and just sets owner of a lock to the current process:
 
-```C
+```c
 static inline void mutex_set_owner(struct mutex *lock)
 {
         lock->owner = current;
@@ -228,7 +224,7 @@ static inline void mutex_set_owner(struct mutex *lock)
 
 In other way, let's consider situation when a process which wants to acquire a lock is unable to do it, because another process already acquired the same lock. We already know that the `__mutex_lock_slowpath` function will be called in this case. Let's consider implementation of this function. This function is defined in the [kernel/locking/mutex.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/mutex.c) source code file and starts from the obtaining of the proper mutex by the mutex state given from the `__mutex_fastpath_lock` with the `container_of` macro:
 
-```C
+```c
 __visible void __sched
 __mutex_lock_slowpath(atomic_t *lock_count)
 {
@@ -241,13 +237,13 @@ __mutex_lock_slowpath(atomic_t *lock_count)
 
 and call the `__mutex_lock_common` function with the obtained `mutex`. The `__mutex_lock_common` function starts from [preemption](https://en.wikipedia.org/wiki/Preemption_%28computing%29) disabling until rescheduling:
 
-```C
+```c
 preempt_disable();
 ```
 
 After this comes the stage of optimistic spinning. As we already know this stage depends on the `CONFIG_MUTEX_SPIN_ON_OWNER` kernel configuration option. If this option is disabled, we skip this stage and move at the last path - `slowpath` of a `mutex` acquisition:
 
-```C
+```c
 if (mutex_optimistic_spin(lock, ww_ctx, use_ww_ctx)) {
         preempt_enable();
         return 0;
@@ -256,13 +252,13 @@ if (mutex_optimistic_spin(lock, ww_ctx, use_ww_ctx)) {
 
 First of all, `mutex_optimistic_spin` checks that we don't need to reschedule or in other words there are no other tasks ready to run that have higher priority. If this check was successful we need to update `MCS` lock wait queue with the current spin. In this way only one spinner can complete for the mutex at one time:
 
-```C
+```c
 osq_lock(&lock->osq)
 ```
 
 At the next step we start to spin in the next loop:
 
-```C
+```c
 while (true) {
     owner = READ_ONCE(lock->owner);
 
@@ -281,7 +277,7 @@ while (true) {
 
 and try to acquire a lock. First of all we try to take current owner and if the owner exists (it may not exist in a case when a process already released a mutex) and we wait for it in the `mutex_spin_on_owner` function before the owner will release a lock. If new task with higher priority have appeared during wait of the lock owner, we break the loop and go to sleep. In other case, the process already may release a lock, so we try to acquire a lock with the `mutex_try_to_acquired`. If this operation finished successfully, we set new owner for the given mutex, removes ourself from the `MCS` wait queue and exit from the `mutex_optimistic_spin` function. At this stage, a lock will be acquired by a process and we enable [preemption](https://en.wikipedia.org/wiki/Preemption_%28computing%29) and exit from the `__mutex_lock_common` function:
 
-```C
+```c
 if (mutex_optimistic_spin(lock, ww_ctx, use_ww_ctx)) {
     preempt_enable();
     return 0;
@@ -293,7 +289,7 @@ That's all for this case.
 
 In other case all may not be so successful. For example new task may occur during we spinning in the loop from the `mutex_optimistic_spin` or even we may not get to this loop from the `mutex_optimistic_spin` in a case when there were task(s) with higher priority before this loop. Or finally the `CONFIG_MUTEX_SPIN_ON_OWNER` kernel configuration option disabled. In this case the `mutex_optimistic_spin` will do nothing:
 
-```C
+```c
 #ifndef CONFIG_MUTEX_SPIN_ON_OWNER
 static bool mutex_optimistic_spin(struct mutex *lock,
                                   struct ww_acquire_ctx *ww_ctx, const bool use_ww_ctx)
@@ -305,7 +301,7 @@ static bool mutex_optimistic_spin(struct mutex *lock,
 
 In all of these cases, the `__mutex_lock_common` function will act like a `semaphore`. We try to acquire a lock again because the owner of a lock might already release a lock before this time:
 
-```C
+```c
 if (!mutex_is_locked(lock) &&
    (atomic_xchg_acquire(&lock->count, 0) == 1))
       goto skip_wait;
@@ -313,14 +309,14 @@ if (!mutex_is_locked(lock) &&
 
 In a failure case the process which wants to acquire a lock will be added to the waiters list
 
-```C
+```c
 list_add_tail(&waiter.list, &lock->wait_list);
 waiter.task = task;
 ```
 
 In a successful case we update the owner of a lock, enable preemption and exit from the `__mutex_lock_common` function:
 
-```C
+```c
 skip_wait:
         mutex_set_owner(lock);
         preempt_enable();
@@ -329,7 +325,7 @@ skip_wait:
 
 In this case a lock will be acquired. If can't acquire a lock for now, we enter into the following loop:
 
-```C
+```c
 for (;;) {
 
     if (atomic_read(&lock->count) >= 0 && (atomic_xchg_acquire(&lock->count, -1) == 1))
@@ -350,7 +346,7 @@ where try to acquire a lock again and exit if this operation was successful. Yes
 
 That's all. We have considered all three possible paths through which a process may pass when it will want to acquire a lock. Now let's consider how `mutex_unlock` is implemented. When the `mutex_unlock` is called by a process which wants to release a lock, the `__mutex_fastpath_unlock` will be called from the  [arch/x86/include/asm/mutex_64.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/mutex_64.h)  header file:
 
-```C
+```c
 void __sched mutex_unlock(struct mutex *lock)
 {
     __mutex_fastpath_unlock(&lock->count, __mutex_unlock_slowpath);
@@ -359,7 +355,7 @@ void __sched mutex_unlock(struct mutex *lock)
 
 Implementation of the `__mutex_fastpath_unlock` function is very similar to the implementation of the `__mutex_fastpath_lock` function:
 
-```C
+```c
 static inline void __mutex_fastpath_unlock(atomic_t *v,
                                            void (*fail_fn)(atomic_t *))
 {
@@ -376,7 +372,7 @@ exit:
 
 Actually, there is only one difference. We increment value if the `mutex->count`. So it will represent `unlocked` state after this operation. As `mutex` released, but we have something in the `wait queue` we need to update it. In this case the `fail_fn` function will be called which is `__mutex_unlock_slowpath`. The `__mutex_unlock_slowpath` function just gets the correct `mutex` instance by the given `mutex->count` and calls the `__mutex_unlock_common_slowpath` function:
 
-```C
+```c
 __mutex_unlock_slowpath(atomic_t *lock_count)
 {
       struct mutex *lock = container_of(lock_count, struct mutex, count);
@@ -387,7 +383,7 @@ __mutex_unlock_slowpath(atomic_t *lock_count)
 
 In the `__mutex_unlock_common_slowpath` function we will get the first entry from the wait queue if the wait queue is not empty and wake up related process:
 
-```C
+```c
 if (!list_empty(&lock->wait_list)) {
     struct mutex_waiter *waiter =
            list_entry(lock->wait_list.next, struct mutex_waiter, list);
@@ -403,12 +399,11 @@ That's all. We have considered main `API` for manipulation with `mutexes`: `mute
 * `mutex_lock_killable`;
 * `mutex_trylock`.
 
-and corresponding versions of `unlock` prefixed functions. This part will not describe this `API`, because it is similar to corresponding `API` of `semaphores`. More about it you may read in the [previous part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3).
+and corresponding versions of `unlock` prefixed functions. This part will not describe this `API`, because it is similar to corresponding `API` of `semaphores`. More about it you may read in the [previous part](048%20Synchronization%20primitives%20-%20Semaphores.md).
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the fourth part of the [synchronization primitives](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29) chapter in the Linux kernel. In this part we met with new synchronization primitive which is called - `mutex`. From the theoretical side, this synchronization primitive very similar on a [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29). Actually, `mutex` represents binary semaphore. But its implementation differs from the implementation of `semaphore` in the Linux kernel. In the next part we will continue to dive into synchronization primitives in the Linux kernel.
 
@@ -416,8 +411,7 @@ If you have questions or suggestions, feel free to ping me in twitter [0xAX](htt
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [Mutex](https://en.wikipedia.org/wiki/Mutual_exclusion)
 * [Spinlock](https://en.wikipedia.org/wiki/Spinlock)
@@ -429,12 +423,12 @@ Links
 * [lock validator](https://www.kernel.org/doc/Documentation/locking/lockdep-design.txt)
 * [Atomic](https://en.wikipedia.org/wiki/Linearizability)
 * [MCS lock](http://www.cs.rochester.edu/~scott/papers/1991_TOCS_synch.pdf)
-* [Doubly linked list](https://0xax.gitbook.io/linux-insides/summary/datastructures/linux-datastructures-1)
+* [Doubly linked list](064%20Data%20Structures%20in%20the%20Linux%20Kernel%20-%20Doubly%20linked%20list.md)
 * [x86_64](https://en.wikipedia.org/wiki/X86-64)
-* [Inline assembly](https://0xax.gitbook.io/linux-insides/summary/toolchain/linux-toolchain-4)
+* [Inline assembly](074%20Toolchain%20and%20binaries%20-%20Inline%20assembly.md)
 * [Memory barrier](https://en.wikipedia.org/wiki/Memory_barrier)
 * [Lock instruction](http://x86.renejeschke.de/html/file_module_x86_id_159.html)
 * [JNS instruction](http://unixwiz.net/techtips/x86-jumps.html)
 * [preemption](https://en.wikipedia.org/wiki/Preemption_%28computing%29)
 * [Unix signals](https://en.wikipedia.org/wiki/Unix_signal)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3)
+* [Previous part](048%20Synchronization%20primitives%20-%20Semaphores.md)

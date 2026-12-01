@@ -9,7 +9,7 @@ There is more than one way to unpack an `Option` and fall back on a default if i
 
 `or()`is chainable and eagerly evaluates its argument, as is shown in the following example. Note that because `or`'s arguments are evaluated eagerly, the variable passed to `or` is moved.
 
-```rust,editable
+```rust
 #[derive(Debug)]
 enum Fruit { Apple, Orange, Banana, Kiwi, Lemon }
 
@@ -34,7 +34,7 @@ fn main() {
 
 Another alternative is to use `or_else`, which is also chainable, and evaluates lazily, as is shown in the following example:
 
-```rust,editable
+```rust
 #[derive(Debug)]
 enum Fruit { Apple, Orange, Banana, Kiwi, Lemon }
 
@@ -62,7 +62,7 @@ fn main() {
 
 To make sure that an `Option` contains a value, we can use `get_or_insert` to modify it in place with a fallback value, as is shown in the following example. Note that `get_or_insert` eagerly evaluates its parameter, so variable `apple` is moved:
 
-```rust,editable
+```rust
 #[derive(Debug)]
 enum Fruit { Apple, Orange, Banana, Kiwi, Lemon }
 
@@ -83,7 +83,7 @@ fn main() {
 
 Instead of explicitly providing a value to fall back on, we can pass a closure to `get_or_insert_with`, as follows:
 
-```rust,editable
+```rust
 #[derive(Debug)]
 enum Fruit { Apple, Orange, Banana, Kiwi, Lemon }
 

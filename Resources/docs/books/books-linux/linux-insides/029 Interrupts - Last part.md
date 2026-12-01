@@ -1,16 +1,13 @@
-Interrupts and Interrupt Handling. Part 10.
-================================================================================
+# Interrupts and Interrupt Handling. Part 10.
 
-Last part
--------------------------------------------------------------------------------
+## Last part
 
-This is the tenth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/interrupts) about interrupts and interrupt handling in the Linux kernel and in the previous [part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-9) we saw a little about deferred interrupts and related concepts like `softirq`, `tasklet` and `workqeue`. In this part we will continue to dive into this theme and now it's time to look at real hardware driver.
+This is the tenth part of the [chapter](019%20Interrupts%20-%20Overview.md) about interrupts and interrupt handling in the Linux kernel and in the previous [part](028%20Interrupts%20-%20Softirq%2C%20Tasklets%20and%20Workqueues.md) we saw a little about deferred interrupts and related concepts like `softirq`, `tasklet` and `workqeue`. In this part we will continue to dive into this theme and now it's time to look at real hardware driver.
 
 Let's consider serial driver of the [StrongARM** SA-110/21285 Evaluation Board](http://netwinder.osuosl.org/pub/netwinder/docs/intel/datashts/27813501.pdf) board for example and will look how this driver requests an [IRQ](https://en.wikipedia.org/wiki/Interrupt_request_%28PC_architecture%29) line,
 what happens when an interrupt is triggered and etc. The source code of this driver is placed in the [drivers/tty/serial/21285.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/drivers/tty/serial/21285.c) source code file. Ok, we have source code, let's start.
 
-Initialization of a kernel module
---------------------------------------------------------------------------------
+## Initialization of a kernel module
 
 We will start to consider this driver as we usually did it with all new concepts that we saw in this book. We will start to consider it from the initialization. As you already may know, the Linux kernel provides two macros for initialization and finalization of a driver or a kernel module:
 
@@ -19,14 +16,14 @@ We will start to consider this driver as we usually did it with all new concepts
 
 And we can find usage of these macros in our driver source code:
 
-```C
+```c
 module_init(serial21285_init);
 module_exit(serial21285_exit);
 ```
 
 The most part of device drivers can be compiled as a loadable kernel [module](https://en.wikipedia.org/wiki/Loadable_kernel_module) or in another way they can be statically linked into the Linux kernel. In the first case initialization of a device driver will be produced via the `module_init` and `module_exit` macros that are defined in the [include/linux/init.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/init.h):
 
-```C
+```c
 #define module_init(initfn)                                     \
         static inline initcall_t __inittest(void)               \
         { return initfn; }                                      \
@@ -53,14 +50,14 @@ and will be called by the [initcall](http://kernelnewbies.org/Documents/Initcall
 
 that are called in the `do_initcalls` from the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c). Otherwise, if a device driver is statically linked into the Linux kernel, implementation of these macros will be following:
 
-```C
+```c
 #define module_init(x)  __initcall(x);
 #define module_exit(x)  __exitcall(x);
 ```
 
 In this way implementation of module loading placed in the [kernel/module.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/module.c) source code file and initialization occurs in the `do_init_module` function. We will not dive into details about loadable modules in this chapter, but will see it in the special chapter that will describe Linux kernel modules. Ok, the `module_init` macro takes one parameter - the `serial21285_init` in our case. As we can understand from function's name, this function does stuff related to the driver initialization. Let's look at it:
 
-```C
+```c
 static int __init serial21285_init(void)
 {
 	int ret;
@@ -79,7 +76,7 @@ static int __init serial21285_init(void)
 
 As we can see, first of all it prints information about the driver to the kernel buffer and the call of the `serial21285_setup_ports` function. This function setups the base [uart](https://en.wikipedia.org/wiki/Universal_asynchronous_receiver/transmitter) clock of the `serial21285_port` device:
 
-```C
+```c
 unsigned int mem_fclk_21285 = 50000000;
 
 static void serial21285_setup_ports(void)
@@ -90,7 +87,7 @@ static void serial21285_setup_ports(void)
 
 Here the `serial21285` is the structure that describes `uart` driver:
 
-```C
+```c
 static struct uart_driver serial21285_reg = {
 	.owner			= THIS_MODULE,
 	.driver_name	= "ttyFB",
@@ -104,7 +101,7 @@ static struct uart_driver serial21285_reg = {
 
 If the driver registered successfully we attach the driver-defined port `serial21285_port` structure with the `uart_add_one_port` function from the [drivers/tty/serial/serial_core.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/drivers/tty/serial/serial_core.c) source code file and return from the `serial21285_init` function:
 
-```C
+```c
 if (ret == 0)
 	uart_add_one_port(&serial21285_reg, &serial21285_port);
 
@@ -113,7 +110,7 @@ return ret;
 
 That's all. Our driver is initialized. When an `uart` port is opened with the call of the `uart_open` function from the [drivers/tty/serial/serial_core.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/drivers/tty/serial/serial_core.c), it will call the `uart_startup` function to start up the serial port. This function will call the `startup` function that is part of the `uart_ops` structure. Each `uart` driver has the definition of this structure, in our case it is:
 
-```C
+```c
 static struct uart_ops serial21285_ops = {
 	...
 	.startup	= serial21285_startup,
@@ -123,12 +120,11 @@ static struct uart_ops serial21285_ops = {
 
 `serial21285` structure. As we can see the `.strartup` field references on the `serial21285_startup` function. Implementation of this function is very interesting for us, because it is related to the interrupts and interrupt handling.
 
-Requesting irq line
---------------------------------------------------------------------------------
+## Requesting irq line
 
 Let's look at the implementation of the `serial21285` function:
 
-```C
+```c
 static int serial21285_startup(struct uart_port *port)
 {
 	int ret;
@@ -151,7 +147,7 @@ static int serial21285_startup(struct uart_port *port)
 
 First of all about `TX` and `RX`. A serial bus of a device consists of just two wires: one for sending data and another for receiving. As such, serial devices should have two serial pins: the receiver - `RX`, and the transmitter - `TX`. With the call of first two macros: `tx_enabled` and `rx_enabled`, we enable these wires. The following part of these function is the greatest interest for us. Note on `request_irq` functions. This function registers an interrupt handler and enables a given interrupt line. Let's look at the implementation of this function and get into the details. This function defined in the [include/linux/interrupt.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/interrupt.h) header file and looks as:
 
-```C
+```c
 static inline int __must_check
 request_irq(unsigned int irq, irq_handler_t handler, unsigned long flags,
             const char *name, void *dev)
@@ -170,7 +166,7 @@ As we can see, the `request_irq` function takes five parameters:
 
 Now let's look at the calls of the `request_irq` functions in our example. As we can see the first parameter is `IRQ_CONRX`. We know that it is number of the interrupt, but what is it `CONRX`? This macro defined in the [arch/arm/mach-footbridge/include/mach/irqs.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/arm/mach-footbridge/include/mach/irqs.h) header file. We can find the full list of interrupts that the `21285` board can generate. Note that in the second call of the `request_irq` function we pass the `IRQ_CONTX` interrupt number. Both these interrupts will handle `RX` and `TX` event in our driver. Implementation of these macros is easy:
 
-```C
+```c
 #define IRQ_CONRX               _DC21285_IRQ(0)
 #define IRQ_CONTX               _DC21285_IRQ(1)
 ...
@@ -190,13 +186,13 @@ The [ISA](https://en.wikipedia.org/wiki/Industry_Standard_Architecture) IRQs on 
 
 In our case we pass `0`, so it will be `IRQF_TRIGGER_NONE`. This flag means that it does not imply any kind of edge or level triggered interrupt behaviour. To the fourth parameter (`name`), we pass the `serial21285_name` that defined as:
 
-```C
+```c
 static const char serial21285_name[] = "Footbridge UART";
 ```
 
 and will be displayed in the output of the `/proc/interrupts`. And in the last parameter we pass the pointer to the our main `uart_port` structure. Now we know a little about `request_irq` function and its parameters, let's look at its implementation. As we can see above, the `request_irq` function just makes a call of the `request_threaded_irq` function inside. The `request_threaded_irq` function defined in the [kernel/irq/manage.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/irq/manage.c) source code file and allocates a given interrupt line. If we will look at this function, it starts from the definition of the `irqaction` and the `irq_desc`:
 
-```C
+```c
 int request_threaded_irq(unsigned int irq, irq_handler_t handler,
                          irq_handler_t thread_fn, unsigned long irqflags,
                          const char *devname, void *dev_id)
@@ -212,7 +208,7 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler,
 
 We already saw the `irqaction` and the `irq_desc` structures in this chapter. The first structure represents per interrupt action descriptor and contains pointers to the interrupt handler, name of the device, interrupt number, etc. The second structure represents a descriptor of an interrupt and contains pointer to the `irqaction`, interrupt flags, etc. Note that the `request_threaded_irq` function called by the `request_irq` with the additional parameter: `irq_handler_t thread_fn`. If this parameter is not `NULL`, the `irq` thread will be created and the given `irq` handler will be executed in this thread. In the next step we need to make following checks:
 
-```C
+```c
 if (((irqflags & IRQF_SHARED) && !dev_id) ||
             (!(irqflags & IRQF_SHARED) && (irqflags & IRQF_COND_SUSPEND)) ||
             ((irqflags & IRQF_NO_SUSPEND) && (irqflags & IRQF_COND_SUSPEND)))
@@ -221,7 +217,7 @@ if (((irqflags & IRQF_SHARED) && !dev_id) ||
 
 First of all we check that real `dev_id` is passed for the shared interrupt and the `IRQF_COND_SUSPEND` only makes sense for shared interrupts. Otherwise we exit from this function with the `-EINVAL` error. After this we convert the given `irq` number to the `irq` descriptor with the help of the `irq_to_desc` function that defined in the [kernel/irq/irqdesc.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/irq/irqdesc.c) source code file and exit from this function with the `-EINVAL` error if it was not successful:
 
-```C
+```c
 desc = irq_to_desc(irq);
 if (!desc)
     return -EINVAL;
@@ -229,7 +225,7 @@ if (!desc)
 
 The `irq_to_desc` function checks that given `irq` number is less than maximum number of IRQs and returns the irq descriptor where the `irq` number is offset from the `irq_desc` array:
 
-```C
+```c
 struct irq_desc *irq_to_desc(unsigned int irq)
 {
         return (irq < NR_IRQS) ? irq_desc + irq : NULL;
@@ -238,14 +234,14 @@ struct irq_desc *irq_to_desc(unsigned int irq)
 
 As we have converted `irq` number to the `irq` descriptor we make the check the status of the descriptor that an interrupt can be requested:
 
-```C
+```c
 if (!irq_settings_can_request(desc) || WARN_ON(irq_settings_is_per_cpu_devid(desc)))
     return -EINVAL;
 ```
 
 and exit with the `-EINVAL` otherwise. After this we check the given interrupt handler. If it was not passed to the `request_irq` function, we check the `thread_fn`. If both handlers are `NULL`, we return with the `-EINVAL`. If an interrupt handler was not passed to the `request_irq` function, but the `thread_fn` is not null, we set handler to the `irq_default_primary_handler`:
 
-```C
+```c
 if (!handler) {
     if (!thread_fn)
         return -EINVAL;
@@ -255,15 +251,15 @@ if (!handler) {
 
 In the next step we allocate memory for our `irqaction` with the `kzalloc` function and return from the function if this operation was not successful:
 
-```C
+```c
 action = kzalloc(sizeof(struct irqaction), GFP_KERNEL);
 if (!action)
     return -ENOMEM;
 ```
 
-More about `kzalloc` will be in the separate chapter about [memory management](https://0xax.gitbook.io/linux-insides/summary/mm) in the Linux kernel. As we allocated space for the `irqaction`, we start to initialize this structure with the values of interrupt handler, interrupt flags, device name, etc:
+More about `kzalloc` will be in the separate chapter about [memory management](052%20Memory%20management%20-%20Overview.md) in the Linux kernel. As we allocated space for the `irqaction`, we start to initialize this structure with the values of interrupt handler, interrupt flags, device name, etc:
 
-```C
+```c
 action->handler = handler;
 action->thread_fn = thread_fn;
 action->flags = irqflags;
@@ -273,7 +269,7 @@ action->dev_id = dev_id;
 
 In the end of the `request_threaded_irq` function we call the `__setup_irq` function from the [kernel/irq/manage.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/irq/manage.c) and registers a given `irqaction`. Release memory for the `irqaction` and return:
 
-```C
+```c
 chip_bus_lock(desc);
 retval = __setup_irq(irq, desc, action);
 chip_bus_sync_unlock(desc);
@@ -288,7 +284,7 @@ Note that the call of the `__setup_irq` function is placed between the `chip_bus
 
 In the next step we create an irq handler thread with the `kthread_create` function, if the given interrupt is not nested and the `thread_fn` is not `NULL`:
 
-```C
+```c
 if (new->thread_fn && !nested) {
 	struct task_struct *t;
 	t = kthread_create(irq_thread, new, "irq/%d-%s", irq, new->name);
@@ -298,12 +294,11 @@ if (new->thread_fn && !nested) {
 
 And fill the rest of the given interrupt descriptor fields in the end. So, our `16` and `17` interrupt request lines are registered and the `serial21285_rx_chars` and `serial21285_tx_chars` functions will be invoked when an interrupt controller will get event related to these interrupts. Now let's look at what happens when an interrupt occurs.
 
-Prepare to handle an interrupt
---------------------------------------------------------------------------------
+## Prepare to handle an interrupt
 
-In the previous paragraph we saw the requesting of the irq line for the given interrupt descriptor and registration of the `irqaction` structure for the given interrupt. We already know that when an interrupt event occurs, an interrupt controller notifies the processor about this event and processor tries to find appropriate interrupt gate for this interrupt. If you have read the eighth [part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-8) of this chapter, you may remember the `native_init_IRQ` function. This function makes initialization of the local [APIC](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller). The following part of this function is the most interesting part for us right now:
+In the previous paragraph we saw the requesting of the irq line for the given interrupt descriptor and registration of the `irqaction` structure for the given interrupt. We already know that when an interrupt event occurs, an interrupt controller notifies the processor about this event and processor tries to find appropriate interrupt gate for this interrupt. If you have read the eighth [part](027%20Interrupts%20-%20Initialization%20of%20external%20hardware%20interrupts%20structures.md) of this chapter, you may remember the `native_init_IRQ` function. This function makes initialization of the local [APIC](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller). The following part of this function is the most interesting part for us right now:
 
-```C
+```c
 for_each_clear_bit_from(i, used_vectors, first_system_vector) {
 	set_intr_gate(i, irq_entries_start +
 		8 * (i - FIRST_EXTERNAL_VECTOR));
@@ -312,13 +307,13 @@ for_each_clear_bit_from(i, used_vectors, first_system_vector) {
 
 Here we iterate over all the cleared bit of the `used_vectors` bitmap starting at `first_system_vector` that is:
 
-```C
+```c
 int first_system_vector = FIRST_SYSTEM_VECTOR; // 0xef
 ```
 
 and set interrupt gates with the `i` vector number and the `irq_entries_start + 8 * (i - FIRST_EXTERNAL_VECTOR)` start address. Only one thing is unclear here - the `irq_entries_start`. This symbol defined in the [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/entry/entry_64.S) assembly file and provides `irq` entries. Let's look at it:
 
-```assembly
+```asm
 	.align 8
 ENTRY(irq_entries_start)
     vector=FIRST_EXTERNAL_VECTOR
@@ -340,15 +335,15 @@ Here we can see the [GNU assembler](https://en.wikipedia.org/wiki/GNU_Assembler)
 
 times. In the body of the `.rept` instruction we push entry stubs on the stack (note that we use negative numbers for the interrupt vector numbers, because positive numbers already reserved to identify [system calls](https://en.wikipedia.org/wiki/System_call)), increase the `vector` variable and jump on the `common_interrupt` label. In the `common_interrupt` we adjust vector number on the stack and execute `interrupt` number with the `do_IRQ` parameter:
 
-```assembly
+```asm
 common_interrupt:
 	addq	$-0x80, (%rsp)
 	interrupt do_IRQ
 ```
 
-The macro `interrupt` defined in the same source code file and saves [general purpose](https://en.wikipedia.org/wiki/Processor_register) registers on the stack, change the userspace `gs` on the kernel with the `SWAPGS` assembler instruction if need, increase [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) - `irq_count` variable that shows that we are in interrupt and call the `do_IRQ` function. This function defined in the [arch/x86/kernel/irq.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/irq.c) source code file and handles our device interrupt. Let's look at this function. The `do_IRQ` function takes one parameter - `pt_regs` structure that stores values of the userspace registers:
+The macro `interrupt` defined in the same source code file and saves [general purpose](https://en.wikipedia.org/wiki/Processor_register) registers on the stack, change the userspace `gs` on the kernel with the `SWAPGS` assembler instruction if need, increase [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) - `irq_count` variable that shows that we are in interrupt and call the `do_IRQ` function. This function defined in the [arch/x86/kernel/irq.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/irq.c) source code file and handles our device interrupt. Let's look at this function. The `do_IRQ` function takes one parameter - `pt_regs` structure that stores values of the userspace registers:
 
-```C
+```c
 __visible unsigned int __irq_entry do_IRQ(struct pt_regs *regs)
 {
     struct pt_regs *old_regs = set_irq_regs(regs);
@@ -367,7 +362,7 @@ At the beginning of this function we can see call of the `set_irq_regs` function
 
 In the next step we read the `irq` for the current cpu and call the `handle_irq` function:
 
-```C
+```c
 irq = __this_cpu_read(vector_irq[vector]);
 
 if (!handle_irq(irq, regs)) {
@@ -382,7 +377,7 @@ if (!handle_irq(irq, regs)) {
 
 The `handle_irq` function defined in the [arch/x86/kernel/irq_64.c](https://github.com/torvalds/linux/blob/arch/x86/kernel/irq_64.c) source code file, checks the given interrupt descriptor and call the `generic_handle_irq_desc`:
 
-```C
+```c
 desc = irq_to_desc(irq);
 	if (unlikely(!desc))
 		return false;
@@ -391,7 +386,7 @@ generic_handle_irq_desc(irq, desc);
 
 Where the `generic_handle_irq_desc` calls the interrupt handler:
 
-```C
+```c
 static inline void generic_handle_irq_desc(unsigned int irq, struct irq_desc *desc)
 {
        desc->handle_irq(irq, desc);
@@ -402,7 +397,7 @@ But stop... What is it `handle_irq` and why do we call our interrupt handler fro
 
 In the end of the `do_IRQ` function we call the `irq_exit` function that will exit from the interrupt context, the `set_irq_regs` with the old userspace registers and return:
 
-```C
+```c
 irq_exit();
 set_irq_regs(old_regs);
 return 1;
@@ -410,12 +405,11 @@ return 1;
 
 We already know that when an `IRQ` finishes its work, deferred interrupts will be executed if they exist.
 
-Exit from interrupt
---------------------------------------------------------------------------------
+## Exit from interrupt
 
-Ok, the interrupt handler finished its execution and now we must return from the interrupt. When the work of the `do_IRQ` function is finished, we will return back to the assembler code in the [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/entry/entry_64.S) to the `ret_from_intr` label. First of all we disable interrupts with the `DISABLE_INTERRUPTS` macro that expands to the `cli` instruction and decreases value of the `irq_count` [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) variable. Remember, this variable had value - `1`, when we were in interrupt context:
+Ok, the interrupt handler finished its execution and now we must return from the interrupt. When the work of the `do_IRQ` function is finished, we will return back to the assembler code in the [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/entry/entry_64.S) to the `ret_from_intr` label. First of all we disable interrupts with the `DISABLE_INTERRUPTS` macro that expands to the `cli` instruction and decreases value of the `irq_count` [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) variable. Remember, this variable had value - `1`, when we were in interrupt context:
 
-```assembly
+```asm
 DISABLE_INTERRUPTS(CLBR_NONE)
 TRACE_IRQS_OFF
 decl	PER_CPU_VAR(irq_count)
@@ -423,19 +417,19 @@ decl	PER_CPU_VAR(irq_count)
 
 In the last step we check the previous context (user or kernel), restore it in a correct way and exit from an interrupt with the:
 
-```assembly
+```asm
 INTERRUPT_RETURN
 ```
 
 where the `INTERRUPT_RETURN` macro is:
 
-```C
+```c
 #define INTERRUPT_RETURN	jmp native_iret
 ```
 
 and
 
-```assembly
+```asm
 ENTRY(native_iret)
 
 .global native_irq_return_iret
@@ -445,17 +439,15 @@ native_irq_return_iret:
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
-It is the end of the tenth part of the [Interrupts and Interrupt Handling](https://0xax.gitbook.io/linux-insides/summary/interrupts) chapter and as you have read in the beginning of this part - it is the last part of this chapter. This chapter started from the explanation of the theory of interrupts and we have learned what is it interrupt and kinds of interrupts, then we saw exceptions and handling of this kind of interrupts, deferred interrupts and finally we looked on the hardware interrupts and the handling of theirs in this part. Of course, this part and even this chapter does not cover full aspects of interrupts and interrupt handling in the Linux kernel. It is not realistic to do this. At least for me. It was the big part, I don't know how about you, but it was really big for me. This theme is much bigger than this chapter and I am not sure that somewhere there is a book that covers it. We have missed many part and aspects of interrupts and interrupt handling, but I think it will be good point to dive in the kernel code related to the interrupts and interrupts handling.
+It is the end of the tenth part of the [Interrupts and Interrupt Handling](019%20Interrupts%20-%20Overview.md) chapter and as you have read in the beginning of this part - it is the last part of this chapter. This chapter started from the explanation of the theory of interrupts and we have learned what is it interrupt and kinds of interrupts, then we saw exceptions and handling of this kind of interrupts, deferred interrupts and finally we looked on the hardware interrupts and the handling of theirs in this part. Of course, this part and even this chapter does not cover full aspects of interrupts and interrupt handling in the Linux kernel. It is not realistic to do this. At least for me. It was the big part, I don't know how about you, but it was really big for me. This theme is much bigger than this chapter and I am not sure that somewhere there is a book that covers it. We have missed many part and aspects of interrupts and interrupt handling, but I think it will be good point to dive in the kernel code related to the interrupts and interrupts handling.
 
 If you have any questions or suggestions write me a comment or ping me at [twitter](https://twitter.com/0xAX).
 
 **Please note that English is not my first language, And I am really sorry for any inconvenience. If you find any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [Serial driver documentation](https://www.kernel.org/doc/Documentation/serial/driver)
 * [StrongARM** SA-110/21285 Evaluation Board](http://netwinder.osuosl.org/pub/netwinder/docs/intel/datashts/27813501.pdf)
@@ -464,13 +456,13 @@ Links
 * [initcall](http://kernelnewbies.org/Documents/InitcallMechanism)
 * [uart](https://en.wikipedia.org/wiki/Universal_asynchronous_receiver/transmitter)
 * [ISA](https://en.wikipedia.org/wiki/Industry_Standard_Architecture)
-* [memory management](https://0xax.gitbook.io/linux-insides/summary/mm)
+* [memory management](052%20Memory%20management%20-%20Overview.md)
 * [i2c](https://en.wikipedia.org/wiki/I%C2%B2C)
 * [APIC](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller)
 * [GNU assembler](https://en.wikipedia.org/wiki/GNU_Assembler)
 * [Processor register](https://en.wikipedia.org/wiki/Processor_register)
-* [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)
 * [pid](https://en.wikipedia.org/wiki/Process_identifier)
 * [device tree](https://en.wikipedia.org/wiki/Device_tree)
 * [system calls](https://en.wikipedia.org/wiki/System_call)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-9)
+* [Previous part](028%20Interrupts%20-%20Softirq%2C%20Tasklets%20and%20Workqueues.md)

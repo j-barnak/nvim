@@ -4,7 +4,7 @@ Let's create a library, and then see how to link it to another crate.
 
 In `rary.rs`:
 
-```rust,ignore
+```rust
 pub fn public_function() {
     println!("called rary's `public_function()`");
 }
@@ -20,7 +20,7 @@ pub fn indirect_access() {
 }
 ```
 
-```shell
+```bash
 $ rustc --crate-type=lib rary.rs
 $ ls lib*
 library.rlib

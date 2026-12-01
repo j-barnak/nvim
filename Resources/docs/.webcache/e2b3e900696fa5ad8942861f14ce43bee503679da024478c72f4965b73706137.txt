@@ -40,53 +40,59 @@ Raising the limit was constrained by a performance promise: `struct uid_gid_map`
 
 That design shipped as [`6397fac4915a`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6397fac4915ab3002dc15aae751455da1a852f25) ("userns: bump idmap limits to 340") in v4.15:
 
-    /* include/linux/user_namespace.h */
-    #define UID_GID_MAP_MAX_BASE_EXTENTS 5
-    #define UID_GID_MAP_MAX_EXTENTS 340
+```
+/* include/linux/user_namespace.h */
+#define UID_GID_MAP_MAX_BASE_EXTENTS 5
+#define UID_GID_MAP_MAX_EXTENTS 340
 
-    struct uid_gid_map { /* 64 bytes -- 1 cache line */
-        u32 nr_extents;
-        union {
-            struct uid_gid_extent extent[UID_GID_MAP_MAX_BASE_EXTENTS];
-            struct {
-                struct uid_gid_extent *forward;
-                struct uid_gid_extent *reverse;
-            };
+struct uid_gid_map { /* 64 bytes -- 1 cache line */
+    u32 nr_extents;
+    union {
+        struct uid_gid_extent extent[UID_GID_MAP_MAX_BASE_EXTENTS];
+        struct {
+            struct uid_gid_extent *forward;
+            struct uid_gid_extent *reverse;
         };
     };
+};
+```
 
 At five extents or fewer, `extent[]` is used and both directions scan the same entries. Past five, the union switches to two heap arrays holding the *same* extents in two different sort orders, and both lookups become `bsearch()`. `sort_idmaps()` built the second array by copying the first:
 
-    /* kernel/user_namespace.c, pre-fix */
-    static int sort_idmaps(struct uid_gid_map *map)
-    {
-        if (map->nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS)
-            return 0;
-
-        /* Sort forward array. */
-        sort(map->forward, map->nr_extents, sizeof(struct uid_gid_extent),
-             cmp_extents_forward, NULL);
-
-        /* Only copy the memory from forward we actually need. */
-        map->reverse = kmemdup(map->forward, ...);
-        ...
-        /* Sort reverse array. */
-        sort(map->reverse, map->nr_extents, sizeof(struct uid_gid_extent),
-             cmp_extents_reverse, NULL);
+```
+/* kernel/user_namespace.c, pre-fix */
+static int sort_idmaps(struct uid_gid_map *map)
+{
+    if (map->nr_extents <= UID_GID_MAP_MAX_BASE_EXTENTS)
         return 0;
-    }
+
+    /* Sort forward array. */
+    sort(map->forward, map->nr_extents, sizeof(struct uid_gid_extent),
+         cmp_extents_forward, NULL);
+
+    /* Only copy the memory from forward we actually need. */
+    map->reverse = kmemdup(map->forward, ...);
+    ...
+    /* Sort reverse array. */
+    sort(map->reverse, map->nr_extents, sizeof(struct uid_gid_extent),
+         cmp_extents_reverse, NULL);
+    return 0;
+}
+```
 
 The other thing to know about `map_write()` is that `lower_first` means two different things at two different times. While the map is being parsed out of the buffer the user wrote to `/proc/<pid>/uid_map`, `lower_first` holds an ID *in the parent namespace*. Only afterwards does a loop translate each one through the parent's map into a kernel-global ID:
 
-        /* Map the lower ids from the parent user namespace to the
-         * kernel global id space.
-         */
-        for (idx = 0; idx < new_map.nr_extents; idx++) {
-            ...
-            lower_first = map_id_range_down(parent_map, e->lower_first, e->count);
-            ...
-            e->lower_first = lower_first;
-        }
+```
+    /* Map the lower ids from the parent user namespace to the
+     * kernel global id space.
+     */
+    for (idx = 0; idx < new_map.nr_extents; idx++) {
+        ...
+        lower_first = map_id_range_down(parent_map, e->lower_first, e->count);
+        ...
+        e->lower_first = lower_first;
+    }
+```
 
 Pre-fix, `sort_idmaps()` ran **before** that loop, and the loop walked only `new_map.forward`.
 
@@ -96,16 +102,20 @@ Because `map->reverse` was a `kmemdup()` of `map->forward` taken before translat
 
 In a top-level namespace this is invisible: the parent is `init_user_ns`, so parent IDs *are* kernel IDs and the missing translation is the identity. The bug only appears one level down, and only past five extents. Jann Horn's [report](https://project-zero.issues.chromium.org/issues/42450783) gives the minimal recipe — a first namespace `NS1` with
 
-    0 100000 1000
+```
+0 100000 1000
+```
 
 then, from inside `NS1`, a nested `NS2` with six extents:
 
-    0 0 1
-    1 1 1
-    2 2 1
-    3 3 1
-    4 4 1
-    5 5 995
+```
+0 0 1
+1 1 1
+2 2 1
+3 3 1
+4 4 1
+5 5 995
+```
 
 `NS2` crosses the five-extent threshold, so it uses the two-array path. Its `lower_first` values are `0..999` — IDs in `NS1` — which should translate to kernel IDs `100000..100999`. The forward array gets that translation; the reverse array does not. As Horn put it:
 
@@ -123,8 +133,10 @@ An unmapped kernel UID is supposed to be one your namespaced root has no authori
 
 Horn's transcript makes the outcome concrete. Inside `NS1`, `/etc/shadow` shows up as owned by `nobody`/`nogroup` and reading it fails. Inside `NS2` — a *less* privileged namespace by construction — the same file shows as `root shadow`, and:
 
-    nobody@ubuntu-18-04-vm:~/userns_4_15$ head -n1 /etc/shadow
-    root:!:17696:0:99999:7:::
+```
+nobody@ubuntu-18-04-vm:~/userns_4_15$ head -n1 /etc/shadow
+root:!:17696:0:99999:7:::
+```
 
 That is an unprivileged local user reading the shadow file on a stock Ubuntu 18.04 kernel, from a normal account with `uidmap` installed and subuid ranges allocated. The CVE affects every kernel from 4.15 through 4.19.1 — roughly a year of releases, covering the kernels shipped in Ubuntu 18.04 LTS, Kubuntu 18.04, Linux Mint 19 and Fedora Workstation 28, all of which the [Metasploit module](https://www.rapid7.com/db/modules/exploit/linux/local/nested_namespace_idmap_limit_priv_esc/) lists as tested targets.
 
@@ -136,7 +148,7 @@ The root cause is a **derived copy taken before the source was finished**. `map-
 
 Underneath that sits a subtler hazard: `lower_first` is a single `u32` field that holds a parent-namespace ID during parsing and a kernel-global ID after installation. It is the same type, the same name, and the same struct member throughout — a temporal type change with no compiler-visible marker. The forward array crossed that boundary; the reverse array never did.
 
-It is worth being clear that this was not unreviewed code. The 340-extent series went through multiple revisions across three weeks with Serge Hallyn and Eric Biederman replying on the thread (Tycho Andersen was Cc'd but didn't post), plus a [five-patch follow-up series](https://lore.kernel.org/all/871sliubhj.fsf_-_@xmission.com/) from Biederman — where Peter Zijlstra, Nikolay Borisov and Joe Perches did review — that found a genuine correctness bug of a different kind — `nr_extents` being read twice while the map was being written, so that "it could be 0 the first time and \> 5 the second time, which would lead to misinterpreting the union fields." That review was attentive; it was attentive to concurrency, cache lines and memory barriers, which is where the danger looked like it was. A one-time initialization ordering mistake in the write path was not the risk class anyone was scanning for.
+It is worth being clear that this was not unreviewed code. The 340-extent series went through multiple revisions across three weeks with Serge Hallyn and Eric Biederman replying on the thread (Tycho Andersen was Cc'd but didn't post), plus a [five-patch follow-up series](https://lore.kernel.org/all/871sliubhj.fsf_-_@xmission.com/) from Biederman — where Peter Zijlstra, Nikolay Borisov and Joe Perches did review — that found a genuine correctness bug of a different kind — `nr_extents` being read twice while the map was being written, so that "it could be 0 the first time and > 5 the second time, which would lead to misinterpreting the union fields." That review was attentive; it was attentive to concurrency, cache lines and memory barriers, which is where the danger looked like it was. A one-time initialization ordering mistake in the write path was not the risk class anyone was scanning for.
 
 Finally, the buggy path was almost unreachable by accident. Six or more extents is unusual; six or more extents *in a nested namespace* is unusual squared. Container runtimes that use many extents typically do so at the outermost namespace, where the parent is `init_user_ns` and the missing translation is a no-op. The bug therefore produced no functional complaints for a year — no wrong `ls` output, no broken container, nothing to bisect — until someone went looking for it deliberately.
 
@@ -144,26 +156,28 @@ Finally, the buggy path was almost unreachable by accident. Six or more extents 
 
 [`d2f007dbe7e4`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=d2f007dbe7e4c9583eea6eb04d60001e85c6f1bd) ("userns: also map extents in the reverse map to kernel IDs"), authored by Jann Horn on November 5, 2018, is eight lines added and four removed. It moves `sort_idmaps()` from before the translation loop to after it:
 
-    -   ret = sort_idmaps(&new_map);
-    -   if (ret < 0)
-    -       goto out;
-    -
-        ret = -EPERM;
-        /* Map the lower ids from the parent user namespace to the
-         * kernel global id space.
-         */
-        for (idx = 0; idx < new_map.nr_extents; idx++) {
-            ...
-            e->lower_first = lower_first;
-        }
+```
+-   ret = sort_idmaps(&new_map);
+-   if (ret < 0)
+-       goto out;
+-
+    ret = -EPERM;
+    /* Map the lower ids from the parent user namespace to the
+     * kernel global id space.
+     */
+    for (idx = 0; idx < new_map.nr_extents; idx++) {
+        ...
+        e->lower_first = lower_first;
+    }
 
-    +   /*
-    +    * If we want to use binary search for lookup, this clones the extent
-    +    * array and sorts both copies.
-    +    */
-    +   ret = sort_idmaps(&new_map);
-    +   if (ret < 0)
-    +       goto out;
++   /*
++    * If we want to use binary search for lookup, this clones the extent
++    * array and sorts both copies.
++    */
++   ret = sort_idmaps(&new_map);
++   if (ret < 0)
++       goto out;
+```
 
 The ordering is load-bearing in both directions, and the commit message says why:
 
@@ -177,13 +191,15 @@ The commit carries `Fixes: 6397fac4915a`, `Cc: stable@vger.kernel.org`, and both
 
 There is one genuine follow-up thread, and it is a late one. In July 2021 — two years and eight months after the fix — Richard Palethorpe of SUSE [posted a reproducer to LTP](https://lore.kernel.org/all/20210712162208.2396-1-rpalethorpe@suse.com/), `userns08`, tagged `{"linux-git", "d2f007dbe7e4"}` and `{"CVE", "CVE-2018-18955"}`, building the same two-level namespace with a six-extent inner map and asserting that opening a restricted file fails with `EACCES`. Cyril Hrubis reviewed it with routine style notes (use `TST_CHECKPOINT_WAKE_AND_WAIT()`, number checkpoints from zero, `SAFE_OPEN(..., O_CREAT, 0700)` was missing `O_WRONLY`) and a v2 addressed them. The interesting part is the timing: for nearly three years the only executable artifact that would have caught a regression here was Horn's exploit.
 
-    # Is this kernel on the two-array path for a given process?
-    wc -l < /proc/self/uid_map     # more than 5 lines => forward/reverse bsearch arrays in use
+```
+# Is this kernel on the two-array path for a given process?
+wc -l < /proc/self/uid_map     # more than 5 lines => forward/reverse bsearch arrays in use
 
-    # Reachability knobs (names vary by distro)
-    sysctl kernel.unprivileged_userns_clone   # if present, 0 blocks unprivileged userns creation
-    cat /proc/sys/user/max_user_namespaces    # 0 blocks it generically
-    ls -l /usr/bin/newuidmap                  # the setuid helper that grants a >1-ID first-level map
+# Reachability knobs (names vary by distro)
+sysctl kernel.unprivileged_userns_clone   # if present, 0 blocks unprivileged userns creation
+cat /proc/sys/user/max_user_namespaces    # 0 blocks it generically
+ls -l /usr/bin/newuidmap                  # the setuid helper that grants a >1-ID first-level map
+```
 
 ## What it taught us
 
@@ -210,10 +226,10 @@ Look for two things together: a data structure duplicated for lookup speed, and 
 
 - [NVD: CVE-2018-18955](https://nvd.nist.gov/vuln/detail/CVE-2018-18955) — CVSS 3.0 base score 7.0 HIGH, `AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H`, published November 16, 2018
 - [git.kernel.org: d2f007dbe7e4](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=d2f007dbe7e4c9583eea6eb04d60001e85c6f1bd) — "userns: also map extents in the reverse map to kernel IDs", the fix, which self-identifies as CVE-2018-18955
-- [lore.kernel.org: \[GIT PULL\] namespace fixes for v4.20-rc2](https://lore.kernel.org/lkml/87pnvcls3n.fsf@xmission.com/) — the fix's actual first public appearance, one day before the stable-review postings
+- [lore.kernel.org: [GIT PULL] namespace fixes for v4.20-rc2](https://lore.kernel.org/lkml/87pnvcls3n.fsf@xmission.com/) — the fix's actual first public appearance, one day before the stable-review postings
 - [git.kernel.org: 6397fac4915a](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6397fac4915ab3002dc15aae751455da1a852f25) — "userns: bump idmap limits to 340", the commit named in the `Fixes:` trailer
 - [Project Zero issue 1712](https://project-zero.issues.chromium.org/issues/42450783) — Jann Horn's original report, analysis and reproducer (formerly `bugs.chromium.org/p/project-zero/issues/detail?id=1712`)
-- [oss-security: broken uid/gid mapping for nested user namespaces with \>5 ranges](https://www.openwall.com/lists/oss-security/2018/11/16/1) — Horn's public disclosure post, November 16, 2018
+- [oss-security: broken uid/gid mapping for nested user namespaces with >5 ranges](https://www.openwall.com/lists/oss-security/2018/11/16/1) — Horn's public disclosure post, November 16, 2018
 - [lore.kernel.org: user namespaces: bump idmap limits](https://lore.kernel.org/all/20171004112009.22642-1-christian.brauner@ubuntu.com/) — the October 2017 review thread where the forward/reverse two-array design was proposed and agreed
 - [lore.kernel.org: userns: bump idmap limits, fixes & tweaks](https://lore.kernel.org/all/871sliubhj.fsf_-_@xmission.com/) — Eric Biederman's follow-up series, including the `nr_extents` read-twice fix
 - [lore.kernel.org: userns08, CVE-2018-18955: Broken id mappings in nested namespaces](https://lore.kernel.org/all/20210712162208.2396-1-rpalethorpe@suse.com/) — the LTP regression test added in July 2021, with Cyril Hrubis's review

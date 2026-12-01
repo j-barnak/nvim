@@ -3,7 +3,7 @@
 Collections are iterated in Rust using the *Iterator* trait. It's a bit more
 complicated than `Drop`:
 
-```rust ,ignore
+```rust
 pub trait Iterator {
     type Item;
     fn next(&mut self) -> Option<Self::Item>;
@@ -33,8 +33,7 @@ We actually already have all the tools to implement
 IntoIter using List's interface: just call `pop` over and over. As such, we'll
 just implement IntoIter as a newtype wrapper around List:
 
-
-```rust ,ignore
+```rust
 // Tuple structs are an alternative form of struct,
 // useful for trivial wrappers around other types.
 pub struct IntoIter<T>(List<T>);
@@ -56,7 +55,7 @@ impl<T> Iterator for IntoIter<T> {
 
 And let's write a test:
 
-```rust ,ignore
+```rust
 #[test]
 fn into_iter() {
     let mut list = List::new();

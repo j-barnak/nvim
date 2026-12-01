@@ -8,13 +8,13 @@ list *is*. Namely, we assumed that all the links go in the same direction.
 Instead, we can smash our list into two halves: one going to the left,
 and one going to the right:
 
-```rust ,ignore
+```rust
 // lib.rs
 // ...
 pub mod silly1;     // NEW!
 ```
 
-```rust ,ignore
+```rust
 // silly1.rs
 use crate::second::List as Stack;
 
@@ -30,7 +30,7 @@ We can also "walk" along the list by popping values off one end and onto the
 other. To avoid needless allocations, we're going to copy the source of
 our safe Stack to get access to its private details:
 
-```rust ,ignore
+```rust
 pub struct Stack<T> {
     head: Link<T>,
 }
@@ -89,7 +89,7 @@ impl<T> Drop for Stack<T> {
 
 And just rework `push` and `pop` a bit:
 
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: T) {
     let new_node = Box::new(Node {
         elem: elem,
@@ -120,7 +120,7 @@ fn pop_node(&mut self) -> Option<Box<Node<T>>> {
 
 Now we can make our List:
 
-```rust ,ignore
+```rust
 pub struct List<T> {
     left: Stack<T>,
     right: Stack<T>,
@@ -135,8 +135,7 @@ impl<T> List<T> {
 
 And we can do the usual stuff:
 
-
-```rust ,ignore
+```rust
 pub fn push_left(&mut self, elem: T) { self.left.push(elem) }
 pub fn push_right(&mut self, elem: T) { self.right.push(elem) }
 pub fn pop_left(&mut self) -> Option<T> { self.left.pop() }
@@ -149,8 +148,7 @@ pub fn peek_right_mut(&mut self) -> Option<&mut T> { self.right.peek_mut() }
 
 But most interestingly, we can walk around!
 
-
-```rust ,ignore
+```rust
 pub fn go_left(&mut self) -> bool {
     self.left.pop_node().map(|node| {
         self.right.push_node(node);
@@ -167,7 +165,7 @@ pub fn go_right(&mut self) -> bool {
 We return booleans here as just a convenience to indicate whether we actually
 managed to move. Now let's test this baby out:
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::List;
@@ -240,4 +238,3 @@ We can permanently walk over there by shifting the elements from one stack to
 the other, or we could just walk along the links with an `&mut`
 temporarily to do the changes. However the `&mut` can never go back up the
 list, while our finger can!
-

@@ -1,10 +1,10 @@
 # Filling In Random Bits
 
-Hey you said you wanted to be production-quality, didn't you? 
+Hey you said you wanted to be production-quality, didn't you?
 
 Here's some more random gunk to toss in to be a "good" collection:
 
-```rust ,ignore
+```rust
 impl<T> LinkedList<T> {
     pub fn is_empty(&self) -> bool {
         self.len == 0
@@ -19,7 +19,7 @@ impl<T> LinkedList<T> {
 
 And now we've got a bunch of traits to implement that everyone expects:
 
-```rust ,ignore
+```rust
 impl<T> Default for LinkedList<T> {
     fn default() -> Self {
         Self::new()

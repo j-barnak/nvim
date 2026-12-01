@@ -57,19 +57,19 @@ What did you just install on my computer!?
 
 > **NARRATOR:** Some weird stuff going on with toolchain versions:
 >
-> The tool we're installing, `miri`, works closely with rustc's internals, 
+> The tool we're installing, `miri`, works closely with rustc's internals,
 > so it's only available for nightly toolchains.
 >
-> `+nightly-2022-01-21` tells `rustup` we want to install miri with the rust 
+> `+nightly-2022-01-21` tells `rustup` we want to install miri with the rust
 > nightly toolchain for that date. I'm giving a specific date because sometimes
 > miri falls behind and can't be built for a few nightlies. rustup will
 > automatically download whatever toolchain we specify with `+` if we don't
 > have it installed yet.
 >
-> 2022-01-21 is just a nightly I know has miri support, which you can check 
+> 2022-01-21 is just a nightly I know has miri support, which you can check
 > [on this status page](https://rust-lang.github.io/rustup-components-history/).
 > You can just use `+nightly` if you're feeling lucky.
-> 
+>
 > Whenever we invoke miri via `cargo miri` we will also use this `+` syntax to
 > specify the toolchain we installed miri on. If you don't want to have to
 > specify it every time, you can use [`rustup override set`](https://rust-lang.github.io/rustup/overrides.html).
@@ -183,7 +183,6 @@ Wait why?
 *"You're about to think about memory models, trust me."*
 
 > **NARRATOR:** The mysterious person then proceeded to transform into a fox and scampered through a hole in the wall. The author then stared into the middle distance for several minutes while they tried to process everything that just happened.
-
 
 -------
 

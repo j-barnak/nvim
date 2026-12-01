@@ -14,7 +14,7 @@ The following is a list of derivable traits:
 * [`Default`][default], to create an empty instance of a data type.
 * [`Debug`][debug], to format a value using the `{:?}` formatter.
 
-```rust,editable
+```rust
 // `Centimeters`, a tuple struct that can be compared
 #[derive(PartialEq, PartialOrd)]
 struct Centimeters(f64);
@@ -62,7 +62,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [`derive`][derive]
 

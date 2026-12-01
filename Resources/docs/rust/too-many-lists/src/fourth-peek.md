@@ -10,7 +10,7 @@ Right?
 
 In fact, I think I can just copy-paste it!
 
-```rust ,ignore
+```rust
 pub fn peek_front(&self) -> Option<&T> {
     self.head.as_ref().map(|node| {
         &node.elem
@@ -20,7 +20,7 @@ pub fn peek_front(&self) -> Option<&T> {
 
 Wait. Not this time.
 
-```rust ,ignore
+```rust
 pub fn peek_front(&self) -> Option<&T> {
     self.head.as_ref().map(|node| {
         // BORROW!!!!
@@ -57,7 +57,7 @@ become a nightmare.
 So what's going on? To understand that, we need to go back to the definition of
 `borrow`:
 
-```rust ,ignore
+```rust
 fn borrow<'a>(&'a self) -> Ref<'a, T>
 fn borrow_mut<'a>(&'a self) -> RefMut<'a, T>
 ```
@@ -95,7 +95,7 @@ totally encapsulate the use of RefCells like that.
 But... what if we just give up on totally hiding our implementation details?
 What if we returns Refs?
 
-```rust ,ignore
+```rust
 pub fn peek_front(&self) -> Option<Ref<T>> {
     self.head.as_ref().map(|node| {
         node.borrow()
@@ -121,8 +121,7 @@ help: possible candidates are found in other modules, you can import them into s
 
 Blurp. Gotta import some stuff.
 
-
-```rust ,ignore
+```rust
 use std::cell::{Ref, RefCell};
 ```
 
@@ -151,7 +150,7 @@ Both of those options are *kinda* lame.
 Instead, we're going to go deeper down. Let's
 have some *fun*. Our source of fun is *this beast*:
 
-```rust ,ignore
+```rust
 map<U, F>(orig: Ref<'b, T>, f: F) -> Ref<'b, U>
     where F: FnOnce(&T) -> &U,
           U: ?Sized
@@ -167,7 +166,7 @@ there's no None-like case, but I digress.
 
 It's cool and that's all that matters to me. *I need this*.
 
-```rust ,ignore
+```rust
 pub fn peek_front(&self) -> Option<Ref<T>> {
     self.head.as_ref().map(|node| {
         Ref::map(node.borrow(), |node| &node.elem)
@@ -184,7 +183,7 @@ Awww yissss
 Let's make sure this is working by munging up the test from our stack. We need
 to do some munging to deal with the fact that Refs don't implement comparisons.
 
-```rust ,ignore
+```rust
 #[test]
 fn peek() {
     let mut list = List::new();
@@ -194,7 +193,6 @@ fn peek() {
     assert_eq!(&*list.peek_front().unwrap(), &3);
 }
 ```
-
 
 ```text
 > cargo test

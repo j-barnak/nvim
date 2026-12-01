@@ -1,50 +1,25 @@
 # Linternals: The User Virtual Address Space
 
-March 20, 2022
-
-[\#linux](https://sam4k.com/tags/linux/)
-
-[\#kernel](https://sam4k.com/tags/kernel/)
-
-[\#memory](https://sam4k.com/tags/memory/)
-
-
-
-Ready to get dive back into some Linternals? I hope so! So to recap, [last time](https://sam4k.com/linternals-virtual-memory-part-1/), we covered some virtual memory fundamentals including:
+Ready to get dive back into some Linternals? I hope so! So to recap, [last time](004%20Introducing%20Virtual%20Memory.md), we covered some virtual memory fundamentals including:
 
 - Virtual vs physical memory
 - The virtual address space
 - The VM split (user and kernel virtual address spaces)
 
-This time we’re going to zoom in and focus on the two parts of the virtual memory split, taking a look at the user and kernel virtual address spaces.
+This time we're going to zoom in and focus on the two parts of the virtual memory split, taking a look at the user and kernel virtual address spaces.
 
-Hopefully, after that, we’ll have a good idea of how - and why - our Linux system uses virtual memory. At which point we’ll take a look at how this is all implemented behind the scenes, examining some kernel and hardware specifics!
-
-## Contents
-
-- [0x04 User Virtual Address Space](https://sam4k.com/linternals-virtual-memory-0x02/#0x04-user-virtual-address-space)
-  - [Userspace Mappings](https://sam4k.com/linternals-virtual-memory-0x02/#userspace-mappings)
-  - [The Setup](https://sam4k.com/linternals-virtual-memory-0x02/#the-setup)
-    - brk()
-    - mmap()
-    - mprotect()
-    - execve()
-  - [Threads](https://sam4k.com/linternals-virtual-memory-0x02/#threads)
-  - [ASLR](https://sam4k.com/linternals-virtual-memory-0x02/#aslr)
-  - [Wrapping Up In UVAS](https://sam4k.com/linternals-virtual-memory-0x02/#wrapping-up-in-uvas)
-- [Next Time!](https://sam4k.com/linternals-virtual-memory-0x02/#next-time)
+Hopefully, after that, we'll have a good idea of how - and why - our Linux system uses virtual memory. At which point we'll take a look at how this is all implemented behind the scenes, examining some kernel and hardware specifics!
 
 ## 0x04 User Virtual Address Space
 
-Alrighty then, first things first, let’s actually take a look at what a typical process actually uses the user virtual address space (UVAS) for. Luckily, I don’t have to whip up a diagram for this, as we can use the `/proc` filesystem!
+Alrighty then, first things first, let's actually take a look at what a typical process actually uses the user virtual address space (UVAS) for. Luckily, I don't have to whip up a diagram for this, as we can use the `/proc` filesystem!
 
-❓
-
-procfs is a virtual filesystem that is created at boot. It acts as an interface to internal data structures in the kernel. It can be used to obtain information about the system and to change certain kernel parameters at runtime (sysctl). \[1\]
+> [!NOTE]
+> procfs is a virtual filesystem that is created at boot. It acts as an interface to internal data structures in the kernel. It can be used to obtain information about the system and to change certain kernel parameters at runtime (sysctl). [1]
 
 Inside procfs, you can inspect running processes by PID. For example, the file `/proc/854/maps` will contain information about the mappings for process with PID 854.
 
-To make life easier, there’s a handy link, `/proc/self/`, which will point to the process currently reading the file - pretty neat! Beyond `maps`, there’s all sorts of information we can learn from procfs; check `man procfs` for more info.
+To make life easier, there's a handy link, `/proc/self/`, which will point to the process currently reading the file - pretty neat! Beyond `maps`, there's all sorts of information we can learn from procfs; check `man procfs` for more info.
 
 ------------------------------------------------------------------------
 
@@ -52,11 +27,11 @@ To make life easier, there’s a handy link, `/proc/self/`, which will point to 
 
 ### Userspace Mappings
 
-Back on topic! Let’s use the procfs to take a closer look at what our UVAS is being used for. From the man page, we learn the `maps` procfs file contains “the currently mapped memory regions and their access permissions"m for a process.
+Back on topic! Let's use the procfs to take a closer look at what our UVAS is being used for. From the man page, we learn the `maps` procfs file contains "the currently mapped memory regions and their access permissions"m for a process.
 
-We’ll touch more on the implementation later, but for now it’s worth remembering that the virtual address space is **vast** and largely empty. If a process needs to use some memory, either to load the contents of a file or to store data, it will ask the kernel to map that memory appropriately. Now that virtual address is actually pointing to something.
+We'll touch more on the implementation later, but for now it's worth remembering that the virtual address space is **vast** and largely empty. If a process needs to use some memory, either to load the contents of a file or to store data, it will ask the kernel to map that memory appropriately. Now that virtual address is actually pointing to something.
 
-Using the `self` link we talked about earlier, and the `maps` file, we can use `cat` to output the details of it’s own memory mappings:
+Using the `self` link we talked about earlier, and the `maps` file, we can use `cat` to output the details of it's own memory mappings:
 
 ``` console
 $ cat /proc/self/maps 
@@ -87,7 +62,7 @@ $ cat /proc/self/maps
 ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsyscall]
 ```
 
-Sweet! Well, there’s a lot to unpack here, though some of it should look familiar. Consulting `man procfs` we can see the columns are as follows:
+Sweet! Well, there's a lot to unpack here, though some of it should look familiar. Consulting `man procfs` we can see the columns are as follows:
 
 `(virtual) address,   perms,   offset,   dev,   inode,   pathname`
 
@@ -95,38 +70,38 @@ If we recall from last time, on a typical x86_64 setup like mine, the most signi
 
 This means we can normally spot kernel addresses at a glance as they begin `0xffff....` while userspace addresses begin with `0x0000...` and are as a result typically shorter.
 
-Anyway, before we scroll too far away from the code block (oops), let’s unpack some of these lines of output shall we?
+Anyway, before we scroll too far away from the code block (oops), let's unpack some of these lines of output shall we?
 
-- **Lines 2-6**: here we can see the mappings for the binary being run, found at `/usr/bin/cat`. Why is there multiple mappings for one binary file? Typically programs are made up of multiple sections, with differing perms. The .text section where the code is? We’ll want that readable & executable. Some portions of data, like our static consts want to be read only (.rodata), while mutable data wants to be readable and writable (.data) \[1\]
+- **Lines 2-6**: here we can see the mappings for the binary being run, found at `/usr/bin/cat`. Why is there multiple mappings for one binary file? Typically programs are made up of multiple sections, with differing perms. The .text section where the code is? We'll want that readable & executable. Some portions of data, like our static consts want to be read only (.rodata), while mutable data wants to be readable and writable (.data) [1]
 - **Line 7:** procfs uses the pseudo-path `[heap]` to describe the mapping for the heap (no surprise there); a dynamic memory pool
-- **Lines 8,10-15:** next up we can see several shared libraries being mapped into memory, for the program to use. We can see locale information and libc; again these may be split up into multiple mappings as touched on a moment ago \[2\]
-- **Lines 9,16,17:** these weird mappings with no pathname, are called **anonymous mappings** and are not backed by any file. This is essentially a blank memory region that a userspace process can use at it’s discretion. Examples of anonymous mappings include both the stack and the heap \[3\]
+- **Lines 8,10-15:** next up we can see several shared libraries being mapped into memory, for the program to use. We can see locale information and libc; again these may be split up into multiple mappings as touched on a moment ago [2]
+- **Lines 9,16,17:** these weird mappings with no pathname, are called **anonymous mappings** and are not backed by any file. This is essentially a blank memory region that a userspace process can use at it's discretion. Examples of anonymous mappings include both the stack and the heap [3]
 - **Lines 18-22:** `ld.so` is the dynamic linker that is invoked anytime we run a dynamically linked program (a quick check of `file /usr/bin/cat` will confirm this is indeed a dynamically linked program!)
-- **Line 23:** another pseudo-path, `[stack]` is the mapping for our process’s stack space
-- **Line 25:** The “virtual dynamic shared object” (or vDSO) is a small shared library exported by the kernel to accelerate the execution of certain system calls that do not necessarily have to run in kernel space \[5\]
-- **Line 24:** The `vvar` is a special page mapped into memory in order to store a “mirror” of kernel variables required by the virtual syscalls exported by the kernel
-- **Line 26:** The `vsyscall` mapping is actually defunct; it was a legacy mapping that actually provided an executable mapping of kernel code for specific syscalls that didn’t require elevated privileges and hence the whole user  -\> kernel mode context switch. Suffice to say it’s defunct now, and calls to vsyscall table still work for compatible, but now actually trap and act as a normal syscall \[6\]
+- **Line 23:** another pseudo-path, `[stack]` is the mapping for our process's stack space
+- **Line 25:** The "virtual dynamic shared object" (or vDSO) is a small shared library exported by the kernel to accelerate the execution of certain system calls that do not necessarily have to run in kernel space [5]
+- **Line 24:** The `vvar` is a special page mapped into memory in order to store a "mirror" of kernel variables required by the virtual syscalls exported by the kernel
+- **Line 26:** The `vsyscall` mapping is actually defunct; it was a legacy mapping that actually provided an executable mapping of kernel code for specific syscalls that didn't require elevated privileges and hence the whole user  -> kernel mode context switch. Suffice to say it's defunct now, and calls to vsyscall table still work for compatible, but now actually trap and act as a normal syscall [6]
 
-And just like that we’ve pieced together the various userspace (and some kernel stuff) mappings for an everyday program like `cat`! Pretty neat. In addition we’ve dived into some of the tools the kernel provides us to examine this information.
+And just like that we've pieced together the various userspace (and some kernel stuff) mappings for an everyday program like `cat`! Pretty neat. In addition we've dived into some of the tools the kernel provides us to examine this information.
 
 ------------------------------------------------------------------------
 
 1.  For more information on the different sections of our binary, we can cross-reference the `offset` information we get from `/proc/self/maps` with the ELF section headers using `objdump -h /usr/bin/cat`
-2.  `ldd` lets us print the shared libraries required by a program, we can explore this more by checking out `ldd /usr/bin/cat`, though for reasons out of scope for this talk, it won’t look identically to our `maps` output
-3.  If we want to get ahead of ourselves, `man 2 mmap` \[4\] describes the system call userspace programs use to ask the kernel to map regions of memory
+2.  `ldd` lets us print the shared libraries required by a program, we can explore this more by checking out `ldd /usr/bin/cat`, though for reasons out of scope for this talk, it won't look identically to our `maps` output
+3.  If we want to get ahead of ourselves, `man 2 mmap` [4] describes the system call userspace programs use to ask the kernel to map regions of memory
 4.  The `2` in `man 2 mmap` says we want to look at man section 2, for syscalls, and not section 3 for lib functions. `man -k mmap` lets us search all the sections for references to `mmap`
 5.  [Implementing virtual system calls @ LWN](https://lwn.net/Articles/615809/)
 6.  As expected, we can see the vsycall adress is located within the kernel half of the virtual address space, by the leading `0xffff...`
 
 ### The Setup
 
-I think I’m going to cover kernel and hardware side of things in coming sections, but I think it’s worth touching on how we go from running `cat /proc/self/maps` to the memory mapping we saw above.
+I think I'm going to cover kernel and hardware side of things in coming sections, but I think it's worth touching on how we go from running `cat /proc/self/maps` to the memory mapping we saw above.
 
+*Image:* [how_that_happeen.gif](https://sam4k.com/content/images/2022/03/how_that_happeen.gif)
 
+In the last part we mentioned that system calls act as the fundamental interface between userspace applications and the kernel. If an unprivileged userspace process needs to do a privileged action (e.g. map some memory), it can use the syscall interface to ask the kernel to carry out this action on it's behalf [1].
 
-In the last part we mentioned that system calls act as the fundamental interface between userspace applications and the kernel. If an unprivileged userspace process needs to do a privileged action (e.g. map some memory), it can use the syscall interface to ask the kernel to carry out this action on it’s behalf \[1\].
-
-Now that we know what’s being mapped, let’s have a closer look on how, by revisiting `strace`. `strace` simply traces the system calls and signals made by a program. As we know memory mapping is handled by the kernel and system calls are how programs get the kernel to do this, `strace` seems like a good bet!
+Now that we know what's being mapped, let's have a closer look on how, by revisiting `strace`. `strace` simply traces the system calls and signals made by a program. As we know memory mapping is handled by the kernel and system calls are how programs get the kernel to do this, `strace` seems like a good bet!
 
 ``` console
 $ strace cat /proc/self/maps
@@ -211,17 +186,16 @@ exit_group(0)                           = ?
 +++ exited with 0 +++
 ```
 
-As we mentioned last time, there’s **a lot going on here** for a program we expect to just be doing the equivalent of `read(/proc/self/maps)` and `write(stdout`. In fact, on **line 47** & **48** we can see just that happening. So what’s up with the rest?
+As we mentioned last time, there's **a lot going on here** for a program we expect to just be doing the equivalent of `read(/proc/self/maps)` and `write(stdout`. In fact, on **line 47** & **48** we can see just that happening. So what's up with the rest?
 
-I’m thinking it might be out-of-scope for this post to do a line-by-line breakdown (maybe a more specific post about ELFs and processes and stuff?), but let’s highlight some of the main syscalls used for setting up our memory mapping:
+I'm thinking it might be out-of-scope for this post to do a line-by-line breakdown (maybe a more specific post about ELFs and processes and stuff?), but let's highlight some of the main syscalls used for setting up our memory mapping:
 
 #### brk()
 
-The `brk()` syscall is used to adjust the location of the “program break”, which defines the end of the process’s data segment (aka end of the heap).
+The `brk()` syscall is used to adjust the location of the "program break", which defines the end of the process's data segment (aka end of the heap).
 
-❓
-
-`void *brk(void *addr);`
+> [!NOTE]
+> `void *brk(void *addr);`
 
 `brk(NULL)` makes no adjustment, so returns the current program break. We can see this on **line 3**, which is likely called during initialisation to figure out where the current heap ends, for memory management libs like malloc.
 
@@ -229,24 +203,22 @@ Later on **line 37** we can see another call to `brk()`, asking to extend the pr
 
 #### mmap()
 
-This is the big gun, responsible for the fabled “mappings” we’ve been yapping on about. The `mmap()` syscall is used to create memory mappings (and `munmap()` for unmapping them). For more info on args and more, don’t forget to console `man 2 mmap`.
+This is the big gun, responsible for the fabled "mappings" we've been yapping on about. The `mmap()` syscall is used to create memory mappings (and `munmap()` for unmapping them). For more info on args and more, don't forget to console `man 2 mmap`.
 
-❓
-
-`void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);`
+> [!NOTE]
+> `void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);`
 
 Remember, we can use `mmap()` to either map a file or device to virtual memory or simply to allocate a black region of memory to a virtual address:
 
-- On **line 10** we `openat()` our libc, identified by file descriptor 3. Then in **lines 18-22** we can see we make a series of `mmap()`’s with the fd arg set to 3; we can then cross-reference the permissions (e.g. `PROT_READ|PROT_WRITE`) and return addresses with the libc mappings we can see in our `maps` output on **lines 56-61**
-- Conversely we can see some anonymous mappings, where the fd is set to `-1` and `mmap()` is passed the flag `MAP_ANONYMOUS`,  like  **line 46** \[2\]
+- On **line 10** we `openat()` our libc, identified by file descriptor 3. Then in **lines 18-22** we can see we make a series of `mmap()`'s with the fd arg set to 3; we can then cross-reference the permissions (e.g. `PROT_READ|PROT_WRITE`) and return addresses with the libc mappings we can see in our `maps` output on **lines 56-61**
+- Conversely we can see some anonymous mappings, where the fd is set to `-1` and `mmap()` is passed the flag `MAP_ANONYMOUS`,  like  **line 46** [2]
 
 #### mprotect()
 
-If  `mmap()` is the big gun, then `mprotect()` is the syscall used set the protections for a mapped region of memory (yeah, I couldn’t think of an analogy okay).  Typically these protections may be any combination of read, write and execute access flags.
+If  `mmap()` is the big gun, then `mprotect()` is the syscall used set the protections for a mapped region of memory (yeah, I couldn't think of an analogy okay).  Typically these protections may be any combination of read, write and execute access flags.
 
-❓
-
-`int mprotect(void *addr, size_t len, int prot);`
+> [!NOTE]
+> `int mprotect(void *addr, size_t len, int prot);`
 
 While we can include protection flags via the `prot`  arg for `mmap()`, `mprotect()` allows us to set page granular access flags which we can update with each call, without having to map new regions of memory each time.
 
@@ -254,25 +226,24 @@ While we can include protection flags via the `prot`  arg for `mmap()`, `mprote
 
 Some of you might have noticed that while we can see regions being mapped for locale-archive, libc; what happened to `/usr/bin/cat` itself? Again, trying to keep within scope of virtual memory, this setup is handled by the initial `execve()` system call on **line 1**.
 
-❓
+> [!NOTE]
+> `int execve(const char *pathname, char *const argv[], char *const envp[]);`
 
-`int execve(const char *pathname, char *const argv[], char *const envp[]);`
+When a new processes is forked (created), execve() then "executes the program referred to by `pathname`" [3]. This initial call to `execve()` parses our ELF file `/usr/bin/cat` and initialises the necessary segments (e.g. text, stack, heap and  data).
 
-When a new processes is forked (created), execve() then “executes the program referred to by `pathname`” \[3\]. This initial call to `execve()` parses our ELF file `/usr/bin/cat` and initialises the necessary segments (e.g. text, stack, heap and  data).
-
-It’s worth noting that when a process is created, it is done via `fork()`, which creates a new process by duplicating the calling process. However, `execve()` will create a new and empty virtual address space for the application at `pathname`.
+It's worth noting that when a process is created, it is done via `fork()`, which creates a new process by duplicating the calling process. However, `execve()` will create a new and empty virtual address space for the application at `pathname`.
 
 ------------------------------------------------------------------------
 
-1.  A deep dive on syscalls is out of scope for this talk, but I might touch on it down the line. In the meantime, `man` pages are your friend, try `man syscalls` :)  
+1.  A deep dive on syscalls is out of scope for this talk, but I might touch on it down the line. In the meantime, `man` pages are your friend, try `man syscalls` :)
 2.  Honestly, without digging some more not 100% sure what these are being used for, though likely for something by the shared libs - exercise for the reader? :P
 3.  Surprise, surprise this is from `man 2 execve`!
 
 ### Threads
 
-So, we’ve talked a lot about how are usermode processes live in happy isolation within the sandboxed virtual address spaces. Is this ***always*** the case? Nope, and one reason is threads.
+So, we've talked a lot about how are usermode processes live in happy isolation within the sandboxed virtual address spaces. Is this ***always*** the case? Nope, and one reason is threads.
 
-Threads are essentially light-weight processes and represent a flow of execution within an application. The reason they’re “light-weight processes” is that when threads are created, instead of using `fork()` they use a similar system call, `clone()`.
+Threads are essentially light-weight processes and represent a flow of execution within an application. The reason they're "light-weight processes" is that when threads are created, instead of using `fork()` they use a similar system call, `clone()`.
 
 `clone()` is also used to create a process, but allows more control over what resources are shared between the caller and callee. As a result, in Linux, threads ***share*** the same virtual address space and mappings but have separate heap & stack mappings.
 
@@ -280,15 +251,15 @@ Threads are essentially light-weight processes and represent a flow of execution
 
 Some of you eager enough to run these commands multiple times may have noticed that the addresses for your mappings change each time you run `cat`, what gives?
 
+*Image:* [confused_girl.gif](https://sam4k.com/content/images/2022/03/confused_girl.gif)
 
-
-Without deviating too off-topic, this is actually normal! It’d be more concerning if nothing changed, as this is the result of a mitigation called ASLR: Address Space Layout Randomisation \[1\].
+Without deviating too off-topic, this is actually normal! It'd be more concerning if nothing changed, as this is the result of a mitigation called ASLR: Address Space Layout Randomisation [1].
 
 ASLR does exactly what it says on the tin, randomising by default the virtual addresses that the stack, heap and shared libraries are mapped to each time the program is run. This helps mitigate exploitation techniques that rely on knowing where stuff is in memory!
 
-Modern compilers are also able to compile code as “position independent” \[2\], which tl;dr means we can also randomise the virtual address of the executable code as well! Pretty neat :)
+Modern compilers are also able to compile code as "position independent" [2], which tl;dr means we can also randomise the virtual address of the executable code as well! Pretty neat :)
 
-Of course, I’d be remiss if I didn’t mention there’s a procfs file to check whether ASLR is currently enabled: `cat /proc/sys/kernel/randomize_va_space` \[3\]
+Of course, I'd be remiss if I didn't mention there's a procfs file to check whether ASLR is currently enabled: `cat /proc/sys/kernel/randomize_va_space` [3]
 
 ------------------------------------------------------------------------
 
@@ -298,9 +269,9 @@ Of course, I’d be remiss if I didn’t mention there’s a procfs file to chec
 
 ### Wrapping Up In UVAS
 
+*Image:* [we_did_it.gif](https://sam4k.com/content/images/2022/03/we_did_it.gif)
 
-
-And there we have it! Hopefully this has provided a high level overview of the user virtual address space, we’ve covered:
+And there we have it! Hopefully this has provided a high level overview of the user virtual address space, we've covered:
 
 - That the virtual address space is split up into two sections, the lower half being the unprivileged user virtual address space (UVAS)
 - Userspace is limited in what it can do, but can ask the kernel to perform privileged actions on its behalf via the system call interface
@@ -311,7 +282,7 @@ And there we have it! Hopefully this has provided a high level overview of the u
 
 Can you believe I planned to wrap everything up in this post? Of course I did, whoops! Suffice to say, we still have a lot to cover in an indeterminate number of posts!
 
-Coming up we’ll context switch and take a closer look at what goes in in the kernel virtual address space and how it’s mapped. After that, we’ll get technical as we figure out how all this is implemented via the kernel and hardware features.
+Coming up we'll context switch and take a closer look at what goes in in the kernel virtual address space and how it's mapped. After that, we'll get technical as we figure out how all this is implemented via the kernel and hardware features.
 
 Thanks for reading!
 

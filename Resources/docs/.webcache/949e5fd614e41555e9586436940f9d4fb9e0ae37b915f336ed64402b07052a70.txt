@@ -48,13 +48,15 @@ The race window was in the transition between "operation is done using the slot"
 
 The fix required ensuring that the update path and the completion path could not race on the same slot: the update needed to wait for all in-flight borrows on a slot to drain before replacing it, using proper memory ordering barriers and a deferred-free mechanism (RCU or a similar grace period) rather than a racy check-then-act sequence.
 
-    Thread A (io-wq, completing op)        Thread B (syscall, REGISTER_FILES_UPDATE)
-    ───────────────────────────────────    ──────────────────────────────────────────
-    read slot->file  // still valid
-                                           read slot->refcount  // see 0
-                                           kfree(slot->file)    // file is freed
-    use slot->file   // UAF here
-    decrement slot->refcount
+```
+Thread A (io-wq, completing op)        Thread B (syscall, REGISTER_FILES_UPDATE)
+───────────────────────────────────    ──────────────────────────────────────────
+read slot->file  // still valid
+                                       read slot->refcount  // see 0
+                                       kfree(slot->file)    // file is freed
+use slot->file   // UAF here
+decrement slot->refcount
+```
 
 The kernel code involved was `io_uring/rsrc.c`, specifically the fixed file registration, update, and teardown functions.
 
@@ -112,16 +114,18 @@ The core of the overflow was in the page-counting path inside `io_sqe_buffers_re
 
 A simplified view of the problematic pattern:
 
-    // Pseudocode illustrating the vulnerable shape (not literal kernel code)
-    u32 total_pages = 0;
-    for (int i = 0; i < nr_bufs; i++) {
-        unsigned long npages = (iov[i].iov_len + PAGE_SIZE - 1) >> PAGE_SHIFT;
-        total_pages += npages;  // can overflow if sum > UINT_MAX
-    }
-    // Allocate internal array sized for total_pages
-    // ... but total_pages has wrapped to a small value
-    struct page **pages = kvmalloc_array(total_pages, sizeof(*pages), GFP_KERNEL);
-    // Subsequent use writes past the end of pages[]
+```
+// Pseudocode illustrating the vulnerable shape (not literal kernel code)
+u32 total_pages = 0;
+for (int i = 0; i < nr_bufs; i++) {
+    unsigned long npages = (iov[i].iov_len + PAGE_SIZE - 1) >> PAGE_SHIFT;
+    total_pages += npages;  // can overflow if sum > UINT_MAX
+}
+// Allocate internal array sized for total_pages
+// ... but total_pages has wrapped to a small value
+struct page **pages = kvmalloc_array(total_pages, sizeof(*pages), GFP_KERNEL);
+// Subsequent use writes past the end of pages[]
+```
 
 The fix changed the accumulator to `size_t` (or equivalent unsigned long) and added an explicit overflow check that returns `-EINVAL` if the total page count would exceed `ULONG_MAX` or a configured maximum. It also added validation that each individual buffer's length does not exceed reasonable bounds before accumulation.
 
@@ -143,10 +147,12 @@ Pattern to watch for
 
 Any kernel code that accepts a user-supplied count or array of lengths and accumulates them before a single allocation is a candidate for this bug class. Linux provides `array_size()`, `size_add()`, and `check_add_overflow()` helpers precisely for this purpose. When reviewing io_uring registration code, look for accumulations of user-supplied lengths without these helpers.
 
-    // Safe pattern using kernel overflow-checking helpers
-    size_t total;
-    if (check_add_overflow(existing_total, new_pages, &total))
-        return -EINVAL;
+```
+// Safe pattern using kernel overflow-checking helpers
+size_t total;
+if (check_add_overflow(existing_total, new_pages, &total))
+    return -EINVAL;
+```
 
 ------------------------------------------------------------------------
 
@@ -262,10 +268,12 @@ The platforms affected chose restriction over mitigation:
 
 The effective mitigation for seccomp-based sandboxes remains: **block `io_uring_setup` in the seccomp policy if the process does not need it**. If the process creates a ring during initialization and then drops privileges, block `io_uring_setup` after ring creation to prevent creation of additional unrestricted rings.
 
-    # The only fully effective mitigation for seccomp sandboxes
-    # is to prevent creation of new rings in the sandboxed process:
+```
+# The only fully effective mitigation for seccomp sandboxes
+# is to prevent creation of new rings in the sandboxed process:
 
-    seccomp policy rule: SCMP_SYS(io_uring_setup) -> SCMP_ACT_ERRNO(ENOSYS)
+seccomp policy rule: SCMP_SYS(io_uring_setup) -> SCMP_ACT_ERRNO(ENOSYS)
+```
 
 ### What it taught us
 
@@ -279,12 +287,14 @@ Pattern to watch for
 
 If a seccomp-sandboxed process shows unexpected file system or network activity that does not correspond to any syscalls visible in strace output, suspect an io_uring ring is in use. The activity will appear in kernel tracing (`bpftrace`, `opensnoop`, `tcpconnect`) but not in strace because strace observes syscall entry/exit and io-wq work bypasses the syscall path. Check `/proc/<pid>/fdinfo` for file descriptors of type `io_uring` or use `lsof` to list io_uring ring fds.
 
-    # Detect io_uring rings held by a process
-    ls -la /proc/<pid>/fd | grep -v ' -> /'
-    grep 'io_uring' /proc/<pid>/fdinfo/*
+```
+# Detect io_uring rings held by a process
+ls -la /proc/<pid>/fd | grep -v ' -> /'
+grep 'io_uring' /proc/<pid>/fdinfo/*
 
-    # Trace io_uring operations without strace
-    bpftrace -e 'tracepoint:io_uring:io_uring_submit_sqe { printf("%s(%d): op=%d\n", comm, pid, args->opcode); }'
+# Trace io_uring operations without strace
+bpftrace -e 'tracepoint:io_uring:io_uring_submit_sqe { printf("%s(%d): op=%d\n", comm, pid, args->opcode); }'
+```
 
 ------------------------------------------------------------------------
 
@@ -337,66 +347,72 @@ The behavioral fix is in the kernel (5.9+), but the application-side fix require
 
 **Check for overflow before and after harvesting completions:**
 
-    #include <liburing.h>
+```
+#include <liburing.h>
 
-    void drain_completions(struct io_uring *ring, int min_complete)
-    {
-        struct io_uring_cqe *cqe;
-        unsigned head;
-        int count = 0;
+void drain_completions(struct io_uring *ring, int min_complete)
+{
+    struct io_uring_cqe *cqe;
+    unsigned head;
+    int count = 0;
 
+    /*
+     * Check for CQ overflow before reading completions.
+     * If IORING_CQ_OVERFLOW is set, the kernel has completions
+     * buffered internally that need to be flushed.
+     */
+    if (IO_URING_READ_ONCE(*ring->cq.kflags) & IORING_CQ_OVERFLOW) {
         /*
-         * Check for CQ overflow before reading completions.
-         * If IORING_CQ_OVERFLOW is set, the kernel has completions
-         * buffered internally that need to be flushed.
+         * Calling io_uring_enter with IORING_ENTER_GETEVENTS
+         * flushes the overflow list. liburing's io_uring_submit_and_wait
+         * does this automatically; if calling io_uring_enter directly,
+         * ensure IORING_ENTER_GETEVENTS is set.
          */
-        if (IO_URING_READ_ONCE(*ring->cq.kflags) & IORING_CQ_OVERFLOW) {
-            /*
-             * Calling io_uring_enter with IORING_ENTER_GETEVENTS
-             * flushes the overflow list. liburing's io_uring_submit_and_wait
-             * does this automatically; if calling io_uring_enter directly,
-             * ensure IORING_ENTER_GETEVENTS is set.
-             */
-            io_uring_get_events(ring);
-        }
-
-        io_uring_for_each_cqe(ring, head, cqe) {
-            /* process cqe->res, cqe->user_data, cqe->flags */
-            count++;
-        }
-        io_uring_cq_advance(ring, count);
+        io_uring_get_events(ring);
     }
+
+    io_uring_for_each_cqe(ring, head, cqe) {
+        /* process cqe->res, cqe->user_data, cqe->flags */
+        count++;
+    }
+    io_uring_cq_advance(ring, count);
+}
+```
 
 **Size the CQ ring appropriately at setup time:**
 
-    struct io_uring_params params;
-    memset(&params, 0, sizeof(params));
+```
+struct io_uring_params params;
+memset(&params, 0, sizeof(params));
 
-    /*
-     * Request a larger CQ ring to absorb completion bursts.
-     * Default is sq_entries * 2; for bursty workloads, use 4x or 8x.
-     */
-    params.flags = IORING_SETUP_CQSIZE;
-    params.cq_entries = sq_entries * 8;
+/*
+ * Request a larger CQ ring to absorb completion bursts.
+ * Default is sq_entries * 2; for bursty workloads, use 4x or 8x.
+ */
+params.flags = IORING_SETUP_CQSIZE;
+params.cq_entries = sq_entries * 8;
 
-    int ring_fd = syscall(__NR_io_uring_setup, sq_entries, &params);
+int ring_fd = syscall(__NR_io_uring_setup, sq_entries, &params);
+```
 
 **Monitor the overflow counter:**
 
-    /*
-     * The overflow counter is the number of completions that have
-     * overflowed since the ring was created. It only increments
-     * on kernels older than 5.9 (where they are dropped); on 5.9+
-     * the counter increments but completions are preserved in the
-     * overflow list. A non-zero value on any kernel version means
-     * the application is not draining the CQ ring fast enough.
-     */
-    uint32_t overflow = IO_URING_READ_ONCE(*ring->cq.koverflow);
-    if (overflow > last_overflow) {
-        fprintf(stderr, "io_uring CQ overflow: %u completions delayed\n",
-                overflow - last_overflow);
-        last_overflow = overflow;
-    }
+```
+/*
+ * The overflow counter is the number of completions that have
+ * overflowed since the ring was created. It only increments
+ * on kernels older than 5.9 (where they are dropped); on 5.9+
+ * the counter increments but completions are preserved in the
+ * overflow list. A non-zero value on any kernel version means
+ * the application is not draining the CQ ring fast enough.
+ */
+uint32_t overflow = IO_URING_READ_ONCE(*ring->cq.koverflow);
+if (overflow > last_overflow) {
+    fprintf(stderr, "io_uring CQ overflow: %u completions delayed\n",
+            overflow - last_overflow);
+    last_overflow = overflow;
+}
+```
 
 ### What it taught us
 
@@ -410,14 +426,16 @@ Pattern to watch for
 
 Hangs in applications using io_uring where submitted operations never complete, combined with the `cq_overflow` counter in `/proc/<pid>/fdinfo/<ring_fd>` being non-zero, indicate CQ ring overflow. Check the ring's `cq_entries` size versus the depth of concurrent operations at peak load. On kernels before 5.9, some completions may have been permanently lost; on 5.9+, they are queued and will be flushed once the ring has space.
 
-    # Check io_uring ring state for a running process
-    # ring_fd is the file descriptor number of the io_uring ring
-    cat /proc/<pid>/fdinfo/<ring_fd>
-    # Look for:
-    #   sq_entries:  <n>     -- submission queue depth
-    #   cq_entries:  <n>     -- completion queue depth
-    #   cq_overflow: <n>     -- non-zero means overflow has occurred
-    #   sq_dropped:  <n>     -- SQEs dropped due to invalid submission
+```
+# Check io_uring ring state for a running process
+# ring_fd is the file descriptor number of the io_uring ring
+cat /proc/<pid>/fdinfo/<ring_fd>
+# Look for:
+#   sq_entries:  <n>     -- submission queue depth
+#   cq_entries:  <n>     -- completion queue depth
+#   cq_overflow: <n>     -- non-zero means overflow has occurred
+#   sq_dropped:  <n>     -- SQEs dropped due to invalid submission
+```
 
 ------------------------------------------------------------------------
 

@@ -1,10 +1,8 @@
-Interrupts and Interrupt Handling. Part 3.
-================================================================================
+# Interrupts and Interrupt Handling. Part 3.
 
-Exception Handling
---------------------------------------------------------------------------------
+## Exception Handling
 
-This is the third part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/interrupts) about interrupts and an exceptions handling in the Linux kernel and in the previous [part](https://0xax.gitbook.io/linux-insides/summary/interrupts) we stopped at the `setup_arch` function from the [arch/x86/kernel/setup.c](https://github.com/torvalds/linux/blame/master/arch/x86/kernel/setup.c) source code file.
+This is the third part of the [chapter](019%20Interrupts%20-%20Overview.md) about interrupts and an exceptions handling in the Linux kernel and in the previous [part](019%20Interrupts%20-%20Overview.md) we stopped at the `setup_arch` function from the [arch/x86/kernel/setup.c](https://github.com/torvalds/linux/blame/master/arch/x86/kernel/setup.c) source code file.
 
 We already know that this function executes initialization of architecture-specific stuff. In our case the `setup_arch` function does [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture related initializations. The `setup_arch` is big function, and in the previous part we stopped on the setting of the two exception handlers for the two following exceptions:
 
@@ -15,7 +13,7 @@ These exceptions allow the `x86_64` architecture to have early exception process
 
 As you can remember we set these exceptions handlers in the `early_trap_init` function:
 
-```C
+```c
 void __init early_trap_init(void)
 {
         set_intr_gate_ist(X86_TRAP_DB, &debug, DEBUG_STACK);
@@ -26,8 +24,7 @@ void __init early_trap_init(void)
 
 from the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/tree/master/arch/x86/kernel/traps.c). We already saw implementation of the `set_intr_gate_ist` and `set_system_intr_gate_ist` functions in the previous part and now we will look on the implementation of these two exception handlers.
 
-Debug and Breakpoint exceptions
---------------------------------------------------------------------------------
+## Debug and Breakpoint exceptions
 
 Ok, we setup exception handlers in the `early_trap_init` function for the `#DB` and `#BP` exceptions and now is time to consider their implementations. But before we will do this, first of all let's look on details of these exceptions.
 
@@ -47,7 +44,7 @@ The vector number of the `#DB` exceptions is `1` (we pass it as `X86_TRAP_DB`) a
 
 The second exception is `#BP` or `breakpoint` exception occurs when processor executes the [int 3](http://en.wikipedia.org/wiki/INT_%28x86_instruction%29#INT_3) instruction. Unlike the `DB` exception, the `#BP` exception may occur in userspace. We can add it anywhere in our code, for example let's look on the simple program:
 
-```C
+```c
 // breakpoint.c
 #include <stdio.h>
 
@@ -63,7 +60,7 @@ int main() {
 
 If we will compile and run this program, we will see following output:
 
-```
+```console
 $ gcc breakpoint.c -o breakpoint
 $ ./breakpoint
 i equal to: 0
@@ -72,7 +69,7 @@ Trace/breakpoint trap
 
 But if will run it with gdb, we will see our breakpoint and can continue execution of our program:
 
-```
+```console
 $ gdb breakpoint
 ...
 ...
@@ -105,8 +102,7 @@ Program received signal SIGTRAP, Trace/breakpoint trap.
 
 From this moment we know a little about these two exceptions and we can move on to consideration of their handlers.
 
-Preparation before an exception handler
---------------------------------------------------------------------------------
+## Preparation before an exception handler
 
 As you may note before, the `set_intr_gate_ist` and `set_system_intr_gate_ist` functions takes an addresses of exceptions handlers in theirs second parameter. In or case our two exception handlers will be:
 
@@ -115,13 +111,13 @@ As you may note before, the `set_intr_gate_ist` and `set_system_intr_gate_ist` f
 
 You will not find these functions in the C code. All of that could be found in the kernel's `*.c/*.h` files only definition of these functions which are located in the [arch/x86/include/asm/traps.h](https://github.com/torvalds/linux/tree/master/arch/x86/include/asm/traps.h) kernel header file:
 
-```C
+```c
 asmlinkage void debug(void);
 ```
 
 and
 
-```C
+```c
 asmlinkage void int3(void);
 ```
 
@@ -129,13 +125,13 @@ You may note `asmlinkage` directive in definitions of these functions. The direc
 
 So, both handlers are defined in the [arch/x86/entry/entry_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/entry_64.S) assembly source code file with the `idtentry` macro:
 
-```assembly
+```asm
 idtentry debug do_debug has_error_code=0 paranoid=1 shift_ist=DEBUG_STACK
 ```
 
 and
 
-```assembly
+```asm
 idtentry int3 do_int3 has_error_code=0 paranoid=1 shift_ist=DEBUG_STACK
 ```
 
@@ -154,7 +150,7 @@ The last two parameters are optional:
 
 Definition of the `.idtentry` macro looks:
 
-```assembly
+```asm
 .macro idtentry sym do_sym has_error_code:req paranoid=0 shift_ist=-1
 ENTRY(\sym)
 ...
@@ -179,14 +175,14 @@ Before we will consider internals of the `idtentry` macro, we should to know sta
 
 Now we may start to consider implementation of the `idtmacro`. Both `#DB` and `BP` exception handlers are defined as:
 
-```assembly
+```asm
 idtentry debug do_debug has_error_code=0 paranoid=1 shift_ist=DEBUG_STACK
 idtentry int3 do_int3 has_error_code=0 paranoid=1 shift_ist=DEBUG_STACK
 ```
 
 If we will look at these definitions, we may know that compiler will generate two routines with `debug` and `int3` names and both of these exception handlers will call `do_debug` and `do_int3` secondary handlers after some preparation. The third parameter defines existence of error code and as we may see both our exception do not have them. As we may see on the diagram above, processor pushes error code on stack if an exception provides it. In our case, the `debug` and `int3` exception do not have error codes. This may bring some difficulties because stack will look differently for exceptions which provides error code and for exceptions which not. That's why implementation of the `idtentry` macro starts from putting a fake error code to the stack if an exception does not provide it:
 
-```assembly
+```asm
 .ifeq \has_error_code
     pushq	$-1
 .endif
@@ -216,7 +212,7 @@ But unfortunately this method does not give a 100% guarantee. As described in th
 
 In other words for example `NMI` could happen inside the critical section of a [swapgs](http://www.felixcloutier.com/x86/SWAPGS.html) instruction. In this way we should check value of the `MSR_GS_BASE` [model specific register](https://en.wikipedia.org/wiki/Model-specific_register) which stores pointer to the start of per-cpu area. So to check if we did come from userspace or not, we should to check value of the `MSR_GS_BASE` model specific register and if it is negative we came from kernel space, in other way we came from userspace:
 
-```assembly
+```asm
 movl $MSR_GS_BASE,%ecx
 rdmsr
 testl %edx,%edx
@@ -227,13 +223,13 @@ In first two lines of code we read value of the `MSR_GS_BASE` model specific reg
 
 After we push fake error code on the stack, we should allocate space for general purpose registers with:
 
-```assembly
+```asm
 ALLOC_PT_GPREGS_ON_STACK
 ```
 
 macro which is defined in the [arch/x86/entry/calling.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/calling.h) header file. This macro just allocates 15*8 bytes space on the stack to preserve general purpose registers:
 
-```assembly
+```asm
 .macro ALLOC_PT_GPREGS_ON_STACK addskip=0
     addq	$-(15*8+\addskip), %rsp
 .endm
@@ -270,7 +266,7 @@ So the stack will look like this after execution of the `ALLOC_PT_GPREGS_ON_STAC
 
 After we allocated space for general purpose registers, we do some checks to understand did an exception come from userspace or not and if yes, we should move back to an interrupted process stack or stay on exception stack:
 
-```assembly
+```asm
 .if \paranoid
     .if \paranoid == 1
 	    testb	$3, CS(%rsp)
@@ -284,27 +280,26 @@ After we allocated space for general purpose registers, we do some checks to und
 
 Let's consider all of these there cases in course.
 
-An exception occurred in userspace
---------------------------------------------------------------------------------
+## An exception occurred in userspace
 
 In the first let's consider a case when an exception has `paranoid=1` like our `debug` and `int3` exceptions. In this case we check selector from `CS` segment register and jump at `1f` label if we came from userspace or the `paranoid_entry` will be called in other way.
 
 Let's consider first case when we came from userspace to an exception handler. As described above we should jump at `1` label. The `1` label starts from the call of the
 
-```assembly
+```asm
 call	error_entry
 ```
 
 routine which saves all general purpose registers in the previously allocated area on the stack:
 
-```assembly
+```asm
 SAVE_C_REGS 8
 SAVE_EXTRA_REGS 8
 ```
 
 These both macros are defined in the  [arch/x86/entry/calling.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/entry/calling.h) header file and just move values of general purpose registers to a certain place at the stack, for example:
 
-```assembly
+```asm
 .macro SAVE_EXTRA_REGS offset=0
 	movq %r15, 0*8+\offset(%rsp)
 	movq %r14, 1*8+\offset(%rsp)
@@ -346,7 +341,7 @@ After execution of `SAVE_C_REGS` and `SAVE_EXTRA_REGS` the stack will look:
 
 After the kernel saved general purpose registers at the stack, we should check that we came from userspace space again with:
 
-```assembly
+```asm
 testb	$3, CS+8(%rsp)
 jz	.Lerror_kernelspace
 ```
@@ -355,14 +350,14 @@ because we may have potentially fault if as described in documentation truncated
 
 Now we can back to the `idtentry` macro. We may see following assembler code after the call of `error_entry`:
 
-```assembly
+```asm
 movq	%rsp, %rdi
 call	sync_regs
 ```
 
 Here we put base address of stack pointer `%rdi` register which will be first argument (according to [x86_64 ABI](https://www.uclibc.org/docs/psABI-x86_64.pdf)) of the `sync_regs` function and call this function which is defined in the [arch/x86/kernel/traps.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/traps.c) source code file:
 
-```C
+```c
 asmlinkage __visible notrace struct pt_regs *sync_regs(struct pt_regs *eregs)
 {
 	struct pt_regs *regs = task_pt_regs(current);
@@ -373,13 +368,13 @@ asmlinkage __visible notrace struct pt_regs *sync_regs(struct pt_regs *eregs)
 
 This function takes the result of the `task_ptr_regs` macro which is defined in the [arch/x86/include/asm/processor.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/processor.h) header file, stores it in the stack pointer and returns it. The `task_ptr_regs` macro expands to the address of `thread.sp0` which represents pointer to the normal kernel stack:
 
-```C
+```c
 #define task_pt_regs(tsk)       ((struct pt_regs *)(tsk)->thread.sp0 - 1)
 ```
 
 As we came from userspace, this means that exception handler will run in real process context. After we got stack pointer from the `sync_regs` we switch stack:
 
-```assembly
+```asm
 movq	%rax, %rsp
 ```
 
@@ -387,7 +382,7 @@ The last two steps before an exception handler will call secondary handler are:
 
 1. Passing pointer to `pt_regs` structure which contains preserved general purpose registers to the `%rdi` register:
 
-```assembly
+```asm
 movq	%rsp, %rdi
 ```
 
@@ -408,19 +403,19 @@ Additionally you may see that we zeroed the `%esi` register above in a case if a
 
 In the end we just call secondary exception handler:
 
-```assembly
+```asm
 call	\do_sym
 ```
 
 which:
 
-```C
+```c
 dotraplinkage void do_debug(struct pt_regs *regs, long error_code);
 ```
 
 will be for `debug` exception and:
 
-```C
+```c
 dotraplinkage void notrace do_int3(struct pt_regs *regs, long error_code);
 ```
 
@@ -428,12 +423,11 @@ will be for `int 3` exception. In this part we will not see implementations of s
 
 We just considered first case when an exception occurred in userspace. Let's consider last two.
 
-An exception with paranoid > 0 occurred in kernelspace
---------------------------------------------------------------------------------
+## An exception with paranoid > 0 occurred in kernelspace
 
 In this case an exception was occurred in kernelspace and `idtentry` macro is defined with `paranoid=1` for this exception. This value of `paranoid` means that we should use slower way that we saw in the beginning of this part to check do we really came from kernelspace or not. The `paranoid_entry` routing allows us to know this:
 
-```assembly
+```asm
 ENTRY(paranoid_entry)
 	cld
 	SAVE_C_REGS 8
@@ -451,7 +445,7 @@ END(paranoid_entry)
 
 As you may see, this function represents the same that we covered before. We use second (slow) method to get information about previous state of an interrupted task. As we checked this and executed `SWAPGS` in a case if we came from userspace, we should to do the same that we did before: We need to put pointer to a structure which holds general purpose registers to the `%rdi` (which will be first parameter of a secondary handler) and put error code if an exception provides it to the `%rsi` (which will be second parameter of a secondary handler):
 
-```assembly
+```asm
 movq	%rsp, %rdi
 
 .if \has_error_code
@@ -464,7 +458,7 @@ movq	%rsp, %rdi
 
 The last step before a secondary handler of an exception will be called is cleanup of new `IST` stack frame:
 
-```assembly
+```asm
 .if \shift_ist != -1
 	subq	$EXCEPTION_STKSZ, CPU_TSS_IST(\shift_ist)
 .endif
@@ -474,18 +468,17 @@ You may remember that we passed the `shift_ist` as argument of the `idtentry` ma
 
 In the end of this second way we just call secondary exception handler as we did it before:
 
-```assembly
+```asm
 call	\do_sym
 ```
 
 The last method is similar to previous both, but an exception occurred with `paranoid=0` and we may use fast method determination of where we are from.
 
-Exit from an exception handler
---------------------------------------------------------------------------------
+## Exit from an exception handler
 
 After secondary handler will finish its works, we will return to the `idtentry` macro and the next step will be jump to the `error_exit`:
 
-```assembly
+```asm
 jmp	error_exit
 ```
 
@@ -493,8 +486,7 @@ routine. The `error_exit` function defined in the same [arch/x86/entry/entry_64.
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 It is the end of the third part about interrupts and interrupt handling in the Linux kernel. We saw the initialization of the [Interrupt descriptor table](https://en.wikipedia.org/wiki/Interrupt_descriptor_table) in the previous part with the `#DB` and `#BP` gates and started to dive into preparation before control will be transferred to an exception handler and implementation of some interrupt handlers in this part. In the next part we will continue to dive into this theme and will go next by the `setup_arch` function and will try to understand interrupts handling related stuff.
 
@@ -502,8 +494,7 @@ If you have any questions or suggestions write me a comment or ping me at [twitt
 
 **Please note that English is not my first language, And I am really sorry for any inconvenience. If you find any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [Debug registers](http://en.wikipedia.org/wiki/X86_debug_register)
 * [Intel 80385](http://en.wikipedia.org/wiki/Intel_80386)
@@ -517,7 +508,7 @@ Links
 * [system call](http://en.wikipedia.org/wiki/System_call)
 * [swapgs](http://www.felixcloutier.com/x86/SWAPGS.html)
 * [SIGTRAP](https://en.wikipedia.org/wiki/Unix_signal#SIGTRAP)
-* [Per-CPU variables](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [Per-CPU variables](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)
 * [kgdb](https://en.wikipedia.org/wiki/KGDB)
 * [ACPI](https://en.wikipedia.org/wiki/Advanced_Configuration_and_Power_Interface)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/interrupts)
+* [Previous part](019%20Interrupts%20-%20Overview.md)

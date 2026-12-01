@@ -12,7 +12,7 @@ front -> back
 
 Oh, also we need to add `_mut` variants for peeking.
 
-```rust ,ignore
+```rust
 use std::cell::{Ref, RefCell, RefMut};
 
 //..
@@ -68,8 +68,7 @@ pub fn peek_front_mut(&mut self) -> Option<RefMut<T>> {
 
 And massively flesh out our tests:
 
-
-```rust ,ignore
+```rust
 #[test]
 fn basics() {
     let mut list = List::new();

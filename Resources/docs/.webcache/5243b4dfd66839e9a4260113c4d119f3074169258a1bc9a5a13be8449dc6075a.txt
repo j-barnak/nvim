@@ -8,21 +8,23 @@ Live migration moves a running VM from one host to another while the VM continue
 
 The challenge is that the guest's RAM is being modified faster than it can be copied. Live migration solves this with a pre-copy phase that runs iteratively until the residual dirty set is small enough to transfer within the target downtime budget.
 
-    Source host                          Destination host
-    ┌────────────────────────────┐       ┌────────────────────────────┐
-    │  QEMU + KVM (VM running)   │       │  QEMU + KVM (VM paused)    │
-    │                            │       │                            │
-    │  Phase 1: Pre-copy         │──RAM──►  Receiving pages           │
-    │  (VM still running,        │       │                            │
-    │   dirty pages tracked)     │       │                            │
-    │                            │       │                            │
-    │  Phase 2: Stop-and-copy    │──RAM──►  Remaining dirty pages     │
-    │  (VM paused)               │──CPU──►  vCPU register state       │
-    │                            │──DEV──►  Device state              │
-    │                            │       │                            │
-    │  Phase 3: Handoff          │       │  VM resumes here           │
-    │  (VM stopped on source)    │       │                            │
-    └────────────────────────────┘       └────────────────────────────┘
+```
+Source host                          Destination host
+┌────────────────────────────┐       ┌────────────────────────────┐
+│  QEMU + KVM (VM running)   │       │  QEMU + KVM (VM paused)    │
+│                            │       │                            │
+│  Phase 1: Pre-copy         │──RAM──►  Receiving pages           │
+│  (VM still running,        │       │                            │
+│   dirty pages tracked)     │       │                            │
+│                            │       │                            │
+│  Phase 2: Stop-and-copy    │──RAM──►  Remaining dirty pages     │
+│  (VM paused)               │──CPU──►  vCPU register state       │
+│                            │──DEV──►  Device state              │
+│                            │       │                            │
+│  Phase 3: Handoff          │       │  VM resumes here           │
+│  (VM stopped on source)    │       │                            │
+└────────────────────────────┘       └────────────────────────────┘
+```
 
 ## KVM dirty page tracking
 
@@ -32,59 +34,67 @@ KVM provides two mechanisms to track which guest pages have been modified since 
 
 Enable dirty tracking per memory slot with the `KVM_MEM_LOG_DIRTY_PAGES` flag:
 
-    /* Set up a memory slot with dirty logging enabled */
-    struct kvm_userspace_memory_region region = {
-        .slot            = 0,
-        .flags           = KVM_MEM_LOG_DIRTY_PAGES,  /* enable dirty tracking */
-        .guest_phys_addr = 0x0,
-        .memory_size     = ram_size,
-        .userspace_addr  = (uint64_t)ram_ptr,
-    };
-    ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+```
+/* Set up a memory slot with dirty logging enabled */
+struct kvm_userspace_memory_region region = {
+    .slot            = 0,
+    .flags           = KVM_MEM_LOG_DIRTY_PAGES,  /* enable dirty tracking */
+    .guest_phys_addr = 0x0,
+    .memory_size     = ram_size,
+    .userspace_addr  = (uint64_t)ram_ptr,
+};
+ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+```
 
 With dirty logging enabled, KVM write-protects all EPT/NPT leaf entries for the slot. On the first write to each page, an EPT violation exit fires; KVM records the page in the dirty bitmap and makes the mapping writable again. This adds one exit per first-write to each page per epoch.
 
 Retrieve the dirty bitmap with `KVM_GET_DIRTY_LOG`:
 
-    struct kvm_dirty_log dirty_log = {
-        .slot        = 0,
-        .dirty_bitmap = bitmap,  /* caller-allocated, size = num_pages / 8 bytes */
-    };
-    ioctl(vm_fd, KVM_GET_DIRTY_LOG, &dirty_log);
-    /* After this call, bitmap has one bit set per dirty page.
-       KVM also clears all dirty bits and re-write-protects the pages. */
+```
+struct kvm_dirty_log dirty_log = {
+    .slot        = 0,
+    .dirty_bitmap = bitmap,  /* caller-allocated, size = num_pages / 8 bytes */
+};
+ioctl(vm_fd, KVM_GET_DIRTY_LOG, &dirty_log);
+/* After this call, bitmap has one bit set per dirty page.
+   KVM also clears all dirty bits and re-write-protects the pages. */
+```
 
 `KVM_CLEAR_DIRTY_LOG` (added in kernel 5.0) clears dirty bits for a specific range of pages rather than the entire slot, reducing the number of EPT write-protection flushes during iterative pre-copy:
 
-    struct kvm_clear_dirty_log clear = {
-        .slot        = 0,
-        .num_pages   = pages_to_clear,
-        .first_page  = page_offset,
-        .dirty_bitmap = bitmap,
-    };
-    ioctl(vm_fd, KVM_CLEAR_DIRTY_LOG, &clear);
+```
+struct kvm_clear_dirty_log clear = {
+    .slot        = 0,
+    .num_pages   = pages_to_clear,
+    .first_page  = page_offset,
+    .dirty_bitmap = bitmap,
+};
+ioctl(vm_fd, KVM_CLEAR_DIRTY_LOG, &clear);
+```
 
 ### Dirty ring (KVM_CAP_DIRTY_LOG_RING, kernel 5.11)
 
 The ring buffer approach replaces polling a bitmap with a per-vCPU ring that records dirty GFNs in order:
 
-    /* Check if dirty ring is supported */
-    int ring_size = ioctl(kvm_fd, KVM_CHECK_EXTENSION, KVM_CAP_DIRTY_LOG_RING);
-    /* ring_size: max entries per vCPU ring (power of two), 0 if unsupported */
+```
+/* Check if dirty ring is supported */
+int ring_size = ioctl(kvm_fd, KVM_CHECK_EXTENSION, KVM_CAP_DIRTY_LOG_RING);
+/* ring_size: max entries per vCPU ring (power of two), 0 if unsupported */
 
-    /* Enable at VM creation time */
-    struct kvm_enable_cap cap = {
-        .cap   = KVM_CAP_DIRTY_LOG_RING,
-        .args  = { ring_size * sizeof(struct kvm_dirty_gfn) },
-    };
-    ioctl(vm_fd, KVM_ENABLE_CAP, &cap);
+/* Enable at VM creation time */
+struct kvm_enable_cap cap = {
+    .cap   = KVM_CAP_DIRTY_LOG_RING,
+    .args  = { ring_size * sizeof(struct kvm_dirty_gfn) },
+};
+ioctl(vm_fd, KVM_ENABLE_CAP, &cap);
 
-    /* struct kvm_dirty_gfn — one entry per dirtied page */
-    struct kvm_dirty_gfn {
-        __u32 flags;  /* KVM_DIRTY_GFN_F_DIRTY: page was dirtied */
-        __u32 slot;
-        __u64 offset; /* page offset within the slot */
-    };
+/* struct kvm_dirty_gfn — one entry per dirtied page */
+struct kvm_dirty_gfn {
+    __u32 flags;  /* KVM_DIRTY_GFN_F_DIRTY: page was dirtied */
+    __u32 slot;
+    __u64 offset; /* page offset within the slot */
+};
+```
 
 The dirty ring is mmap'd from the vCPU fd at offset `KVM_DIRTY_LOG_PAGE_OFFSET * PAGE_SIZE` (a separate region from `struct kvm_run`, which is at offset 0). QEMU reads the ring as vCPU threads produce entries, avoiding the need to poll a bitmap and re-write-protect all pages.
 
@@ -115,38 +125,40 @@ The source VM is paused. QEMU does a final `KVM_GET_DIRTY_LOG` pass and transfer
 
 Each vCPU's register state is saved on the source and restored on the destination with a set of ioctls:
 
-    /* General-purpose registers */
-    struct kvm_regs regs;
-    ioctl(vcpu_fd, KVM_GET_REGS, &regs);     /* rax, rbx, rip, rsp, rflags, ... */
-    ioctl(vcpu_fd, KVM_SET_REGS, &regs);
+```
+/* General-purpose registers */
+struct kvm_regs regs;
+ioctl(vcpu_fd, KVM_GET_REGS, &regs);     /* rax, rbx, rip, rsp, rflags, ... */
+ioctl(vcpu_fd, KVM_SET_REGS, &regs);
 
-    /* Segment registers, control registers, descriptor tables */
-    struct kvm_sregs sregs;
-    ioctl(vcpu_fd, KVM_GET_SREGS, &sregs);   /* cr0, cr3, cr4, cs, ss, gdt, ... */
-    ioctl(vcpu_fd, KVM_SET_SREGS, &sregs);
+/* Segment registers, control registers, descriptor tables */
+struct kvm_sregs sregs;
+ioctl(vcpu_fd, KVM_GET_SREGS, &sregs);   /* cr0, cr3, cr4, cs, ss, gdt, ... */
+ioctl(vcpu_fd, KVM_SET_SREGS, &sregs);
 
-    /* Model-specific registers (MSRs) */
-    struct kvm_msrs *msrs;  /* variable length: header + array of kvm_msr_entry */
-    ioctl(vcpu_fd, KVM_GET_MSRS, msrs);      /* EFER, LSTAR, FS_BASE, GS_BASE, ... */
-    ioctl(vcpu_fd, KVM_SET_MSRS, msrs);
+/* Model-specific registers (MSRs) */
+struct kvm_msrs *msrs;  /* variable length: header + array of kvm_msr_entry */
+ioctl(vcpu_fd, KVM_GET_MSRS, msrs);      /* EFER, LSTAR, FS_BASE, GS_BASE, ... */
+ioctl(vcpu_fd, KVM_SET_MSRS, msrs);
 
-    /* Extended CPU state: AVX, AVX-512 registers */
-    struct kvm_xsave xsave;
-    ioctl(vcpu_fd, KVM_GET_XSAVE, &xsave);
-    ioctl(vcpu_fd, KVM_SET_XSAVE, &xsave);
+/* Extended CPU state: AVX, AVX-512 registers */
+struct kvm_xsave xsave;
+ioctl(vcpu_fd, KVM_GET_XSAVE, &xsave);
+ioctl(vcpu_fd, KVM_SET_XSAVE, &xsave);
 
-    /* FPU state (legacy path, superseded by KVM_GET_XSAVE on modern kernels) */
-    struct kvm_fpu fpu;
-    ioctl(vcpu_fd, KVM_GET_FPU, &fpu);
-    ioctl(vcpu_fd, KVM_SET_FPU, &fpu);
+/* FPU state (legacy path, superseded by KVM_GET_XSAVE on modern kernels) */
+struct kvm_fpu fpu;
+ioctl(vcpu_fd, KVM_GET_FPU, &fpu);
+ioctl(vcpu_fd, KVM_SET_FPU, &fpu);
 
-    /* Local APIC state */
-    struct kvm_lapic_state lapic;
-    ioctl(vcpu_fd, KVM_GET_LAPIC, &lapic);
-    ioctl(vcpu_fd, KVM_SET_LAPIC, &lapic);
+/* Local APIC state */
+struct kvm_lapic_state lapic;
+ioctl(vcpu_fd, KVM_GET_LAPIC, &lapic);
+ioctl(vcpu_fd, KVM_SET_LAPIC, &lapic);
 
-    /* Nested virtualization state (if guest is also a hypervisor) */
-    /* KVM_GET_NESTED_STATE / KVM_SET_NESTED_STATE — see nested-virt.md */
+/* Nested virtualization state (if guest is also a hypervisor) */
+/* KVM_GET_NESTED_STATE / KVM_SET_NESTED_STATE — see nested-virt.md */
+```
 
 ## Device state
 
@@ -154,22 +166,24 @@ Each vCPU's register state is saved on the source and restored on the destinatio
 
 QEMU serializes device state using its VMState framework. Each device registers a `VMStateDescription`:
 
-    /* hw/net/e1000.c, simplified — the real list has ~50 individual mac_reg[REG]
-     * entries (not one array macro) plus several .subsections; no RX-buffer
-     * content is migrated at all, only registers/config: */
-    static const VMStateDescription vmstate_e1000 = {
-        .name    = "e1000",
-        .version_id = 2,
-        .minimum_version_id = 1,
-        .fields  = (const VMStateField[]) {
-            VMSTATE_PCI_DEVICE(parent_obj, E1000State),
-            VMSTATE_UINT32(mac_reg[CTRL], E1000State),
-            VMSTATE_UINT32(mac_reg[STATUS], E1000State),
-            /* ... one VMSTATE_UINT32(mac_reg[REG], ...) per register ... */
-            VMSTATE_UINT16_ARRAY(eeprom_data, E1000State, 64),
-            VMSTATE_END_OF_LIST()
-        },
-    };
+```
+/* hw/net/e1000.c, simplified — the real list has ~50 individual mac_reg[REG]
+ * entries (not one array macro) plus several .subsections; no RX-buffer
+ * content is migrated at all, only registers/config: */
+static const VMStateDescription vmstate_e1000 = {
+    .name    = "e1000",
+    .version_id = 2,
+    .minimum_version_id = 1,
+    .fields  = (const VMStateField[]) {
+        VMSTATE_PCI_DEVICE(parent_obj, E1000State),
+        VMSTATE_UINT32(mac_reg[CTRL], E1000State),
+        VMSTATE_UINT32(mac_reg[STATUS], E1000State),
+        /* ... one VMSTATE_UINT32(mac_reg[REG], ...) per register ... */
+        VMSTATE_UINT16_ARRAY(eeprom_data, E1000State, 64),
+        VMSTATE_END_OF_LIST()
+    },
+};
+```
 
 `VMSTATE_*` macros encode field type, offset, and size. QEMU's migration layer iterates all registered `VMStateDescription` structures, serializes each field, and streams the result to the destination over the migration transport.
 
@@ -177,13 +191,15 @@ QEMU serializes device state using its VMState framework. Each device registers 
 
 Kernel-side vhost devices (vhost-net, vhost-blk) have state that QEMU cannot serialize directly because it lives in the kernel. The key state is the virtqueue position:
 
-    /* Save vhost vring state before migration */
-    struct vhost_vring_state state = { .index = queue_idx };
-    ioctl(vhost_fd, VHOST_GET_VRING_BASE, &state);
-    /* state.num contains the current avail/used index */
+```
+/* Save vhost vring state before migration */
+struct vhost_vring_state state = { .index = queue_idx };
+ioctl(vhost_fd, VHOST_GET_VRING_BASE, &state);
+/* state.num contains the current avail/used index */
 
-    /* Restore on destination */
-    ioctl(vhost_fd, VHOST_SET_VRING_BASE, &state);
+/* Restore on destination */
+ioctl(vhost_fd, VHOST_SET_VRING_BASE, &state);
+```
 
 For virtio devices backed by QEMU (not vhost), the virtqueue state is captured through QEMU's own `struct VirtQueue` (not the Linux kernel's `struct virtio_device`, which is a driver-side type in an entirely different codebase) via `vmstate_virtqueue` in `hw/virtio/virtio.c`, which includes `last_avail_idx` and `used_idx`.
 
@@ -191,28 +207,32 @@ For virtio devices backed by QEMU (not vhost), the virtqueue state is captured t
 
 Post-copy flips the direction: the VM starts on the destination **before** all pages are transferred. Pages not yet copied are fetched from the source on demand.
 
-    Pre-copy:   copy all RAM → stop VM → transfer CPU → resume on dest
-    Post-copy:  stop VM → transfer CPU → resume on dest (immediately)
-                                           → fault on missing pages → fetch from source
+```
+Pre-copy:   copy all RAM → stop VM → transfer CPU → resume on dest
+Post-copy:  stop VM → transfer CPU → resume on dest (immediately)
+                                       → fault on missing pages → fetch from source
+```
 
 KVM post-copy relies on **userfaultfd**. QEMU on the destination registers the guest RAM mapping (anonymous memory) with `userfaultfd` in `MISSING` mode; when the guest accesses an uncopied page, the kernel delivers a `UFFD_EVENT_PAGEFAULT` to a QEMU thread, which fetches the page from the source host and installs it.
 
-    /* Destination: register RAM with userfaultfd */
-    int uffd = syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK);
+```
+/* Destination: register RAM with userfaultfd */
+int uffd = syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK);
 
-    struct uffdio_api api = { .api = UFFD_API, .features = 0 }; /* anonymous memory needs no feature flag for MISSING mode */
-    ioctl(uffd, UFFDIO_API, &api);
+struct uffdio_api api = { .api = UFFD_API, .features = 0 }; /* anonymous memory needs no feature flag for MISSING mode */
+ioctl(uffd, UFFDIO_API, &api);
 
-    struct uffdio_register reg = {
-        .range  = { .start = (uint64_t)ram, .len = ram_size },
-        .mode   = UFFDIO_REGISTER_MODE_MISSING,
-    };
-    ioctl(uffd, UFFDIO_REGISTER, &reg);
+struct uffdio_register reg = {
+    .range  = { .start = (uint64_t)ram, .len = ram_size },
+    .mode   = UFFDIO_REGISTER_MODE_MISSING,
+};
+ioctl(uffd, UFFDIO_REGISTER, &reg);
 
-    /* QEMU fault handler thread: reads uffd, fetches from source, copies page */
-    struct uffd_msg msg;
-    read(uffd, &msg, sizeof(msg));
-    /* msg.arg.pagefault.address: faulting GPA → fetch from source → UFFDIO_COPY */
+/* QEMU fault handler thread: reads uffd, fetches from source, copies page */
+struct uffd_msg msg;
+read(uffd, &msg, sizeof(msg));
+/* msg.arg.pagefault.address: faulting GPA → fetch from source → UFFDIO_COPY */
+```
 
 Trade-offs of post-copy:
 
@@ -237,40 +257,42 @@ QEMU supports several transport channels:
 
 ## Observing migration
 
-    # QEMU monitor: start migration
-    (qemu) migrate tcp:192.168.1.2:4444
+```
+# QEMU monitor: start migration
+(qemu) migrate tcp:192.168.1.2:4444
 
-    # Check migration status (real hmp_info_migrate output format)
-    (qemu) info migrate
-    # Status:       active
-    # Time (ms):        total=4321
-    # Remaining:        56 MiB
-    # RAM info:
-    #   Throughput (Mbps):  120.50
-    #   Sizes:      pagesize=4 KiB, total=4096 MiB
-    #   Transfers:      transferred=1234 MiB, remain=56 MiB
-    #     Channels:         precopy=1234 MiB, multifd=0 MiB, postcopy=0 MiB
-    #     Page Types:   normal=316000, zero=1500
-    #   Page Rates (pps):   transfer=45000, dirty=12300
-    #   Others:         dirty_syncs=8
+# Check migration status (real hmp_info_migrate output format)
+(qemu) info migrate
+# Status:       active
+# Time (ms):        total=4321
+# Remaining:        56 MiB
+# RAM info:
+#   Throughput (Mbps):  120.50
+#   Sizes:      pagesize=4 KiB, total=4096 MiB
+#   Transfers:      transferred=1234 MiB, remain=56 MiB
+#     Channels:         precopy=1234 MiB, multifd=0 MiB, postcopy=0 MiB
+#     Page Types:   normal=316000, zero=1500
+#   Page Rates (pps):   transfer=45000, dirty=12300
+#   Others:         dirty_syncs=8
 
-    # The configured downtime target is a separate query:
-    (qemu) info migrate_parameters
-    # downtime-limit: 300 ms
+# The configured downtime target is a separate query:
+(qemu) info migrate_parameters
+# downtime-limit: 300 ms
 
-    # On the source kernel: dirty log tracepoints
-    echo 1 > /sys/kernel/tracing/events/kvm/kvm_dirty_ring_push/enable
-    echo 1 > /sys/kernel/tracing/events/kvm/kvm_dirty_ring_reset/enable
+# On the source kernel: dirty log tracepoints
+echo 1 > /sys/kernel/tracing/events/kvm/kvm_dirty_ring_push/enable
+echo 1 > /sys/kernel/tracing/events/kvm/kvm_dirty_ring_reset/enable
 
-    # Monitor per-vCPU page-fault rate during migration (should spike then
-    # drop as dirty-tracking write-protection faults fire, then converge) —
-    # no dedicated per-exit-type breakdown exists in a single debugfs file,
-    # so watch the raw counter and use the perf command below for the
-    # EPT_VIOLATION-specific view:
-    watch -n1 'cat /sys/kernel/debug/kvm/*/vcpu0/pf_taken'
+# Monitor per-vCPU page-fault rate during migration (should spike then
+# drop as dirty-tracking write-protection faults fire, then converge) —
+# no dedicated per-exit-type breakdown exists in a single debugfs file,
+# so watch the raw counter and use the perf command below for the
+# EPT_VIOLATION-specific view:
+watch -n1 'cat /sys/kernel/debug/kvm/*/vcpu0/pf_taken'
 
-    # perf: watch for extra EPT violations from write-protection faults
-    perf kvm stat report --event EPT_VIOLATION
+# perf: watch for extra EPT violations from write-protection faults
+perf kvm stat report --event EPT_VIOLATION
+```
 
 ## Further reading
 

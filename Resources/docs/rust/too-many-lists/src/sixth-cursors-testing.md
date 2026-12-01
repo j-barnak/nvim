@@ -4,7 +4,7 @@ Time to find out how many horribly embarassing mistakes I made in the previous s
 
 Oh god we made our API unlike both std and the old impl. Alright well I'm just gonna hastily cobble together something from both of them. Yeah let's "borrow" these tests from std:
 
-```rust ,ignore
+```rust
     #[test]
     fn test_cursor_move_peek() {
         let mut m: LinkedList<u32> = LinkedList::new();
@@ -170,7 +170,7 @@ I'll admit, I had some hubris here and was hoping I nailed it. This is why we wr
 
 What's the first failure?
 
-```rust ,ignore
+```rust
 let mut m: LinkedList<u32> = LinkedList::new();
 m.extend([1, 2, 3, 4, 5, 6]);
 let mut cursor = m.cursor_mut();
@@ -192,7 +192,7 @@ Geez I really messed up some basic functionality. Wait,
 
 Well I am nothing if not honest.
 
-```rust ,ignore
+```rust
 pub fn peek_next(&mut self) -> Option<&mut T> {
     unsafe {
         self.cur
@@ -204,7 +204,7 @@ pub fn peek_next(&mut self) -> Option<&mut T> {
 
 ...Yeah this is just wrong. If `self.cur` is None, we aren't just supposed to give up, we need to check `self.list.front` too, because we're on the ghost! So we just need to add an or_else to the chain:
 
-```rust ,ignore
+```rust
 pub fn peek_next(&mut self) -> Option<&mut T> {
     unsafe {
         self.cur
@@ -235,7 +235,7 @@ thread 'test::test_cursor_move_peek' panicked at 'assertion failed: `(left == ri
 
 Wait now it's wrong *further back*. Ok I need to stop head-emptying peek because apparently it's a lot harder than I was willing to give it credit for. Just trying to blindly chain these cases is a disaster, let's have a proper if for the cases of ghost vs not:
 
-```rust ,ignore
+```rust
 pub fn peek_next(&mut self) -> Option<&mut T> {
     unsafe {
         let next = if let Some(cur) = self.cur {
@@ -289,7 +289,7 @@ Yesss. Ok one more failure to go... oh.
 
 Did you notice the part where I commented out some code for testing remove_current? Yeah I wasn't paying attention to the fact that this test is stateful. Let's just create a new list with the state the remove_current part would have left us in:
 
-```rust ,ignore
+```rust
 let mut m: LinkedList<u32> = LinkedList::new();
 m.extend([1, 8, 2, 3, 4, 5, 6]);
 ```
@@ -328,7 +328,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 Heyyyy look at thaaat... ok now I'm getting paranoid. Let's properly fill in check_links and test it under miri:
 
-```rust ,ignore
+```rust
 fn check_links<T: Eq + std::fmt::Debug>(list: &LinkedList<T>) {
     let from_front: Vec<_> = list.iter().collect();
     let from_back: Vec<_> = list.iter().rev().collect();
@@ -462,4 +462,3 @@ cargo fmt
 ...yeah it added some newlines and removed some trailing whitespace. Nothing interesting.
 
 **WE ARE NOW TRULY FINALLY DONE!!!!!!!!!!!!!!!!!!!!!**
-

@@ -12,12 +12,14 @@ These are representative real-world incidents that follow recognizable patterns 
 
 A server running a 10GbE NIC driver starts logging thousands of lines per second:
 
-    DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800000000
-          DMAR:[fault reason 05] Write access is not set
-    DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800001000
-          DMAR:[fault reason 05] Write access is not set
-    DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800002000
-    ...
+```
+DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800000000
+      DMAR:[fault reason 05] Write access is not set
+DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800001000
+      DMAR:[fault reason 05] Write access is not set
+DMAR: [DMA Write] Request device [02:00.0] fault addr 7fa800002000
+...
+```
 
 The NIC is sending (DMA write) to addresses that the IOMMU has no mapping for, or has mapped read-only. Network throughput drops to zero. The fault storm fills the kernel log ring buffer, displacing other messages.
 
@@ -25,31 +27,35 @@ The NIC is sending (DMA write) to addresses that the IOMMU has no mapping for, o
 
 The fault address `7fa800000000` is in the 64-bit IOVA space. The first step is to check whether the mapping even exists:
 
-    # Is the device using an IOMMU domain?
-    cat /sys/bus/pci/devices/0000:02:00.0/iommu_group
-    # 15
+```
+# Is the device using an IOMMU domain?
+cat /sys/bus/pci/devices/0000:02:00.0/iommu_group
+# 15
 
-    # Is the IOMMU active (not passthrough)?
-    dmesg | grep "DMAR: IOMMU"
-    # DMAR: IOMMU enabled
+# Is the IOMMU active (not passthrough)?
+dmesg | grep "DMAR: IOMMU"
+# DMAR: IOMMU enabled
 
-    # DMAR fault registers (Intel VT-d specific)
-    # Fault reason 05 = "Write access is not set"
-    # (Fault reason 06 = "Read access is not set")
-    # This means a mapping exists but with wrong permissions (write attempted to read-only mapping)
+# DMAR fault registers (Intel VT-d specific)
+# Fault reason 05 = "Write access is not set"
+# (Fault reason 06 = "Read access is not set")
+# This means a mapping exists but with wrong permissions (write attempted to read-only mapping)
 
-    # Check the IOVA allocator state for the domain
-    cat /sys/kernel/debug/iommu/intel/iommu_perf_stats
+# Check the IOVA allocator state for the domain
+cat /sys/kernel/debug/iommu/intel/iommu_perf_stats
+```
 
 Fault reason 05 ("Write access is not set") is the important clue: the mapping exists, but the PTE does not allow writes and the device is trying to write. This points to a driver that incorrectly maps receive buffers as `DMA_TO_DEVICE` (read-only from device perspective) instead of `DMA_FROM_DEVICE`.
 
-    # DMA API debugging catches mismatched directions at map time, but it's a
-    # boot-time-only Kconfig option, not something toggled live: rebuild/boot
-    # with CONFIG_DMA_API_DEBUG=y first. /sys/kernel/debug/dma-api/disabled is
-    # read-only -- it reports whether the framework self-disabled (e.g. after
-    # exhausting its tracking pool), not a runtime on/off switch.
-    dmesg | grep "DMA-API"
-    # DMA-API: device 0000:02:00.0 mapping error: wrong direction
+```
+# DMA API debugging catches mismatched directions at map time, but it's a
+# boot-time-only Kconfig option, not something toggled live: rebuild/boot
+# with CONFIG_DMA_API_DEBUG=y first. /sys/kernel/debug/dma-api/disabled is
+# read-only -- it reports whether the framework self-disabled (e.g. after
+# exhausting its tracking pool), not a runtime on/off switch.
+dmesg | grep "DMA-API"
+# DMA-API: device 0000:02:00.0 mapping error: wrong direction
+```
 
 ### Root cause
 
@@ -59,20 +65,24 @@ The bug was latent for years because test environments lacked IOMMU enabled.
 
 ### Fix
 
-    /* Driver fix: change map direction for receive buffers */
+```
+/* Driver fix: change map direction for receive buffers */
 
-    /* Wrong: */
-    dma_handle = dma_map_single(dev, buf, len, DMA_TO_DEVICE);
+/* Wrong: */
+dma_handle = dma_map_single(dev, buf, len, DMA_TO_DEVICE);
 
-    /* Correct: device writes received data into this buffer */
-    dma_handle = dma_map_single(dev, buf, len, DMA_FROM_DEVICE);
+/* Correct: device writes received data into this buffer */
+dma_handle = dma_map_single(dev, buf, len, DMA_FROM_DEVICE);
+```
 
 **Workaround for production while the driver fix ships:**
 
-    # iommu=pt: passthrough mode — IOMMU groups still exist for VFIO,
-    # but no address translation (IOVA == PA). Eliminates permission checks.
-    # Add to kernel command line:
-    GRUB_CMDLINE_LINUX="intel_iommu=on iommu=pt"
+```
+# iommu=pt: passthrough mode — IOMMU groups still exist for VFIO,
+# but no address translation (IOVA == PA). Eliminates permission checks.
+# Add to kernel command line:
+GRUB_CMDLINE_LINUX="intel_iommu=on iommu=pt"
+```
 
 `iommu=pt` disables DMA translation but keeps IOMMU groups intact. It is a legitimate performance optimization for trusted devices but eliminates the security benefit. Use it as a temporary workaround only; the real fix is the driver correction and re-enabling `iommu=on` (no `pt`).
 
@@ -86,28 +96,32 @@ The bug was latent for years because test environments lacked IOMMU enabled.
 
 A team upgrades their server from 10 GbE to 25 GbE. The NIC driver is the same codebase, just a faster link. They expect near-linear throughput scaling; instead, at high packet rates (small UDP packets, ~20 Mpps), CPU utilization for packet processing increases sharply. A `perf top` session shows:
 
-    Overhead  Symbol
-      15.3%   alloc_iova
-       8.1%   free_iova
-       6.2%   iommu_map
-       5.7%   iommu_unmap_fast
-       ...
+```
+Overhead  Symbol
+  15.3%   alloc_iova
+   8.1%   free_iova
+   6.2%   iommu_map
+   5.7%   iommu_unmap_fast
+   ...
+```
 
 Over 29% of CPU is in IOVA allocation and mapping. The NIC driver uses `dma_map_single()` / `dma_map_page()` per packet, issuing one IOVA allocation per receive and transmit descriptor.
 
 ### Diagnosis
 
-    # Confirm IOMMU is active (not passthrough)
-    dmesg | grep "DMAR: IOMMU"
+```
+# Confirm IOMMU is active (not passthrough)
+dmesg | grep "DMAR: IOMMU"
 
-    # Look at IOVA cache effectiveness
-    # Note: this path does not exist generically — check /sys/kernel/debug/iommu/intel/ or vendor-specific paths
-    cat /sys/kernel/debug/iommu/intel/iommu_perf_stats
-    # The output shows allocation counts and cache hit rates per domain
+# Look at IOVA cache effectiveness
+# Note: this path does not exist generically — check /sys/kernel/debug/iommu/intel/ or vendor-specific paths
+cat /sys/kernel/debug/iommu/intel/iommu_perf_stats
+# The output shows allocation counts and cache hit rates per domain
 
-    # perf: show callers of alloc_iova
-    perf record -g -p $(pgrep irq/...-eth0) -- sleep 10
-    perf report --sort=symbol,dso | head -40
+# perf: show callers of alloc_iova
+perf record -g -p $(pgrep irq/...-eth0) -- sleep 10
+perf report --sort=symbol,dso | head -40
+```
 
 The perf callgraph shows `alloc_iova` being called from `iommu_dma_map_phys` → `dma_map_page` → the NIC driver's descriptor refill function, one call per packet. At 20 Mpps, that is 20 million `alloc_iova` calls per second, each one touching the global rbtree spinlock when the rcache is exhausted.
 
@@ -119,17 +133,21 @@ Why is the rcache exhausted? The rcache holds freed IOVAs of matching sizes. Wit
 
 Instead of one `dma_map_single()` per buffer, batch multiple buffers with `dma_map_sg()`. This reduces the number of IOVA allocations:
 
-    /* With IOMMU, dma_map_sg() can merge contiguous physical pages into
-     * one IOVA range, reducing allocator pressure. */
-    nents = dma_map_sg(dev, sgl, count, DMA_FROM_DEVICE);
+```
+/* With IOMMU, dma_map_sg() can merge contiguous physical pages into
+ * one IOVA range, reducing allocator pressure. */
+nents = dma_map_sg(dev, sgl, count, DMA_FROM_DEVICE);
+```
 
 For a NIC with a ring of 512 descriptors, prefilling with `dma_map_sg()` in batches of 16–32 pages significantly reduces per-packet allocator calls.
 
 **Step 2: Use `IOMMU_DOMAIN_DMA_FQ` (flush queue) mode.**
 
-    # Check if your kernel supports flush queue mode
-    grep CONFIG_IOMMU_DEFAULT_DMA_LAZY /boot/config-$(uname -r)
-    # CONFIG_IOMMU_DEFAULT_DMA_LAZY=y
+```
+# Check if your kernel supports flush queue mode
+grep CONFIG_IOMMU_DEFAULT_DMA_LAZY /boot/config-$(uname -r)
+# CONFIG_IOMMU_DEFAULT_DMA_LAZY=y
+```
 
 With flush queue mode enabled, freed IOVAs are not returned to the pool immediately — they are batched and flushed together, amortizing IOTLB invalidation cost.
 
@@ -147,30 +165,36 @@ The rcache covers allocations of 1, 2, 4, 8, 16, and 32 pages. If the NIC uses j
 
 A user wants to pass their discrete GPU (`0000:01:00.0`) to a VM for GPU compute workloads. They follow the standard VFIO bind procedure:
 
-    echo "10de 1db6" | sudo tee /sys/bus/pci/drivers/vfio-pci/new_id
-    echo "0000:01:00.0" | sudo tee /sys/bus/pci/devices/0000:01:00.0/driver/unbind
-    echo "0000:01:00.0" | sudo tee /sys/bus/pci/drivers/vfio-pci/bind
+```
+echo "10de 1db6" | sudo tee /sys/bus/pci/drivers/vfio-pci/new_id
+echo "0000:01:00.0" | sudo tee /sys/bus/pci/devices/0000:01:00.0/driver/unbind
+echo "0000:01:00.0" | sudo tee /sys/bus/pci/drivers/vfio-pci/bind
+```
 
 Then in QEMU they see:
 
-    qemu-system-x86_64: -device vfio-pci,host=01:00.0: \
-        vfio: error, group 12 is not viable, please ensure all devices
-        within the iommu group are bound to their vfio driver:
-        /sys/kernel/iommu_groups/12/devices/0000:01:00.1
+```
+qemu-system-x86_64: -device vfio-pci,host=01:00.0: \
+    vfio: error, group 12 is not viable, please ensure all devices
+    within the iommu group are bound to their vfio driver:
+    /sys/kernel/iommu_groups/12/devices/0000:01:00.1
+```
 
 The GPU's HDMI audio function (`01:00.1`) is in the same IOMMU group and is still bound to `snd_hda_intel`.
 
 ### Diagnosis
 
-    # See all devices in the group
-    ls /sys/kernel/iommu_groups/12/devices/
-    # 0000:01:00.0   (GPU, bound to vfio-pci)
-    # 0000:01:00.1   (GPU HDMI audio, bound to snd_hda_intel)
+```
+# See all devices in the group
+ls /sys/kernel/iommu_groups/12/devices/
+# 0000:01:00.0   (GPU, bound to vfio-pci)
+# 0000:01:00.1   (GPU HDMI audio, bound to snd_hda_intel)
 
-    # Check why they're in the same group
-    # Look for ACS capability on the upstream port
-    lspci -vvv -s 0000:00:01.0 | grep "Access Control"
-    # (nothing — no ACS capability on the root port)
+# Check why they're in the same group
+# Look for ACS capability on the upstream port
+lspci -vvv -s 0000:00:01.0 | grep "Access Control"
+# (nothing — no ACS capability on the root port)
+```
 
 The GPU and its audio function are multi-function devices on the same PCIe slot. Without ACS on the upstream port (or the port doesn't support ACS at all), the IOMMU cannot isolate them — peer-to-peer DMA between the two functions bypasses the IOMMU. The kernel correctly groups them together.
 
@@ -180,13 +204,15 @@ VFIO enforces that the entire group must be assigned together. You cannot give t
 
 **Option 1 (correct and safe): pass both devices to the VM.**
 
-    # Unbind audio from snd_hda_intel too
-    echo "0000:01:00.1" | sudo tee /sys/bus/pci/devices/0000:01:00.1/driver/unbind
-    echo "0000:01:00.1" | sudo tee /sys/bus/pci/drivers/vfio-pci/bind
+```
+# Unbind audio from snd_hda_intel too
+echo "0000:01:00.1" | sudo tee /sys/bus/pci/devices/0000:01:00.1/driver/unbind
+echo "0000:01:00.1" | sudo tee /sys/bus/pci/drivers/vfio-pci/bind
 
-    # QEMU: pass both
-    -device vfio-pci,host=01:00.0 \
-    -device vfio-pci,host=01:00.1
+# QEMU: pass both
+-device vfio-pci,host=01:00.0 \
+-device vfio-pci,host=01:00.1
+```
 
 The VM gets both GPU and its audio. This is the correct, safe approach.
 
@@ -194,8 +220,10 @@ The VM gets both GPU and its audio. This is the correct, safe approach.
 
 Some community kernel patches (`pcie_acs_override=downstream,multifunction` boot parameter) force the kernel to treat each PCIe function as isolated even without hardware ACS. This breaks devices out of shared groups artificially.
 
-    # With ACS override patch applied:
-    GRUB_CMDLINE_LINUX="intel_iommu=on pcie_acs_override=downstream,multifunction"
+```
+# With ACS override patch applied:
+GRUB_CMDLINE_LINUX="intel_iommu=on pcie_acs_override=downstream,multifunction"
+```
 
 **Risks:** The override lies to the IOMMU subsystem about isolation. If the GPU's compute engine can DMA to the audio function's memory (which it can on some hardware), and both are assigned to different VMs, VM1's device could access VM2's memory. This is a real security vulnerability for multi-tenant systems. On a single-user workstation, the practical risk is low, but the kernel deliberately does not include this patch in mainline.
 
@@ -211,9 +239,11 @@ Server-grade PCIe switches and root complexes (EPYC, Xeon Scalable) often suppor
 
 A team deploys Intel DSA (Data Streaming Accelerator) with SVA enabled for user-space copy offload. The application submits thousands of memory copy descriptors using process virtual addresses. Initially it works. Under load, the system slows dramatically and `dmesg` shows:
 
-    idxd 0000:6a:01.0: page request queue overflowed
-    idxd 0000:6a:01.0: PRI queue full, dropping page requests
-    DMAR: [PASID 0x42] Page request for addr 0x7f3c80000000: retried 3 times
+```
+idxd 0000:6a:01.0: page request queue overflowed
+idxd 0000:6a:01.0: PRI queue full, dropping page requests
+DMAR: [PASID 0x42] Page request for addr 0x7f3c80000000: retried 3 times
+```
 
 Application throughput drops by 80%. CPU utilization for interrupt handling spikes.
 
@@ -227,17 +257,19 @@ The accelerator is encountering page faults mid-operation and sending Page Reque
 
 At high submission rates, the device's PRI queue (a fixed-size hardware FIFO) fills faster than the kernel drains it. When the queue overflows, the device stalls pending work and may abort operations.
 
-    # Check DSA device status and PRI queue depth
-    cat /sys/bus/pci/devices/0000:6a:01.0/idxd/dsa0/state
-    # enabled
+```
+# Check DSA device status and PRI queue depth
+cat /sys/bus/pci/devices/0000:6a:01.0/idxd/dsa0/state
+# enabled
 
-    # Page fault handler activity (tracepoints)
-    echo 1 > /sys/kernel/tracing/events/iommu/io_page_fault/enable
-    cat /sys/kernel/tracing/trace | head -30
-    # iommu_page_fault: pasid=66 iova=0x7f3c80000000 reason=page-not-present
+# Page fault handler activity (tracepoints)
+echo 1 > /sys/kernel/tracing/events/iommu/io_page_fault/enable
+cat /sys/kernel/tracing/trace | head -30
+# iommu_page_fault: pasid=66 iova=0x7f3c80000000 reason=page-not-present
 
-    # Check if THP splitting is occurring (a major source of faults)
-    grep thp_split /proc/vmstat
+# Check if THP splitting is occurring (a major source of faults)
+grep thp_split /proc/vmstat
+```
 
 Root causes in this case: 1. **Lazy allocation**: the application calls `mmap()` but does not touch all pages before submission. DSA encounters not-present PTEs on first access. 2. **THP splitting**: the kernel initially backed the buffer with 2 MB huge pages, but memory pressure caused them to split into 4 KB pages mid-workload, invalidating the device's ATC entries and generating a flood of re-faults.
 
@@ -245,17 +277,21 @@ Root causes in this case: 1. **Lazy allocation**: the application calls `mmap()`
 
 **Pre-fault pages before submission:**
 
-    /* Application: fault in all pages before submitting to DSA */
-    madvise(buf, len, MADV_POPULATE_WRITE);
-    /* or use mlock() to both fault and pin */
-    mlock(buf, len);
+```
+/* Application: fault in all pages before submitting to DSA */
+madvise(buf, len, MADV_POPULATE_WRITE);
+/* or use mlock() to both fault and pin */
+mlock(buf, len);
+```
 
 `MADV_POPULATE_WRITE` (added in Linux 5.14) faults in all pages without requiring root, eliminating first-access faults.
 
 **Disable THP for accelerator buffers:**
 
-    /* Prevent THP from backing the buffer (avoids split-induced refaults) */
-    madvise(buf, len, MADV_NOHUGEPAGE);
+```
+/* Prevent THP from backing the buffer (avoids split-induced refaults) */
+madvise(buf, len, MADV_NOHUGEPAGE);
+```
 
 **Increase the PRI queue depth** (if hardware supports it — check DVSEC registers).
 
@@ -271,13 +307,17 @@ For the hottest copy paths, pre-register buffers with the kernel and pin them fo
 
 A server runs a mix of workloads: mostly 64-bit NVMe SSDs, but also a legacy RAID controller with a 32-bit DMA mask. The system has 256 GB of RAM. Under heavy I/O load, the RAID controller starts failing DMA allocations:
 
-    kernel: ata1: SCSI error: return code = 0x08000002
-    kernel: end_request: I/O error, dev sda, sector 0
-    kernel: DMA: Out of SW-IOMMU space for 131072 bytes at device 0000:04:00.0
+```
+kernel: ata1: SCSI error: return code = 0x08000002
+kernel: end_request: I/O error, dev sda, sector 0
+kernel: DMA: Out of SW-IOMMU space for 131072 bytes at device 0000:04:00.0
+```
 
 And in dmesg earlier:
 
-    software IO TLB: mapped [mem 0x...] (64MB)
+```
+software IO TLB: mapped [mem 0x...] (64MB)
+```
 
 The swiotlb pool is 64 MB and is exhausted.
 
@@ -313,26 +353,30 @@ The problem: several devices (the RAID controller, a legacy USB controller, an o
 
 **Increase the swiotlb pool size** (kernel command line):
 
-    # Increase swiotlb to 512MB (value is in MB, or use swiotlb=<num_slabs>)
-    GRUB_CMDLINE_LINUX="swiotlb=262144"
-    # 262144 slabs × 2KB per slab = 512MB
-    # Note: the kernel's swiotlb parser accepts only plain integers (number of 2KB slots).
-    # Use swiotlb=262144 for 512MB. The m/M suffix is not supported in mainline.
+```
+# Increase swiotlb to 512MB (value is in MB, or use swiotlb=<num_slabs>)
+GRUB_CMDLINE_LINUX="swiotlb=262144"
+# 262144 slabs × 2KB per slab = 512MB
+# Note: the kernel's swiotlb parser accepts only plain integers (number of 2KB slots).
+# Use swiotlb=262144 for 512MB. The m/M suffix is not supported in mainline.
+```
 
 **Ensure 64-bit devices don't consume 32-bit IOVA space.**
 
 Audit drivers to ensure they call `dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64))` where supported. A driver that fails to set a 64-bit mask defaults to 32-bit on some kernels, unnecessarily competing for low IOVA:
 
-    /* Good practice in driver probe: */
-    ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+```
+/* Good practice in driver probe: */
+ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+if (ret) {
+    dev_warn(dev, "Unable to set 64-bit DMA mask, falling back to 32-bit\n");
+    ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
     if (ret) {
-        dev_warn(dev, "Unable to set 64-bit DMA mask, falling back to 32-bit\n");
-        ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
-        if (ret) {
-            dev_err(dev, "No usable DMA configuration\n");
-            return ret;
-        }
+        dev_err(dev, "No usable DMA configuration\n");
+        return ret;
     }
+}
+```
 
 **Consider replacing legacy 32-bit hardware.**
 
@@ -340,23 +384,25 @@ If the RAID controller is the sole 32-bit device, replacing it with a modern HBA
 
 **Monitor proactively:**
 
-    # Alert if swiotlb usage exceeds 80%
-    USED=$(cat /sys/kernel/debug/swiotlb/io_tlb_used)
-    TOTAL=$(cat /sys/kernel/debug/swiotlb/io_tlb_nslabs)
-    echo "$USED / $TOTAL"
-    # Add to monitoring (Prometheus node_exporter custom collector, etc.)
+```
+# Alert if swiotlb usage exceeds 80%
+USED=$(cat /sys/kernel/debug/swiotlb/io_tlb_used)
+TOTAL=$(cat /sys/kernel/debug/swiotlb/io_tlb_nslabs)
+echo "$USED / $TOTAL"
+# Add to monitoring (Prometheus node_exporter custom collector, etc.)
+```
 
 ------------------------------------------------------------------------
 
 ## Common patterns
 
-| Symptom                                  | First tool                                                                   | Likely cause                                                           |
-|------------------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------------|
-| DMAR: \[fault reason NN\] flood in dmesg | `dmesg \| grep DMAR`                                                         | Wrong DMA direction, stale mapping, or IOMMU not configured for device |
-| High alloc_iova in perf top              | perf report , vendor-specific debugfs (e.g. /sys/kernel/debug/iommu/intel/ ) | IOVA rcache miss, per-packet mapping, wrong buffer sizes               |
-| VFIO "group not viable" error            | `ls /sys/kernel/iommu_groups/<N>/devices/`                                   | Multiple devices in one group; need to bind all to vfio-pci            |
-| DSA/accelerator stall with PRI overflow  | dmesg \\ grep "page request" , iommu tracepoints                             | Pages not pre-faulted; THP splitting; PRI queue too small              |
-| `DMA: Out of SW-IOMMU space`             | `cat /sys/kernel/debug/swiotlb/io_tlb_used`                                  | swiotlb pool exhausted; 32-bit device with large allocations           |
+| Symptom                                 | First tool                                                                   | Likely cause                                                           |
+|-----------------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------------|
+| DMAR: [fault reason NN] flood in dmesg  | `dmesg \| grep DMAR`                                                         | Wrong DMA direction, stale mapping, or IOMMU not configured for device |
+| High alloc_iova in perf top             | perf report , vendor-specific debugfs (e.g. /sys/kernel/debug/iommu/intel/ ) | IOVA rcache miss, per-packet mapping, wrong buffer sizes               |
+| VFIO "group not viable" error           | `ls /sys/kernel/iommu_groups/<N>/devices/`                                   | Multiple devices in one group; need to bind all to vfio-pci            |
+| DSA/accelerator stall with PRI overflow | dmesg \\ grep "page request" , iommu tracepoints                             | Pages not pre-faulted; THP splitting; PRI queue too small              |
+| `DMA: Out of SW-IOMMU space`            | `cat /sys/kernel/debug/swiotlb/io_tlb_used`                                  | swiotlb pool exhausted; 32-bit device with large allocations           |
 
 ## Further reading
 

@@ -6,7 +6,7 @@ Ok so we're only going to bother with std's CursorMut because the immutable vers
 * A pointer to the list
 * The current index
 
-Wait what's the index when we point at the "ghost"? 
+Wait what's the index when we point at the "ghost"?
 
 *furrows brow* ... *checks std* ... *dislikes std's answer*
 
@@ -16,7 +16,7 @@ You can implement that stuff if you want, but I'm going to cut down on all the r
 
 Let's get cracking:
 
-```rust ,ignore
+```rust
 pub struct CursorMut<'a, T> {
     cur: Link<T>,
     list: &'a mut LinkedList<T>,
@@ -26,7 +26,7 @@ pub struct CursorMut<'a, T> {
 
 Pretty straight-forward, one field for each item of our bulleted list! Now the `cursor_mut` method:
 
-```rust ,ignore
+```rust
 impl<T> LinkedList<T> {
     pub fn cursor_mut(&mut self) -> CursorMut<T> {
         CursorMut { 
@@ -40,8 +40,7 @@ impl<T> LinkedList<T> {
 
 Since we're starting at the ghost, we can just start with everything as None, nice and simple! Next, movement:
 
-
-```rust ,ignore
+```rust
 impl<'a, T> CursorMut<'a, T> {
     pub fn index(&self) -> Option<usize> {
         self.index
@@ -79,7 +78,7 @@ So there's 4 interesting cases:
 
 move_prev is the exact same logic, but with front/back inverted and the indexing changes inverted:
 
-```rust ,ignore
+```rust
 pub fn move_prev(&mut self) {
     if let Some(cur) = self.cur {
         unsafe {
@@ -106,7 +105,7 @@ Next let's add some methods to look at the elements around the cursor: current, 
 
 Thankfully, this is the default assumption rust makes when you use lifetime elision, so, we will just do the right thing by default!
 
-```rust ,ignore
+```rust
 pub fn current(&mut self) -> Option<&mut T> {
     unsafe {
         self.cur.map(|node| &mut (*node.as_ptr()).elem)
@@ -134,10 +133,7 @@ Head empty, Option methods and (omitted) compiler errors do all thinking now. I 
 
 Next we have a choice: we can either jump right to split and splice, the entire point of these APIs, or we can take a baby-step with single element insert/remove. I have a feeling we're just going to want to implement insert/remove in terms of split and splice so... let's just do those first and see where the cards fall (genuinely have no idea as I type this).
 
-
-
-
-# Split
+## Split
 
 First up, split_before and split_after, which return everything before/after the current element as a LinkedList (stopping at the ghost element, unless you're at the ghost, in which case we just return the whole List and the cursor now points to an empty list):
 
@@ -178,7 +174,7 @@ return.front -> A <-> B <- return.back
 
 So we need to break the link between cur and prev, and... god so much needs to change. Ok I just need to break this up into steps so I can convince myself it makes sense. This will be a bit over-verbose but I can at least make sense of it:
 
-```rust ,ignore
+```rust
 pub fn split_before(&mut self) -> LinkedList<T> {
     if let Some(cur) = self.cur {
         // We are pointing at a real element, so the list is non-empty.
@@ -228,7 +224,7 @@ pub fn split_before(&mut self) -> LinkedList<T> {
 
 Note that this if-let is handling the "normal case, but prev is the ghost" situation:
 
-```rust ,ignore
+```rust
 if let Some(prev) = prev {
     (*cur.as_ptr()).front = None;
     (*prev.as_ptr()).back = None;
@@ -237,7 +233,7 @@ if let Some(prev) = prev {
 
 If *you* want to, you can squash that all together and apply optimizations like:
 
-* fold the two accesses to `(*cur.as_ptr()).front` as just `(*cur.as_ptr()).front.take()` 
+* fold the two accesses to `(*cur.as_ptr()).front` as just `(*cur.as_ptr()).front.take()`
 * note that new_back is a noop, and just remove both
 
 As far as I can tell, everything else just incidentally Does The Right Thing otherwise. We'll see when we write tests! (copy-paste to make split_after)
@@ -248,14 +244,11 @@ Because most of the collections work I've done is *extremely unsafe* I don't gen
 
 Don't write Unsafe Rust Code! Safe Rust is so much better!!!!
 
-
-
-
-# Splice
+## Splice
 
 Just one more boss to fight, splice_before and splice_after, which I expect to be the corner-casiest one of them all. The two functions *take in* a LinkedList and grafts its contents into outrs. Our list could be empty, their list could be empty, we've got ghosts to deal with... *sigh* let's just take it one step at a time with splice_before.
 
-* If their list is empty, we don't need to do anything. 
+* If their list is empty, we don't need to do anything.
 * If our list is empty, then our list just becomes their list.
 * If we're pointing at the ghost, then this appends to the back (change list.back)
 * If we're pointing at the first element (0), this this appends to the front (change list.front)
@@ -279,7 +272,7 @@ list.front -> A <-> 1 <-> 2 <-> B <-> C <- list.back
 
 Ok? Ok. Let's write that out... *TAKES A HUGE BREATH AND PLUNGES IN*:
 
-```rust ,ignore
+```rust
     pub fn splice_before(&mut self, mut input: LinkedList<T>) {
         unsafe {
             if input.is_empty() {
@@ -332,7 +325,7 @@ Ok? Ok. Let's write that out... *TAKES A HUGE BREATH AND PLUNGES IN*:
 
 Ok this one is genuinely horrendous, and really is feeling that `Option<NonNull>` pain now. But there's a lot of cleanups we can do. For one, we can pull this code out to the very end, because we always want to do it. I don't *love*  (although sometimes it's a noop, and setting `input.len` is more a matter of paranoia about future extensions to the code):
 
-```rust ,ignore
+```rust
 self.list.len += input.len;
 input.len = 0;
 ```
@@ -341,7 +334,7 @@ input.len = 0;
 
 Ah, right, in the "we're empty" case we're moving the list. Let's replace that with a swap:
 
-```rust ,ignore
+```rust
 // We're empty, become the input, remain on the ghost
 std::mem::swap(self.list, &mut input);
 ```
@@ -350,7 +343,7 @@ In this case the writes will be pointless, but, they still work (we could probab
 
 This unwrap is just a consequence of me thinking about the cases backwards, and can be fixed by making the if-let ask the right question:
 
-```rust ,ignore
+```rust
 if let Some(0) = self.index {
 
 } else {
@@ -465,12 +458,11 @@ input.len = 0;
 
 Alright now this, this I can tolerate. The only complaints I have are that we don't dedupe in_front/in_back (probably we could rejig our conditions but eh whatever). Really this is basically what you would write in C but with `Option<NonNull>` gunk making it tedious. I can live with that. Well no we should just make raw pointers better for this stuff. But, out of scope for this book.
 
-Anyway, I am absolutely exhausted after that, so, `insert` and `remove` and all the other APIs can be left as an excercise to the reader. 
+Anyway, I am absolutely exhausted after that, so, `insert` and `remove` and all the other APIs can be left as an excercise to the reader.
 
 Here's the final code for our Cursor with my attempt at copy-pasting the combinatorics. Did I get it right? I'll only find out when I write the next chapter and test this monstrosity!
 
-
-```rust ,ignore
+```rust
 pub struct CursorMut<'a, T> {
     list: &'a mut LinkedList<T>,
     cur: Link<T>,

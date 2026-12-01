@@ -1,17 +1,14 @@
-Kernel initialization. Part 3.
-================================================================================
+# Kernel initialization. Part 3.
 
-Last preparations before the kernel entry point
---------------------------------------------------------------------------------
+## Last preparations before the kernel entry point
 
-This is the third part of the Linux kernel initialization process series. In the previous [part](https://github.com/0xAX/linux-insides/blob/master/Initialization/linux-initialization-2.md) we saw early interrupt and exception handling and will continue diving into the Linux kernel initialization process in the current part. Our next stop is 'kernel entry point' - `start_kernel` function from the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c) source code file. Yes, technically it is not kernel's entry point but the start of the generic kernel code which does not depend on certain architecture. But before we call the `start_kernel` function, we must do some preparations. So let's continue.
+This is the third part of the Linux kernel initialization process series. In the previous [part](010%20Initialization%20-%20Early%20interrupts%20handler.md) we saw early interrupt and exception handling and will continue diving into the Linux kernel initialization process in the current part. Our next stop is 'kernel entry point' - `start_kernel` function from the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c) source code file. Yes, technically it is not kernel's entry point but the start of the generic kernel code which does not depend on certain architecture. But before we call the `start_kernel` function, we must do some preparations. So let's continue.
 
-boot_params again
---------------------------------------------------------------------------------
+## boot_params again
 
 In the previous part we stopped at setting Interrupt Descriptor Table and loading it in the `IDTR` register. At the next step after this we can see a call to the `copy_bootdata` function:
 
-```C
+```c
 copy_bootdata(__va(real_mode_data));
 ```
 
@@ -25,19 +22,19 @@ This function takes one argument - virtual address of the `real_mode_data`. Reme
 
 Now let's look at the `__va` macro. This macro is defined in [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c):
 
-```C
+```c
 #define __va(x)                 ((void *)((unsigned long)(x)+PAGE_OFFSET))
 ```
 
 where `PAGE_OFFSET` is `__PAGE_OFFSET` which is `0xffff880000000000` and the base virtual address of the direct mapping of all physical memory. So we're getting virtual address of the variable `boot_params` that comes along from real mode, and pass it to the `copy_bootdata` function, where we copy `real_mode_data` to the `boot_params` being defined in the [arch/x86/kernel/setup.c](https://github.com/torvalds/linux/blob/d9919d43cbf6790d2bc0c0a2743c51fc25f26919/arch/x86/kernel/setup.c)
 
-```C
+```c
 struct boot_params boot_params;
 ```
 
 Let's look at the `copy_boot_data` implementation:
 
-```C
+```c
 static void __init copy_bootdata(char *real_mode_data)
 {
 	char * command_line;
@@ -57,7 +54,7 @@ First of all, note that this function is declared with `__init` prefix. It means
 
 We can see declarations of two variables for the kernel command line and copying `real_mode_data` to the `boot_params` using the `memcpy` function. The next call of the `sanitize_boot_params` function fills some fields of the `boot_params` structure such as `ext_ramdisk_image` etc. If there are unknown fields in `boot_params` to this bootloader, they are initialized to zero. After this we're getting address of the command line with a call of the `get_cmd_line_ptr` function:
 
-```C
+```c
 unsigned long cmd_line_ptr = boot_params.hdr.cmd_line_ptr;
 cmd_line_ptr |= (u64)boot_params.ext_cmd_line_ptr << 32;
 return cmd_line_ptr;
@@ -65,7 +62,7 @@ return cmd_line_ptr;
 
 that gets the 64-bit address of the command line from the kernel boot header and returns it. In the last step we check `cmd_line_ptr`, getting its virtual address and copy it to the `boot_command_line` which is just an array of bytes:
 
-```C
+```c
 extern char __initdata boot_command_line[];
 ```
 
@@ -73,18 +70,17 @@ After this we will have copied kernel command line and `boot_params` structure. 
 
 After microcode has been loaded we can see the check of the `console_loglevel` and the `early_printk` function which prints `Kernel Alive` string. But you'll never see this output because `early_printk` is not initialized yet. It is a minor bug in the kernel and i sent the patch - [commit](http://git.kernel.org/cgit/linux/kernel/git/tip/tip.git/commit/?id=91d8f0416f3989e248d3a3d3efb821eda10a85d2) and you will see it in the mainline soon. So you can skip this code.
 
-Move on to init pages
---------------------------------------------------------------------------------
+## Move on to init pages
 
-In the next step, as we have copied `boot_params` structure, we need to move from the early page tables to the page tables for the initialization process. We already set early page tables for switchover (you can read about it in the previous [part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-1)) and dropped it all in the `reset_early_page_tables` function (you can read about it in the previous part as well) and kept only kernel high mapping. After this we call:
+In the next step, as we have copied `boot_params` structure, we need to move from the early page tables to the page tables for the initialization process. We already set early page tables for switchover (you can read about it in the previous [part](009%20Initialization%20-%20First%20steps%20in%20the%20kernel.md)) and dropped it all in the `reset_early_page_tables` function (you can read about it in the previous part as well) and kept only kernel high mapping. After this we call:
 
-```C
+```c
 	clear_page(init_level4_pgt);
 ```
 
 function and pass `init_level4_pgt` which is also defined in the [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/head_64.S) and looks as follows:
 
-```assembly
+```asm
 NEXT_PAGE(init_level4_pgt)
 	.quad   level3_ident_pgt - __START_KERNEL_map + _KERNPG_TABLE
 	.org    init_level4_pgt + L4_PAGE_OFFSET*8, 0
@@ -95,7 +91,7 @@ NEXT_PAGE(init_level4_pgt)
 
 which maps first 2 gigabytes and 512 megabytes for the kernel code, data and bss. `clear_page` function defined in the [arch/x86/lib/clear_page_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/lib/clear_page_64.S) let's look at this function:
 
-```assembly
+```asm
 ENTRY(clear_page)
 	CFI_STARTPROC
 	xorl %eax,%eax
@@ -123,7 +119,7 @@ ENTRY(clear_page)
 
 As you can understand from the function name it clears or fills with zeros the page tables. First of all, note that this function starts with the `CFI_STARTPROC` and `CFI_ENDPROC` which expand to GNU assembly directives:
 
-```C
+```c
 #define CFI_STARTPROC           .cfi_startproc
 #define CFI_ENDPROC             .cfi_endproc
 ```
@@ -132,7 +128,7 @@ and are used for debugging. After `CFI_STARTPROC` macro we zero out the `eax` re
 
 As we have `init_level4_pgt` filled with zeros, we set the last `init_level4_pgt` entry to kernel high mapping with the:
 
-```C
+```c
 init_level4_pgt[511] = early_top_pgt[511];
 ```
 
@@ -140,13 +136,13 @@ Remember that we dropped all `early_top_pgt` entries in the `reset_early_page_ta
 
 The last step in the `x86_64_start_kernel` function is the call to the:
 
-```C
+```c
 x86_64_start_reservations(real_mode_data);
 ```
 
 function with the `real_mode_data` as argument. The `x86_64_start_reservations` function is defined in the same source code file as the `x86_64_start_kernel` function and looks as follows:
 
-```C
+```c
 void __init x86_64_start_reservations(char *real_mode_data)
 {
 	if (!boot_params.hdr.version)
@@ -160,12 +156,11 @@ void __init x86_64_start_reservations(char *real_mode_data)
 
 You can see that it is the last function before we are in the kernel entry point - `start_kernel` function. Let's look what it does and how it works.
 
-Last step before kernel entry point
---------------------------------------------------------------------------------
+## Last step before kernel entry point
 
 First of all we can see in the `x86_64_start_reservations` function the check for `boot_params.hdr.version`:
 
-```C
+```c
 if (!boot_params.hdr.version)
 	copy_bootdata(__va(real_mode_data));
 ```
@@ -176,27 +171,27 @@ In the next step we can see the call of the `reserve_ebda_region` function which
 
 Let's look at the `reserve_ebda_region` function. It starts from checking whether paravirtualization is enabled or not:
 
-```C
+```c
 if (paravirt_enabled())
 	return;
 ```
 
 we exit from the `reserve_ebda_region` function if paravirtualization is enabled because in such case the extended BIOS data area is absent. In the next step we need to get the end of the low memory:
 
-```C
+```c
 lowmem = *(unsigned short *)__va(BIOS_LOWMEM_KILOBYTES);
 lowmem <<= 10;
 ```
 
 We're getting the virtual address of the BIOS low memory in kilobytes and convert it to bytes by shifting it 10 times (multiply by 1024 in other words). After this, we need to get the address of the extended BIOS data with
 
-```C
+```c
 ebda_addr = get_bios_ebda();
 ```
 
 where `get_bios_ebda` function is defined in the [arch/x86/include/asm/bios_ebda.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/bios_ebda.h) and looks like:
 
-```C
+```c
 static inline unsigned int get_bios_ebda(void)
 {
 	unsigned int address = *(unsigned short *)phys_to_virt(0x40E);
@@ -207,16 +202,16 @@ static inline unsigned int get_bios_ebda(void)
 
 Let's try to understand how it works. Here we can see that we are converting physical address `0x40E` to the virtual, where `0x0040:0x000e` is the segment which contains base address of the extended BIOS data area. Don't worry that we are using `phys_to_virt` function for converting a physical address to virtual address. You can note that previously we have used `__va` macro for the same point, but `phys_to_virt` is the same:
 
-```C
+```c
 static inline void *phys_to_virt(phys_addr_t address)
 {
          return __va(address);
 }
 ```
 
-only with one difference: we pass argument with the `phys_addr_t` which depends on `CONFIG_PHYS_ADDR_T_64BIT`:
+only with one difference: we pass argument with the `phys_addr_t` which depends on [`CONFIG_PHYS_ADDR_T_64BIT`](https://github.com/torvalds/linux/blob/master/mm/Kconfig):
 
-```C
+```c
 #ifdef CONFIG_PHYS_ADDR_T_64BIT
 	typedef u64 phys_addr_t;
 #else
@@ -228,7 +223,7 @@ This configuration option is enabled by `CONFIG_PHYS_ADDR_T_64BIT`. After that w
 
 In the next step we check that the address of the extended BIOS data area and low memory is not less than `INSANE_CUTOFF` macro
 
-```C
+```c
 if (ebda_addr < INSANE_CUTOFF)
 	ebda_addr = LOWMEM_CAP;
 
@@ -238,13 +233,13 @@ if (lowmem < INSANE_CUTOFF)
 
 which is:
 
-```C
+```c
 #define INSANE_CUTOFF		0x20000U
 ```
 
 or 128 kilobytes. In the last step we get lower part in the low memory and extended BIOS data area and call `memblock_reserve` function which will reserve memory region for extended BIOS data between low memory and one megabyte mark:
 
-```C
+```c
 lowmem = min(lowmem, ebda_addr);
 lowmem = min(lowmem, LOWMEM_CAP);
 memblock_reserve(lowmem, 0x100000 - lowmem);
@@ -257,12 +252,11 @@ memblock_reserve(lowmem, 0x100000 - lowmem);
 
 and reserves memory region for the given base address and size. `memblock_reserve` is the first function in this book from Linux kernel memory manager framework. We will take a closer look on memory manager soon, but now let's look at its implementation.
 
-First touch of the Linux kernel memory manager framework
---------------------------------------------------------------------------------
+## First touch of the Linux kernel memory manager framework
 
 In the previous paragraph we stopped at the call of the `memblock_reserve` function and as I said before it is the first function from the memory manager framework. Let's try to understand how it works. `memblock_reserve` function just calls:
 
-```C
+```c
 memblock_reserve_region(base, size, MAX_NUMNODES, 0);
 ```
 
@@ -275,13 +269,13 @@ function and passes 4 parameters there:
 
 At the start of the `memblock_reserve_region` body we can see definition of the `memblock_type` structure:
 
-```C
+```c
 struct memblock_type *_rgn = &memblock.reserved;
 ```
 
 which presents the type of the memory block and looks:
 
-```C
+```c
 struct memblock_type {
          unsigned long cnt;
          unsigned long max;
@@ -292,7 +286,7 @@ struct memblock_type {
 
 As we need to reserve memory block for extended BIOS data area, the type of the current memory region is reserved where `memblock` structure is:
 
-```C
+```c
 struct memblock {
          bool bottom_up;
          phys_addr_t current_limit;
@@ -306,7 +300,7 @@ struct memblock {
 
 and describes a generic memory block. You can see that we initialize `_rgn` by assigning it to the address of the `memblock.reserved`. `memblock` is a global variable that looks as follows:
 
-```C
+```c
 struct memblock memblock __initdata_memblock = {
 	.memory.regions		= memblock_memory_init_regions,
 	.memory.cnt		= 1,
@@ -326,13 +320,13 @@ struct memblock memblock __initdata_memblock = {
 
 We will not dive into details of this variable now, but rather dive into them later in the parts concerning the memory manager. Just note that `memblock` variable defined with the `__initdata_memblock` which is:
 
-```C
+```c
 #define __initdata_memblock __meminitdata
 ```
 
 and `__meminit_data` is:
 
-```C
+```c
 #define __meminitdata    __section(.meminit.data)
 ```
 
@@ -340,13 +334,13 @@ From this we can conclude that all memory blocks will be in the `.meminit.data` 
 
 After debugging lines were printed next is the call of the following function:
 
-```C
+```c
 memblock_add_range(_rgn, base, size, nid, flags);
 ```
 
 which adds new memory block region into the `.meminit.data` section. As we do not initialize `_rgn` but it just contains `&memblock.reserved`, we just fill passed `_rgn` with the base address of the extended BIOS data area region, size of this region and flags:
 
-```C
+```c
 if (type->regions[0].size == 0) {
     WARN_ON(type->cnt != 1 || type->total_size);
     type->regions[0].base = base;
@@ -365,7 +359,7 @@ After we filled our region we can see the call of the `memblock_set_region_node`
 
 where our regions are represented by the `memblock_region` structure:
 
-```C
+```c
 struct memblock_region {
     phys_addr_t base;
 	phys_addr_t size;
@@ -378,13 +372,13 @@ struct memblock_region {
 
 NUMA node id depends on `MAX_NUMNODES` macro which is defined in the [include/linux/numa.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/numa.h):
 
-```C
+```c
 #define MAX_NUMNODES    (1 << NODES_SHIFT)
 ```
 
-where `NODES_SHIFT` depends on `CONFIG_NODES_SHIFT` configuration parameter and is defined as:
+where `NODES_SHIFT` depends on [`CONFIG_NODES_SHIFT`](https://github.com/torvalds/linux/blob/master/arch/x86/Kconfig) configuration parameter and is defined as:
 
-```C
+```c
 #ifdef CONFIG_NODES_SHIFT
   #define NODES_SHIFT     CONFIG_NODES_SHIFT
 #else
@@ -394,7 +388,7 @@ where `NODES_SHIFT` depends on `CONFIG_NODES_SHIFT` configuration parameter and 
 
 `memblock_set_region_node` function just fills `nid` field from `memblock_region` with the given value:
 
-```C
+```c
 static inline void memblock_set_region_node(struct memblock_region *r, int nid)
 {
          r->nid = nid;
@@ -405,7 +399,7 @@ After this we will have first reserved `memblock` for the extended BIOS data are
 
 We finished all preparations before the kernel entry point! The last step in the `x86_64_start_reservations` function is the call of the:
 
-```C
+```c
 start_kernel()
 ```
 
@@ -413,8 +407,7 @@ function from [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1
 
 That's all for this part.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 It is the end of the third part about Linux kernel insides. In next part we will see the first initialization steps in the kernel entry point - `start_kernel` function. It will be the first step before we will see the launch of the first `init` process.
 
@@ -422,9 +415,8 @@ If you have any questions or suggestions write me a comment or ping me at [twitt
 
 **Please note that English is not my first language, And I am really sorry for any inconvenience. If you find any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [BIOS data area](http://stanislavs.org/helppc/bios_data_area.html)
 * [What is in the extended BIOS data area on a PC?](http://www.kryslix.com/nsfaq/Q.6.html)
-* [Previous part](https://github.com/0xAX/linux-insides/blob/master/Initialization/linux-initialization-2.md)
+* [Previous part](010%20Initialization%20-%20Early%20interrupts%20handler.md)

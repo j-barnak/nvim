@@ -6,8 +6,7 @@ Oh god I need to write linked lists again. Fine. FINE. It's Fine. We're fine.
 
 We're gonna knock a lot of this section out real quick since we already discussed the design in the first try around, and everything we did *was* basically correct except for how we mixed together safe and unsafe pointers.
 
-
-# Layout
+## Layout
 
 So in the new layout we're only going to only use raw pointers and everything will be perfect and we'll never make mistakes again.
 
@@ -45,13 +44,11 @@ struct Node<T> {
 
 Remember: Option isn't as nice or useful when we're using raw pointers, so we're not using that anymore. In later sections we'll look at the `NonNull` type, but don't worry about that for now.
 
-
-
-# Basics
+## Basics
 
 List::new is basically the same.
 
-```rust ,ignore
+```rust
 use ptr;
 
 impl<T> List<T> {
@@ -63,8 +60,7 @@ impl<T> List<T> {
 
 Push is basically the s-
 
-
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: T) {
     let mut new_tail = Box::new(
 ```
@@ -83,13 +79,13 @@ struct Node<T> {
 }
 ```
 
-With the idea that we create the Boxes and store them in our node, but then we take a raw pointer into them and only use that raw pointer until we're done with the Node and want to destroy it. Then we can `take` the Box out of `real_next` and drop it. I *think* that would conform to our very simplified stacked borrows model? 
+With the idea that we create the Boxes and store them in our node, but then we take a raw pointer into them and only use that raw pointer until we're done with the Node and want to destroy it. Then we can `take` the Box out of `real_next` and drop it. I *think* that would conform to our very simplified stacked borrows model?
 
 If you wanna try to make that, have "fun", but that just looks awful right? This isn't the chapter on Rc and RefCell, we're not gonna play this *game* anymore. We're gonna just make simple and clean stuff.
 
 So instead we're going to use the very nice [Box::into_raw][] function:
 
-> ```rust ,ignore
+> ```rust
 >   pub fn into_raw(b: Box<T>) -> *mut T
 > ```
 >
@@ -117,8 +113,7 @@ This is basically exactly like doing the weird `real_next` thing but without hav
 
 Also now that we're just using raw pointers everywhere, let's not worry about keeping those `unsafe` blocks narrow: it's all unsafe now. (It always was, but it's nice to lie to yourself sometimes.)
 
-
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: T) {
     unsafe {
         // Immediately convert the Box into a raw pointer
@@ -138,12 +133,11 @@ pub fn push(&mut self, elem: T) {
 }
 ```
 
-
 Hey that code's actually looking a lot cleaner now that we're sticking to raw pointers!
 
 On to pop, which is also pretty similar to how we left it, although we've got to remember to use `Box::from_raw` to clean up the allocation:
 
-```rust ,ignore
+```rust
 pub fn pop(&mut self) -> Option<T> {
     unsafe {
         if self.head.is_null() {
@@ -167,7 +161,7 @@ Our nice little `take`s and `map`s are dead, gotta just check and set `null` man
 
 And while we're here, let's slap in the destructor. This time we'll implement it as just repeatedly popping, because it's cute and simple:
 
-```rust ,ignore
+```rust
 impl<T> Drop for List<T> {
     fn drop(&mut self) {
         while let Some(_) = self.pop() { }
@@ -175,10 +169,9 @@ impl<T> Drop for List<T> {
 }
 ```
 
-
 Now, for the moment of truth:
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::List;
@@ -273,6 +266,5 @@ PROBABLY!
 FAILING TO FIND UNDEFINED BEHAVIOUR IS NOT A PROOF THAT IT ISN'T THERE WAITING TO CAUSE PROBLEMS BUT THERE IS A LIMIT TO HOW RIGOROUS I AM WILLING TO BE FOR A JOKE BOOK ABOUT LINKED LISTS SO WE'RE GONNA CALL THIS A 100% MACHINE VERIFIED PROOF AND ANYONE WHO SAYS OTHERWISE CAN SUCK MY COQ!
 
 ∴ QED □
-
 
 [Box::into_raw]: https://doc.rust-lang.org/std/boxed/struct.Box.html#method.into_raw

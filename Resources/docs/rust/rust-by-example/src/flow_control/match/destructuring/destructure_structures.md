@@ -2,7 +2,7 @@
 
 Similarly, a `struct` can be destructured as shown:
 
-```rust,editable
+```rust
 fn main() {
     struct Foo {
         x: (u32, u32),
@@ -42,6 +42,6 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [Structs](../../../custom_types/structs.md)

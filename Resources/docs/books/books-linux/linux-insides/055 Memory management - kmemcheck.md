@@ -1,10 +1,8 @@
-Linux kernel memory management Part 3.
-================================================================================
+# Linux kernel memory management Part 3.
 
-Introduction to the kmemcheck in the Linux kernel
---------------------------------------------------------------------------------
+## Introduction to the kmemcheck in the Linux kernel
 
-This is the third part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/mm) which describes [memory management](https://en.wikipedia.org/wiki/Memory_management) in the Linux kernel and in the previous [part](https://0xax.gitbook.io/linux-insides/summary/mm/linux-mm-2) of this chapter we met two memory management related concepts:
+This is the third part of the [chapter](052%20Memory%20management%20-%20Overview.md) which describes [memory management](https://en.wikipedia.org/wiki/Memory_management) in the Linux kernel and in the previous [part](054%20Memory%20management%20-%20Fixmaps%20and%20ioremap.md) of this chapter we met two memory management related concepts:
 
 * `Fix-Mapped Addresses`;
 * `ioremap`.
@@ -13,7 +11,7 @@ The first concept represents special area in [virtual memory](https://en.wikiped
 
 For example if you will look at the output of the `/proc/iomem`:
 
-```
+```console
 $ sudo cat /proc/iomem
 
 00000000-00000fff : reserved
@@ -33,7 +31,7 @@ $ sudo cat /proc/iomem
 
 you will see map of the system's memory for each physical device. Here the first column displays the memory registers used by each of the different types of memory. The second column lists the kind of memory located within those registers. Or for example:
 
-```
+```console
 $ sudo cat /proc/ioports
 
 0000-0cf7 : PCI Bus 0000:00
@@ -61,15 +59,15 @@ $ sudo cat /proc/ioports
 ...
 ```
 
-can show us lists of currently registered port regions used for input or output communication with a device. All memory-mapped I/O addresses are not used by the kernel directly. So, before the Linux kernel can use such memory, it must map it to the virtual memory space which is the main purpose of the `ioremap` mechanism. Note that we saw only early `ioremap` in the previous [part](https://0xax.gitbook.io/linux-insides/summary/mm/linux-mm-2). Soon we will look at the implementation of the non-early `ioremap` function. But before this we must learn other things, like different types of memory allocators and etc., because otherwise it will be very difficult to understand it.
+can show us lists of currently registered port regions used for input or output communication with a device. All memory-mapped I/O addresses are not used by the kernel directly. So, before the Linux kernel can use such memory, it must map it to the virtual memory space which is the main purpose of the `ioremap` mechanism. Note that we saw only early `ioremap` in the previous [part](054%20Memory%20management%20-%20Fixmaps%20and%20ioremap.md). Soon we will look at the implementation of the non-early `ioremap` function. But before this we must learn other things, like different types of memory allocators and etc., because otherwise it will be very difficult to understand it.
 
 So, before we will move on to the non-early [memory management](https://en.wikipedia.org/wiki/Memory_management) of the Linux kernel, we will see some mechanisms which provide special abilities for [debugging](https://en.wikipedia.org/wiki/Debugging), check of [memory leaks](https://en.wikipedia.org/wiki/Memory_leak), memory control and etc. It will be easier to understand how memory management arranged in the Linux kernel after learning of all of these things.
 
-As you already may guess from the title of this part, we will start to consider memory mechanisms from the [kmemcheck](https://www.kernel.org/doc/Documentation/kmemcheck.txt). As we always did in other [chapters](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md), we will start to consider from theoretical side and will learn what is `kmemcheck` mechanism in general and only after this, we will see how it is implemented in the Linux kernel.
+As you already may guess from the title of this part, we will start to consider memory mechanisms from the [kmemcheck](https://www.kernel.org/doc/Documentation/kmemcheck.txt). As we always did in other [chapters](000%20Overview.md#table-of-contents), we will start to consider from theoretical side and will learn what is `kmemcheck` mechanism in general and only after this, we will see how it is implemented in the Linux kernel.
 
 So let's start. What is it `kmemcheck` in the Linux kernel? As you may guess from the name of this mechanism, the `kmemcheck` checks memory. That's true. Main point of the `kmemcheck` mechanism is to check that some kernel code accesses `uninitialized memory`. Let's take following simple [C](https://en.wikipedia.org/wiki/C_%28programming_language%29) program:
 
-```C
+```c
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -144,16 +142,15 @@ So, there isn't anything which is specific for other architectures.
 
 Ok, so we know that `kmemcheck` provides mechanism to check usage of `uninitialized memory` in the Linux kernel and how to enable it. How it does these checks? When the Linux kernel tries to allocate some memory i.e. something is called like this:
 
-```C
+```c
 struct my_struct *my_struct = kmalloc(sizeof(struct my_struct), GFP_KERNEL);
 ```
 
-or in other words somebody wants to access a [page](https://en.wikipedia.org/wiki/Page_%28computer_memory%29), a [page fault](https://en.wikipedia.org/wiki/Page_fault) exception is generated. This is achieved by the fact that the `kmemcheck` marks memory pages as `non-present` (more about this you can read in the special part which is devoted to [Paging](https://0xax.gitbook.io/linux-insides/summary/x86/linux-x86-1)). If a `page fault` exception occurred, the exception handler knows about it and in a case when the `kmemcheck` is enabled it transfers control to it. After the `kmemcheck` will finish its checks, the page will be marked as `present` and the interrupted code will be able to continue execution. There is little subtlety in this chain. When the first instruction of interrupted code will be executed, the `kmemcheck` will mark the page as `non-present` again. In this way next access to memory will be caught again.
+or in other words somebody wants to access a [page](https://en.wikipedia.org/wiki/Page_%28computer_memory%29), a [page fault](https://en.wikipedia.org/wiki/Page_fault) exception is generated. This is achieved by the fact that the `kmemcheck` marks memory pages as `non-present` (more about this you can read in the special part which is devoted to [Paging](068%20x86%20fundamentals%20-%20Paging.md)). If a `page fault` exception occurred, the exception handler knows about it and in a case when the `kmemcheck` is enabled it transfers control to it. After the `kmemcheck` will finish its checks, the page will be marked as `present` and the interrupted code will be able to continue execution. There is little subtlety in this chain. When the first instruction of interrupted code will be executed, the `kmemcheck` will mark the page as `non-present` again. In this way next access to memory will be caught again.
 
 We just considered the `kmemcheck` mechanism from theoretical side. Now let's consider how it is implemented in the Linux kernel.
 
-Implementation of the `kmemcheck` mechanism in the Linux kernel
---------------------------------------------------------------------------------
+## Implementation of the `kmemcheck` mechanism in the Linux kernel
 
 So, now we know what is it `kmemcheck` and what it does in the Linux kernel. Time to see at its implementation in the Linux kernel. Implementation of the `kmemcheck` is split in two parts. The first is generic part is located in the [mm/kmemcheck.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/mm/kmemcheck.c) source code file and the second [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture-specific part is located in the [arch/x86/mm/kmemcheck](https://github.com/torvalds/linux/tree/master/arch/x86/mm/kmemcheck) directory.
 
@@ -167,9 +164,9 @@ to the Linux kernel command line. The first two are clear, but the last needs a 
 
 ![kernel configuration menu](media/1ea823c6e845495cea6caef347c86512742cb46d.png)
 
-We know from the seventh [part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-7) of the chapter which describes initialization of the Linux kernel that the kernel command line is parsed during initialization of the Linux kernel in `do_initcall_level`, `do_early_param` functions. Actually the `kmemcheck` subsystem consists from two stages. The first stage is early. If we will look at the [mm/kmemcheck.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/mm/kmemcheck.c) source code file, we will see the `param_kmemcheck` function which is will be called during early command line parsing:
+We know from the seventh [part](015%20Initialization%20-%20End%20of%20the%20architecture-specific%20initializations%2C%20almost....md) of the chapter which describes initialization of the Linux kernel that the kernel command line is parsed during initialization of the Linux kernel in `do_initcall_level`, `do_early_param` functions. Actually the `kmemcheck` subsystem consists from two stages. The first stage is early. If we will look at the [mm/kmemcheck.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/mm/kmemcheck.c) source code file, we will see the `param_kmemcheck` function which is will be called during early command line parsing:
 
-```C
+```c
 static int __init param_kmemcheck(char *str)
 {
 	int val;
@@ -190,9 +187,9 @@ early_param("kmemcheck", param_kmemcheck);
 
 As we already saw, the `param_kmemcheck` may have one of the following values: `0` (enabled), `1` (disabled) or `2` (one-shot). The implementation of the `param_kmemcheck` is pretty simple. We just convert string value of the `kmemcheck` command line option to integer representation and set it to the `kmemcheck_enabled` variable.
 
-The second stage will be executed during initialization of the Linux kernel, rather during initialization of early [initcalls](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-3). The second stage is represented by the `kmemcheck_init`:
+The second stage will be executed during initialization of the Linux kernel, rather during initialization of early [initcalls](061%20Kernel%20mechanisms%20-%20The%20initcall%20mechanism.md). The second stage is represented by the `kmemcheck_init`:
 
-```C
+```c
 int __init kmemcheck_init(void)
 {
     ...
@@ -205,7 +202,7 @@ early_initcall(kmemcheck_init);
 
 Main goal of the `kmemcheck_init` function is to call the `kmemcheck_selftest` function and check its result:
 
-```C
+```c
 if (!kmemcheck_selftest()) {
 	printk(KERN_INFO "kmemcheck: self-tests failed; disabling\n");
 	kmemcheck_enabled = 0;
@@ -219,13 +216,13 @@ and return with the `EINVAL` if this check is failed. The `kmemcheck_selftest` f
 
 So when somebody calls:
 
-```C
+```c
 struct my_struct *my_struct = kmalloc(sizeof(struct my_struct), GFP_KERNEL);
 ```
 
 through a series of different function calls the `kmem_getpages` function will be called. This function is defined in the [mm/slab.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/mm/slab.c) source code file and main goal of this function tries to allocate [pages](https://en.wikipedia.org/wiki/Paging) with the given flags. In the end of this function we can see following code:
 
-```C
+```c
 if (kmemcheck_enabled && !(cachep->flags & SLAB_NOTRACK)) {
 	kmemcheck_alloc_shadow(page, cachep->gfporder, flags, nodeid);
 
@@ -238,7 +235,7 @@ if (kmemcheck_enabled && !(cachep->flags & SLAB_NOTRACK)) {
 
 So, here we check that the if `kmemcheck` is enabled and the `SLAB_NOTRACK` bit is not set in flags we set `non-present` bit for the just allocated page. The `SLAB_NOTRACK` bit tell us to not track uninitialized memory. Additionally we check if a cache object has constructor (details will be considered in next parts) we mark allocated page as uninitialized or unallocated otherwise. The `kmemcheck_alloc_shadow` function is defined in the [mm/kmemcheck.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/mm/kmemcheck.c) source code file and does following things:
 
-```C
+```c
 void kmemcheck_alloc_shadow(struct page *page, int order, gfp_t flags, int node)
 {
     struct page *shadow;
@@ -254,7 +251,7 @@ void kmemcheck_alloc_shadow(struct page *page, int order, gfp_t flags, int node)
 
 First of all it allocates memory space for the shadow bits. If this bit is set in a page, this means that this page is tracked by the `kmemcheck`. After we allocated space for the shadow bit, we fill all allocated pages with this bit. In the end we just call the `kmemcheck_hide_pages` function with the pointer to the allocated page and number of these pages. The `kmemcheck_hide_pages` is architecture-specific function, so its implementation is located in the [arch/x86/mm/kmemcheck/kmemcheck.c](https://github.com/torvalds/linux/tree/master/arch/x86/mm/kmemcheck/kmemcheck.c) source code file. The main goal of this function is to set `non-present` bit in given pages. Let's look at the implementation of this function:
 
-```C
+```c
 void kmemcheck_hide_pages(struct page *p, unsigned int n)
 {
 	unsigned int i;
@@ -278,9 +275,9 @@ void kmemcheck_hide_pages(struct page *p, unsigned int n)
 
 Here we go through all pages and try to get `page table entry` for each page. If this operation was successful, we unset present bit and set hidden bit in each page. In the end we flush [translation lookaside buffer](https://en.wikipedia.org/wiki/Translation_lookaside_buffer), because some pages was changed. From this point allocated pages are tracked by the `kmemcheck`. Now, as `present` bit is unset, the [page fault](https://en.wikipedia.org/wiki/Page_fault) execution will be occurred right after the `kmalloc` will return pointer to allocated space and a code will try to access this memory.
 
-As you may remember from the [second part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-2) of the Linux kernel initialization chapter, the `page fault` handler is located in the [arch/x86/mm/fault.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/mm/fault.c) source code file and represented by the `do_page_fault` function. We can see following check from the beginning of the `do_page_fault` function:
+As you may remember from the [second part](010%20Initialization%20-%20Early%20interrupts%20handler.md) of the Linux kernel initialization chapter, the `page fault` handler is located in the [arch/x86/mm/fault.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/mm/fault.c) source code file and represented by the `do_page_fault` function. We can see following check from the beginning of the `do_page_fault` function:
 
-```C
+```c
 static noinline void
 __do_page_fault(struct pt_regs *regs, unsigned long error_code,
 		unsigned long address)
@@ -296,9 +293,9 @@ __do_page_fault(struct pt_regs *regs, unsigned long error_code,
 }
 ```
 
-The `kmemcheck_active` gets `kmemcheck_context` [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) structure and returns the result of comparison of the `balance` field of this structure with zero:
+The `kmemcheck_active` gets `kmemcheck_context` [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) structure and returns the result of comparison of the `balance` field of this structure with zero:
 
-```
+```c
 bool kmemcheck_active(struct pt_regs *regs)
 {
 	struct kmemcheck_context *data = this_cpu_ptr(&kmemcheck_context);
@@ -309,14 +306,14 @@ bool kmemcheck_active(struct pt_regs *regs)
 
 The `kmemcheck_context` is structure which describes current state of the `kmemcheck` mechanism. It stored uninitialized addresses, number of such addresses and etc. The `balance` field of this structure represents current state of the `kmemcheck` or in other words it can tell us did `kmemcheck` already hid pages or not yet. If the `data->balance` is greater than zero, the `kmemcheck_hide` function will be called. This means than `kmemecheck` already set `present` bit for given pages and now we need to hide pages again to cause next step to page fault. This function will hide addresses of pages again by unsetting of `present` bit. This means that one session of `kmemcheck` already finished and new page fault occurred. At the first step the `kmemcheck_active` will return false as the `data->balance` is zero for the start and the `kmemcheck_hide` will not be called. Next, we may see following line of code in the `do_page_fault`:
 
-```C
+```c
 if (kmemcheck_fault(regs, address, error_code))
 		return;
 ```
 
 First of all the `kmemcheck_fault` function checks that the fault occurred by the correct reason. At first we check the [flags register](https://en.wikipedia.org/wiki/FLAGS_register) and check that we are in normal kernel mode:
 
-```C
+```c
 if (regs->flags & X86_VM_MASK)
 		return false;
 if (regs->cs != __KERNEL_CS)
@@ -325,7 +322,7 @@ if (regs->cs != __KERNEL_CS)
 
 If these checks weren't successful we return from the `kmemcheck_fault` function as it was not `kmemcheck` related page fault. After this we try to lookup a `page table entry` related to the faulted address and if we can't find it we return:
 
-```C
+```c
 pte = kmemcheck_pte_lookup(address);
 if (!pte)
 	return false;
@@ -333,13 +330,13 @@ if (!pte)
 
 Last two steps of the `kmemcheck_fault` function is to call the `kmemcheck_access` function which check access to the given page and show addresses again by setting present bit in the given page. The `kmemcheck_access` function does all main job. It checks current instruction which caused a page fault. If it finds an error, the context of this error will be saved by `kmemcheck` to the ring queue:
 
-```C
+```c
 static struct kmemcheck_error error_fifo[CONFIG_KMEMCHECK_QUEUE_SIZE];
 ```
 
-The `kmemcheck` mechanism declares special [tasklet](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-9):
+The `kmemcheck` mechanism declares special [tasklet](028%20Interrupts%20-%20Softirq%2C%20Tasklets%20and%20Workqueues.md):
 
-```C
+```c
 static DECLARE_TASKLET(kmemcheck_tasklet, &do_wakeup, 0);
 ```
 
@@ -347,13 +344,13 @@ which runs the `do_wakeup` function from the [arch/x86/mm/kmemcheck/error.c](htt
 
 The `do_wakeup` function will call the `kmemcheck_error_recall` function which will print errors collected by `kmemcheck`. As we already saw the:
 
-```C
+```c
 kmemcheck_show(regs);
 ```
 
 function will be called in the end of the `kmemcheck_fault` function. This function will set present bit for the given pages again:
 
-```C
+```c
 if (unlikely(data->balance != 0)) {
 	kmemcheck_show_all();
 	kmemcheck_error_save_bug(regs);
@@ -364,7 +361,7 @@ if (unlikely(data->balance != 0)) {
 
 Where the `kmemcheck_show_all` function calls the `kmemcheck_show_addr` for each address:
 
-```C
+```c
 static unsigned int kmemcheck_show_all(void)
 {
 	struct kmemcheck_context *data = this_cpu_ptr(&kmemcheck_context);
@@ -381,7 +378,7 @@ static unsigned int kmemcheck_show_all(void)
 
 by the call of the `kmemcheck_show_addr`:
 
-```C
+```c
 int kmemcheck_show_addr(unsigned long address)
 {
 	pte_t *pte;
@@ -398,7 +395,7 @@ int kmemcheck_show_addr(unsigned long address)
 
 In the end of the `kmemcheck_show` function we set the [TF](https://en.wikipedia.org/wiki/Trap_flag) flag if it wasn't set:
 
-```C
+```c
 if (!(regs->flags & X86_EFLAGS_TF))
 	data->flags = regs->flags;
 ```
@@ -407,27 +404,25 @@ We need to do it because we need to hide pages again after first executed instru
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the third part about Linux kernel [memory management](https://en.wikipedia.org/wiki/Memory_management). If you have questions or suggestions, ping me on twitter [0xAX](https://twitter.com/0xAX), drop me an [email](mailto:anotherworldofworld@gmail.com) or just create an [issue](https://github.com/0xAX/linux-insides/issues/new). In the next part we will see yet another memory debugging related tool - `kmemleak`.
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me a PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [memory management](https://en.wikipedia.org/wiki/Memory_management)
 * [debugging](https://en.wikipedia.org/wiki/Debugging)
 * [memory leaks](https://en.wikipedia.org/wiki/Memory_leak)
 * [kmemcheck documentation](https://www.kernel.org/doc/Documentation/kmemcheck.txt)
 * [valgrind](https://en.wikipedia.org/wiki/Valgrind)
-* [Paging](https://0xax.gitbook.io/linux-insides/summary/x86/linux-x86-1)
+* [Paging](068%20x86%20fundamentals%20-%20Paging.md)
 * [page fault](https://en.wikipedia.org/wiki/Page_fault)
-* [initcalls](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-3)
+* [initcalls](061%20Kernel%20mechanisms%20-%20The%20initcall%20mechanism.md)
 * [opcode](https://en.wikipedia.org/wiki/Opcode)
 * [translation lookaside buffer](https://en.wikipedia.org/wiki/Translation_lookaside_buffer)
-* [per-cpu variables](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [per-cpu variables](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)
 * [flags register](https://en.wikipedia.org/wiki/FLAGS_register)
-* [tasklet](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-9)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/mm/linux-mm-2)
+* [tasklet](028%20Interrupts%20-%20Softirq%2C%20Tasklets%20and%20Workqueues.md)
+* [Previous part](054%20Memory%20management%20-%20Fixmaps%20and%20ioremap.md)

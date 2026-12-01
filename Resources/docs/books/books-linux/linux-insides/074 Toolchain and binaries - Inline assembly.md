@@ -1,12 +1,10 @@
-Inline assembly
-================================================================================
+# Inline assembly
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
 While reading source code in the [Linux kernel](https://github.com/torvalds/linux), I often see statements like this:
 
-```C
+```c
 __asm__("andq %%rsp,%0; ":"=r" (ti) : "0" (CURRENT_MASK));
 ```
 
@@ -14,13 +12,13 @@ Yes, this is [inline assembly](https://en.wikipedia.org/wiki/Inline_assembler) o
 
 If you are familiar with the [assembly](https://en.wikipedia.org/wiki/Assembly_language) programming language, you may notice that `inline assembly` is not very different from normal assembler. Moreover, the special form of inline assembly which is called `basic form` is exactly the same. For example:
 
-```C
+```c
 __asm__("movq %rax, %rsp");
 ```
 
 or:
 
-```C
+```c
 __asm__("hlt");
 ```
 
@@ -31,7 +29,7 @@ The same code (of course without `__asm__` prefix) you might see in plain assemb
 
 The basic form consists of only two things: the `__asm__` keyword and the string with valid assembler instructions. For example it may look something like this:
 
-```C
+```c
 __asm__("movq    $3, %rax\t\n"
         "movq    %rsi, %rdi");
 ```
@@ -40,16 +38,15 @@ The `asm` keyword may be used in place of `__asm__`, however `__asm__` is portab
 
 If you know assembly programming language this looks pretty familiar. The main problem is in the second form of inline assembly statements - `extended`. This form allows us to pass parameters to an assembly statement, perform [jumps](https://en.wikipedia.org/wiki/Branch_%28computer_science%29) etc. Does not sound difficult, but requires knowledge of special rules in addition to knowledge of the assembly language. Every time I see yet another piece of inline assembly code in the Linux kernel, I need to refer to the official [documentation](https://gcc.gnu.org/onlinedocs/) of `GCC` to remember how a particular `qualifier` behaves or what the meaning of `=&r` is for example.
 
-I've decided to write this part to consolidate my knowledge related to the inline assembly, as inline assembly statements are quite common in the Linux kernel and we may see them in [linux-insides](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md) parts sometimes. I thought that it would be useful if we have a special part which contains information on more important aspects of the inline assembly. Of course you may find comprehensive information about inline assembly in the official [documentation](https://gcc.gnu.org/onlinedocs/gcc/Using-Assembly-Language-with-C.html#Using-Assembly-Language-with-C), but I like to put everything in one place.
+I've decided to write this part to consolidate my knowledge related to the inline assembly, as inline assembly statements are quite common in the Linux kernel and we may see them in [linux-insides](000%20Overview.md#table-of-contents) parts sometimes. I thought that it would be useful if we have a special part which contains information on more important aspects of the inline assembly. Of course you may find comprehensive information about inline assembly in the official [documentation](https://gcc.gnu.org/onlinedocs/gcc/Using-Assembly-Language-with-C.html#Using-Assembly-Language-with-C), but I like to put everything in one place.
 
 ** Note: This part will not provide guide for assembly programming. It is not intended to teach you to write programs with assembler or to know what one or another assembler instruction means. Just a little memo for extended asm. **
 
-Introduction to extended inline assembly
---------------------------------------------------------------------------------
+## Introduction to extended inline assembly
 
 So, let's start. As I already mentioned above, the `basic` assembly statement consists of the `asm` or `__asm__` keyword and set of assembly instructions. This form is in no way different from "normal" assembly. The most interesting part is inline assembler with operands, or `extended` assembler. An extended assembly statement looks more complicated and consists of more than two parts:
 
-```assembly
+```asm
 __asm__ [volatile] [goto] (AssemblerTemplate
                            [ : OutputOperands ]
                            [ : InputOperands  ]
@@ -61,7 +58,7 @@ All parameters which are marked with squared brackets are optional. You may noti
 
 Let's start to consider this in order. The first optional `qualifier` is `volatile`. This specifier tells the compiler that an assembly statement may produce `side effects`. In this case we need to prevent compiler optimizations related to the given assembly statement. In simple terms the `volatile` specifier instructs the compiler not to modify the statement and place it exactly where it was in the original code. As an example let's look at the following function from the [Linux kernel](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/desc.h):
 
-```C
+```c
 static inline void native_load_gdt(const struct desc_ptr *dtr)
 {
 	asm volatile("lgdt %0"::"m" (*dtr));
@@ -72,7 +69,7 @@ Here we see the `native_load_gdt` function which loads a base address from the [
 
 The second optional `qualifier` is the `goto`. This qualifier tells the compiler that the given assembly statement may perform a jump to one of the labels which are listed in the `GotoLabels`. For example:
 
-```C
+```c
 __asm__ goto("jmp %l[label]" : : : : label);
 ```
 
@@ -87,7 +84,7 @@ The first represents a string which contains a set of valid assembly instruction
 
 Consider the following simple example:
 
-```C
+```c
 #include <stdio.h>
 
 int main(void)
@@ -104,7 +101,7 @@ int main(void)
 
 Let's compile and run it to be sure that it works as expected:
 
-```
+```console
 $ gcc test.c -o test
 ./test
 a + b = 15
@@ -112,19 +109,19 @@ a + b = 15
 
 Ok, great. It works. Now let's look at this example in detail. Here we see a simple `C` program which calculates the sum of two variables placing the result into the `sum` variable and in the end we print the result. This example consists of three parts. The first is the assembly statement with the [add](http://x86.renejeschke.de/html/file_module_x86_id_5.html) instruction. It adds the value of the source operand together with the value of the destination operand and stores the result in the destination operand. In our case:
 
-```assembly
+```asm
 addq %1, %2
 ```
 
 will be expanded to the:
 
-```assembly
+```asm
 addq a, b
 ```
 
 Variables and expressions which are listed in the `OutputOperands` and `InputOperands` may be matched in the `AssemblerTemplate`. An input/output operand is designated as `%N` where the `N` is the number of operand from left to right beginning from `zero`. The second part of the our assembly statement is located after the first `:` symbol and contains the definition of the output value:
 
-```assembly
+```asm
 "=r" (sum)
 ```
 
@@ -136,13 +133,13 @@ Notice that the `sum` is marked with two special symbols: `=r`. This is the firs
 
 Now let's go back to the `r` qualifier. As I mentioned above, a qualifier denotes the placement of an operand. The `r` symbol means a value will be stored in one of the [general purpose register](https://en.wikipedia.org/wiki/Processor_register). The last part of our assembly statement:
 
-```assembly
+```asm
 "r" (a), "0" (b)
 ```
 
 These are input operands - variables `a` and `b`. We already know what the `r` qualifier does. Now we can have a look at the constraint for the variable `b`. The `0` or any other digit from `1` to `9` is called "matching constraint". With this a single operand can be used for multiple roles. The value of the constraint is the source operand index. In our case `0` will match `sum`. If we look at assembly output of our program:
 
-```C
+```c
 0000000000400400 <main>:
   ...
   ...
@@ -161,21 +158,20 @@ This way the `%rax` register is used for storing the value of the `b` as well as
 
 We have looked at input and output parameters of an inline assembly statement. Before we move on to other constraints supported by `gcc`, there is one remaining part of the inline assembly statement we have not discussed yet - `clobbers`.
 
-Clobbers
---------------------------------------------------------------------------------
+## Clobbers
 
 As mentioned above, the "clobbered" part should contain a comma-separated list of registers whose content will be modified by the assembler code. This is useful if our assembly expression needs additional registers for calculation. If we add clobbered registers to the inline assembly statement, the compiler take this into account and the register in question will not simultaneously be used by the compiler.
 
 Consider the example from before, but we will add an additional, simple assembler instruction:
 
-```C
+```c
 __asm__("movq $100, %%rdx\t\n"
         "addq %1,%2" : "=r" (sum) : "r" (a), "0" (b));
 ```
 
 If we look at the assembly output:
 
-```C
+```c
 0000000000400400 <main>:
   ...
   ...
@@ -192,14 +188,14 @@ If we look at the assembly output:
 
 we will see that the `%rdx` register is overwritten with `0x64` or `100` and the result will be `110` instead of `15`. Now if we add the `%rdx` register to the list of `clobbered` registers:
 
-```C
+```c
 __asm__("movq $100, %%rdx\t\n"
         "addq %1,%2" : "=r" (sum) : "r" (a), "0" (b) : "%rdx");
 ```
 
 and look at the assembler output again:
 
-```C
+```c
 0000000000400400 <main>:
   4004fe:       48 c7 45 f8 05 00 00    movq   $0x5,-0x8(%rbp)
   400506:       48 c7 45 f0 0a 00 00    movq   $0xa,-0x10(%rbp)
@@ -218,13 +214,13 @@ the `%rcx` register will be used for `sum` calculation, preserving the intended 
 
 The first - `cc` indicates that an assembler code modifies [flags](https://en.wikipedia.org/wiki/FLAGS_register) register. This is typically used if the assembly within contains arithmetic or logic instructions:
 
-```C
+```c
 __asm__("incq %0" ::""(variable): "cc");
 ```
 
 The second `memory` specifier tells the compiler that the given inline assembly statement executes read/write operations on memory not specified by operands in the output list. This prevents the compiler from keeping memory values loaded and cached in registers. Let's take a look at the following example:
 
-```C
+```c
 #include <stdio.h>
 
 int main(void)
@@ -251,7 +247,7 @@ The result is `a[0] - b = 9999999995` here, but why? We incremented `a[0]` and s
 
 If we have a look at the assembler output for this example:
 
-```assembly
+```asm
 00000000004004f6 <main>:
   4004b4:       48 b8 00 e4 0b 54 02    movabs $0x2540be400,%rax
   4004be:       48 89 04 24             mov    %rax,(%rsp)
@@ -271,7 +267,7 @@ The problem is we have passed the `-O3` flag to `gcc`, so the compiler did some 
 
 Let's now add `memory` to the clobbers list:
 
-```C
+```c
 __asm__ volatile("incq %0" :: "m" (a[0]) : "memory");
 ```
 
@@ -285,7 +281,7 @@ a[0] - b = 9999999996
 
 Now the result is correct. If we look at the assembly output again:
 
-```assembly
+```asm
 00000000004004f6 <main>:
   400404:       48 b8 00 e4 0b 54 02    movabs $0x2540be400,%rax
   40040b:       00 00 00
@@ -301,7 +297,7 @@ Now the result is correct. If we look at the assembly output again:
 
 we will see one difference here which is in the last two lines:
 
-```assembly
+```asm
   400428:       48 8b 04 24             mov    (%rsp),%rax
   400431:       48 8d 70 fb             lea    -0x5(%rax),%rsi
 ```
@@ -310,12 +306,11 @@ Instead of constant folding, `GCC` now preserves calculations in the assembly an
 
 Besides the `memory` specifier, we also see a new constraint here - `m`. This constraint tells the compiler to use the address of `a[0]`, instead of its value. So, now we are finished with `clobbers` and we may continue by looking at other constraints supported by `GCC` besides `r` and `m` which we have already seen.
 
-Constraints
----------------------------------------------------------------------------------
+## Constraints
 
 Now that we are finished with all three parts of an inline assembly statement, let's return to constraints. We already saw some constraints in the previous parts, like `r` which represents a `register` operand, `m` which represents a memory operand and `0-9` which represent a reused, indexed operand. Besides these `GCC` provides support for other constraints. For example the `i` constraint represents an `immediate` integer operand with known value:
 
-```C
+```c
 #include <stdio.h>
 
 int main(void)
@@ -338,7 +333,7 @@ a = 100
 
 Or for example `I` which represents an immediate 32-bit integer. The difference between `i` and `I` is that `i` is general, whereas `I` is strictly specified to 32-bit integer data. For example if you try to compile the following code:
 
-```C
+```c
 unsigned long test_asm(int nr)
 {
         unsigned long a = 0;
@@ -350,7 +345,7 @@ unsigned long test_asm(int nr)
 
 you will get an error:
 
-```
+```console
 $ gcc -O3 test.c -o test
 test.c: In function 'test_asm':
 test.c:7:9: warning: asm operand 1 probably doesn't match constraints
@@ -361,7 +356,7 @@ test.c:7:9: error: impossible constraint in 'asm'
 
 when at the same time:
 
-```C
+```c
 unsigned long test_asm(int nr)
 {
         unsigned long a = 0;
@@ -381,7 +376,7 @@ works perfectly:
 
 `GCC` also supports `J`, `K`, `N` constraints for integer constants in the range of 0-63 bits, signed 8-bit integer constants and unsigned 8-bit integer constants respectively. The `o` constraint represents a memory operand with an `offsetable` memory address. For example:
 
-```C
+```c
 #include <stdio.h>
 
 int main(void)
@@ -405,7 +400,7 @@ The result, as expected:
 
 All of these constraints may be combined (so long as they do not conflict). In this case the compiler will choose the best one for a certain situation. For example:
 
-```C
+```c
 unsigned long a = 10;
 unsigned long b = 20;
 
@@ -417,7 +412,7 @@ void main(void)
 
 will use a memory operand:
 
-```assembly
+```asm
 main:
         movq a(%rip),b(%rip)
         ret
@@ -431,12 +426,11 @@ instead of direct usage of general purpose registers.
 
 That's about all of the commonly used constraints in inline assembly statements. You can find more in the official [documentation](https://gcc.gnu.org/onlinedocs/gcc/Simple-Constraints.html#Simple-Constraints).
 
-Architecture specific constraints
---------------------------------------------------------------------------------
+## Architecture specific constraints
 
 Before we finish, let's look at the set of special constraints. These constrains are architecture specific and as this book is specific to the [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture, we will look at constraints related to it. First of all the set of `a` ... `d` and also `S` and `D` constraints represent [generic purpose](https://en.wikipedia.org/wiki/Processor_register) registers. In this case the `a` constraint corresponds to `%al`, `%ax`, `%eax` or `%rax` register depending on instruction size. The `S` and `D` constraints are `%si` and `%di` registers respectively. For example let's take our previous example. We can see in its assembly output that value of the `a` variable is stored in the `%eax` register. Now let's look at the assembly output of the same assembly, but with other constraint:
 
-```C
+```c
 #include <stdio.h>
 
 int a = 1;
@@ -451,7 +445,7 @@ int main(void)
 
 Now we see that value of the `a` variable will be stored in the `%edx` register:
 
-```assembly
+```asm
 0000000000400400 <main>:
   40044a:       8b 05 b4 2b 00 00       mov    0x2bb4(%rip),%eax        # 403004 <a>
   400450:       89 c2                   mov    %eax,%edx
@@ -462,8 +456,7 @@ The `f` and `t` constraints represent any floating point stack register - `%st` 
 
 That's all. You may find more details about [x86_64](https://en.wikipedia.org/wiki/X86-64) and general constraints in the official [documentation](https://gcc.gnu.org/onlinedocs/gcc/Machine-Constraints.html#Machine-Constraints).
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [Linux kernel source code](https://github.com/torvalds/linux)
 * [assembly programming language](https://en.wikipedia.org/wiki/Assembly_language)

@@ -8,7 +8,7 @@ From the testing chapters linked above, we see how to write unit tests and
 integration tests. Organizationally, we can place unit tests in the modules they
 test and integration tests in their own `tests/` directory:
 
-```txt
+```text
 foo
 ├── Cargo.toml
 ├── src
@@ -29,13 +29,13 @@ The [Testing][testing] chapter elaborates on the three different testing styles:
 
 `cargo` naturally provides an easy way to run all of your tests!
 
-```shell
+```bash
 $ cargo test
 ```
 
 You should see output like this:
 
-```shell
+```bash
 $ cargo test
    Compiling blah v0.1.0 (file:///nobackup/blah)
     Finished dev [unoptimized + debuginfo] target(s) in 0.89 secs
@@ -52,11 +52,11 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 You can also run tests whose name matches a pattern:
 
-```shell
+```bash
 $ cargo test test_foo
 ```
 
-```shell
+```bash
 $ cargo test test_foo
    Compiling blah v0.1.0 (file:///nobackup/blah)
     Finished dev [unoptimized + debuginfo] target(s) in 0.35 secs
@@ -120,7 +120,7 @@ mod tests {
 
 Although the intent is to get the following:
 
-```shell
+```bash
 $ cat ferris.txt
 Ferris
 Ferris
@@ -136,7 +136,7 @@ Corro
 
 What actually gets put into `ferris.txt` is this:
 
-```shell
+```bash
 $ cargo test test_file && cat ferris.txt
 Corro
 Ferris

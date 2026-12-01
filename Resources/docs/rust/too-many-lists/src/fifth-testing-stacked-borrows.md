@@ -19,14 +19,11 @@ That was a lot of theory and ideas -- let's move on to the true heart and soul o
 >
 > We can never take miri approving of our program's execution as an absolute certain statement there's no UB. It's also possible for miri to *think* something's UB when it really isn't. But if we have a mental model of how things work, and miri seems to agree with us, that's a good sign that we're on the right track.
 
-
-
-
-# Basic Borrows
+## Basic Borrows
 
 In previous sections we saw that the borrowchecker didn't like this code:
 
-```rust ,ignore
+```rust
 let mut data = 10;
 let ref1 = &mut data;
 let ref2 = &mut *ref1;
@@ -40,7 +37,7 @@ println!("{}", data);
 
 Let's see what happens when we replace `ref2` with `*mut`:
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = 10;
     let ref1 = &mut data;
@@ -62,7 +59,7 @@ cargo run
 13
 ```
 
-Rustc seems perfectly happy with this: no warnings and the program produced the result we expected! Now let's look at what miri (in strict mode) thinks of it: 
+Rustc seems perfectly happy with this: no warnings and the program produced the result we expected! Now let's look at what miri (in strict mode) thinks of it:
 
 ```text
 MIRIFLAGS="-Zmiri-tag-raw-pointers" cargo +nightly-2022-01-21 miri run
@@ -89,7 +86,7 @@ Nice! Our intuitive model of how things work held up: although the compiler coul
 
 Let's try something more complicated, the `&mut -> *mut -> &mut -> *mut` case we alluded to before:
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = 10;
     let ref1 = &mut data;
@@ -129,7 +126,7 @@ to tag <1621> at alloc748 found in borrow stack.
 
 Wow yep! In strict mode miri can "tell apart" the two raw pointers and have using the second one invalidate the first one. Let's see if everything works when we remove the first use that messes everything up:
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = 10;
     let ref1 = &mut data;
@@ -161,15 +158,11 @@ Yeah I'm pretty sure at this point we can all get PhD's in programming language 
 
 > **NARRATOR:** it was not, but I'm proud of you nonetheless.
 
-
-
-
-
-# Testing Arrays
+## Testing Arrays
 
 Let's mess with some arrays and pointer offsets (`add` and `sub`). This should work, right?
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = [0; 10];
     let ref1_at_0 = &mut data[0];           // Reference to 0th element
@@ -253,7 +246,6 @@ unsafe {
 }
 ```
 
-
 ```text
 cargo run
 [20, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -272,7 +264,7 @@ So what's the *real* problem?
 
 Even though `data` is one "allocation" (local variable), `ref1_at_0` is only borrowing the first element. Rust allows borrows to be broken up so that they only apply to particular parts of the allocation! Let's try it out:
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = [0; 10];
     let ref1_at_0 = &mut data[0];           // Reference to 0th element
@@ -378,7 +370,6 @@ unsafe {
 }
 ```
 
-
 ```text
 cargo run
 [8, 12, 4, 6, 8, 10, 12, 14, 16, 18]
@@ -387,14 +378,9 @@ MIRIFLAGS="-Zmiri-tag-raw-pointers" cargo +nightly-2022-01-21 miri run
 [8, 12, 4, 6, 8, 10, 12, 14, 16, 18]
 ```
 
-
 Nice! Pointers aren't just integers: they have a range of memory associated with them, and with Rust we're allowed to narrow that range!
 
-
-
-
-
-# Testing Shared References
+## Testing Shared References
 
 In all of these examples I have been very carefully only using mutable references and doing read-modify-write operations (`+=`) to keep things as simple as possible.
 
@@ -402,7 +388,7 @@ But Rust has shared references that are read-only and can be freely copied, how 
 
 Let's test that out with a function that reads a value (`println!` can be a little magical with auto-ref/deref stuff, so I'm wrapping it in a function to make sure we're testing what we want to be):
 
-```rust ,ignore
+```rust
 fn opaque_read(val: &i32) {
     println!("{}", val);
 }
@@ -450,7 +436,7 @@ warning: `miri-sandbox` (bin "miri-sandbox") generated 1 warning
 
 Oh yeah we forgot to do anything with raw pointers, but at least we can see that it's fine for all the shared references to be used interchangeably. Now let's mix in some raw pointers:
 
-```rust ,ignore
+```rust
 fn opaque_read(val: &i32) {
     println!("{}", val);
 }
@@ -483,7 +469,6 @@ error[E0606]: casting `&&mut i32` as `*mut i32` is invalid
 
 Oh whoops, we were actually messing around with `& &mut` instead of `&`! Rust is very good at papering over that when it doesn't matter. Let's properly reborrow it with `let sref3 = &*mref1`:
 
-
 ```text
 cargo run
 
@@ -496,7 +481,7 @@ error[E0606]: casting `&i32` as `*mut i32` is invalid
 
 Nope, Rust still doesn't like that! You can only cast a shared reference to a `*const` which can only read. But what if we just... do... this...?
 
-```rust ,ignore
+```rust
     let ptr4 = sref3 as *const i32 as *mut i32;
 ```
 
@@ -521,7 +506,7 @@ tag <1621> at alloc742 found in borrow stack.
    |                at alloc742 found in borrow stack.
 ```
 
-Alas, though we can get around the compiler complaining with a double cast, it doesn't actually make this operation *allowed*. When we take the shared reference, we're promising not to modify the value. 
+Alas, though we can get around the compiler complaining with a double cast, it doesn't actually make this operation *allowed*. When we take the shared reference, we're promising not to modify the value.
 
 This is important because that means when the shared borrow is popped off the borrow stack, the mutable pointers below it *can* assume the memory hasn't changed. There may have been some tiny angry men *reading* the memory (so writes had to be comitted) but they weren't able to modify it and the mutable pointers can assume the last value they wrote is still there!
 
@@ -566,7 +551,7 @@ MIRIFLAGS="-Zmiri-tag-raw-pointers" cargo +nightly-2022-01-21 miri run
 
 And just to be sure, let's check that a shared reference gets popped like normal:
 
-```rust ,ignore
+```rust
 fn opaque_read(val: &i32) {
     println!("{}", val);
 }
@@ -608,11 +593,7 @@ item in the borrow stack
 
 Hey, we even got a slightly different error message about SharedReadOnly instead of some specific tag. That makes sense: once there's *any* shared references, basically everything else is just a big SharedReadOnly soup so there's no need to distinguish any of them!
 
-
-
-
-
-# Testing Interior Mutability
+## Testing Interior Mutability
 
 Remember that really horrible chapter of the book where we tried to make a linked list with RefCell and Rc and everything was even worse than usual when trying to write this godforsaken linked lists?
 
@@ -637,7 +618,6 @@ unsafe {
 
 Ah, such a beautiful mess. It will be lovely to see miri spit on it.
 
-
 ```text
 cargo run
 16
@@ -650,7 +630,7 @@ Wait, really? *That's* fine? Why? How? What even is a *Cell*?
 
 *Smashes the padlock on the stdlib*
 
-```rust ,ignore
+```rust
 pub struct Cell<T: ?Sized> {
     value: UnsafeCell<T>,
 }
@@ -660,7 +640,7 @@ What the heck is `UnsafeCell`?
 
 *Smashes another padlock just to really show the stdlib we mean business*
 
-```rust ,ignore
+```rust
 #[lang = "unsafe_cell"]
 #[repr(transparent)]
 #[repr(no_niche)]
@@ -681,7 +661,7 @@ UnsafeCell basically tells the compiler "hey listen, we're gonna get goofy with 
 
 Let's see how adding UnsafeCell makes miri happy:
 
-```rust ,ignore
+```rust
 use std::cell::UnsafeCell;
 
 fn opaque_read(val: &i32) {
@@ -754,7 +734,6 @@ unsafe {
 }
 ```
 
-
 ```text
 cargo run
 12
@@ -816,7 +795,7 @@ Now, one reason why the first implementation we had *might* actually be correct 
 
 So in some sense we just created two raw pointers and used them interchangeably like normal. It's *a little* sketchy that both were derived from the mutable reference, so maybe the second one's creation should still pop the first one off the borrow stack, but that's not really necessary since we're not *actually* accessing the contents of the mutable reference, just copying its address.
 
-A line like `let sref2 = &*mref1` is a tricksy thing. *Syntactically* it looks like we're dereferencing it, but dereferencing on it's own isn't actually a *thing*? Consider `&my_tuple.0`: you aren't actually doing anything to `my_tuple` or `.0`, you're just using them to refer to a location in memory and putting `&` in front of it that says "don't load this, just write the address down". 
+A line like `let sref2 = &*mref1` is a tricksy thing. *Syntactically* it looks like we're dereferencing it, but dereferencing on it's own isn't actually a *thing*? Consider `&my_tuple.0`: you aren't actually doing anything to `my_tuple` or `.0`, you're just using them to refer to a location in memory and putting `&` in front of it that says "don't load this, just write the address down".
 
 `&*` is the same thing: the `*` is just saying "hey let's talk about the location this pointer points to" and the `&` is just saying "now write that address down". Which is of course the same value the original pointer had. But the type of the pointer has changed, because, uh, types!
 
@@ -824,16 +803,13 @@ That said, if you do `&**` then you are in fact loading a value with the first `
 
 > **NARRATOR:** No one cares that you know the word "lvalue", *Jonathan*. In Rust we call them *places*, which is totally different and *so* much cooler?
 
-
-
-
-# Testing Box
+## Testing Box
 
 Hey remember why we started this extremely long aside? You don't? Weird.
 
 Well it was because we mixed Box and raw pointers. Box is *kind of* like `&mut`, because it claims unique ownership of the memory it points to. Let's test that claim out:
 
-```rust ,ignore
+```rust
 unsafe {
     let mut data = Box::new(10);
     let ptr1 = (&mut *data) as *mut i32;
@@ -894,4 +870,4 @@ Whelp that's all folks, we're finally done talking and thinking about stacked bo
 
 Great question! To answer that we'll finally be returning to our true calling: writing some god damn linked lists.
 
-Wait, I need to write linked lists again? Let's not be hasty folks. Be reasonable. Just hold on I'm sure there's some other interesting issues for me to discu&mdash;
+Wait, I need to write linked lists again? Let's not be hasty folks. Be reasonable. Just hold on I'm sure there's some other interesting issues for me to discu—

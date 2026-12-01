@@ -14,48 +14,54 @@ LSan can be used in 3 ways.
 
 The most common way to use LSan is `clang -fsanitize=address` (or `gcc -fsanitize=address`). For LSan-supported targets (`#define CAN_SANITIZE_LEAKS 1`), the AddressSanitizer (ASan) runtime enables LSan by default.
 
-    % cat a.c
-    #include <stdlib.h>
-    int main() {
-      void **p = malloc(42); // leak (categorized as "Direct leak")
-      *p = malloc(43);       // leak (categorized as "Indirect leak")
-      p = 0;
-    }
-    % clang -fsanitize=address a.c -o a
-    % ./a
+```
+% cat a.c
+#include <stdlib.h>
+int main() {
+  void **p = malloc(42); // leak (categorized as "Direct leak")
+  *p = malloc(43);       // leak (categorized as "Indirect leak")
+  p = 0;
+}
+% clang -fsanitize=address a.c -o a
+% ./a
 
-    =================================================================
-    ==594015==ERROR: LeakSanitizer: detected memory leaks
+=================================================================
+==594015==ERROR: LeakSanitizer: detected memory leaks
 
-    Direct leak of 42 byte(s) in 1 object(s) allocated from:
-        #0 0x55fffef9482e  (/tmp/c/a+0xea82e)
-        #1 0x55fffefcf1d1  (/tmp/c/a+0x1251d1)
-        #2 0x7f7301626189  (/lib/x86_64-linux-gnu/libc.so.6+0x27189) (BuildId: c4f6727c560b1c33527ff9e0ca0cef13a7db64d2)
+Direct leak of 42 byte(s) in 1 object(s) allocated from:
+    #0 0x55fffef9482e  (/tmp/c/a+0xea82e)
+    #1 0x55fffefcf1d1  (/tmp/c/a+0x1251d1)
+    #2 0x7f7301626189  (/lib/x86_64-linux-gnu/libc.so.6+0x27189) (BuildId: c4f6727c560b1c33527ff9e0ca0cef13a7db64d2)
 
-    Indirect leak of 43 byte(s) in 1 object(s) allocated from:
-        #0 0x55fffef9482e  (/tmp/c/a+0xea82e)
-        #1 0x55fffefcf1df  (/tmp/c/a+0x1251df)
-        #2 0x7f7301626189  (/lib/x86_64-linux-gnu/libc.so.6+0x27189) (BuildId: c4f6727c560b1c33527ff9e0ca0cef13a7db64d2)
+Indirect leak of 43 byte(s) in 1 object(s) allocated from:
+    #0 0x55fffef9482e  (/tmp/c/a+0xea82e)
+    #1 0x55fffefcf1df  (/tmp/c/a+0x1251df)
+    #2 0x7f7301626189  (/lib/x86_64-linux-gnu/libc.so.6+0x27189) (BuildId: c4f6727c560b1c33527ff9e0ca0cef13a7db64d2)
 
-    SUMMARY: AddressSanitizer: 85 byte(s) leaked in 2 allocation(s).
+SUMMARY: AddressSanitizer: 85 byte(s) leaked in 2 allocation(s).
+```
 
 As a runtime-only feature, `-fsanitize=leak` is mainly for link actions. When linking an executable, with the default `-static-libsan` mode on many targets, Clang Driver passes `--whole-archive $resource_dir/lib/$triple/libclang_rt.lsan.a --no-whole-archive` to the linker. GCC and some platforms prefer shared runtime/dynamic runtime. See [All about sanitizer interceptors](https://maskray.me/blog/all-about-sanitizer-interceptors#elf-platforms).
 
-    % clang -fsanitize=leak a.o '-###' |& grep --color lsan
-    ... --whole-archive" "/tmp/Rel/lib/clang/17/lib/x86_64-unknown-linux-gnu/libclang_rt.lsan.a" "--no-whole-archive" ...
-    % gcc -fsanitize=leak a.o '-###' |& grep --color lsan
-    ... /usr/lib/gcc/x86_64-linux-gnu/12/liblsan_preinit.o --push-state --no-as-needed -llsan ...
+```
+% clang -fsanitize=leak a.o '-###' |& grep --color lsan
+... --whole-archive" "/tmp/Rel/lib/clang/17/lib/x86_64-unknown-linux-gnu/libclang_rt.lsan.a" "--no-whole-archive" ...
+% gcc -fsanitize=leak a.o '-###' |& grep --color lsan
+... /usr/lib/gcc/x86_64-linux-gnu/12/liblsan_preinit.o --push-state --no-as-needed -llsan ...
+```
 
 `-fsanitize=leak` affects compile actions as well, but only for the following C/C++ preprocessor feature.
 
-    // Active if -fsanitize=leak
-    #if __has_feature(leak_sanitizer)
-    ...
-    #endif
+```
+// Active if -fsanitize=leak
+#if __has_feature(leak_sanitizer)
+...
+#endif
 
-    // Active if -fsanitize=leak or -fsanitize=address
-    #if __has_feature(leak_sanitizer) || __has_feature(address_sanitizer)
-    #endif
+// Active if -fsanitize=leak or -fsanitize=address
+#if __has_feature(leak_sanitizer) || __has_feature(address_sanitizer)
+#endif
+```
 
 ## Implementation overview
 
@@ -83,37 +89,43 @@ Finally, the runtime iterates over all allocated allocations and reports leaks f
 
 Each allocation reserves 2 bits to record its state: leaked/reachable/ignored. For better diagnostics, "leaked" can be direct or indirect (Valgrind memcheck's term). If a chunk is marked as leaked, all chunks reachable from it are marked as indirectly leaked. (`*p = malloc(43);` in the very beginning example is an indirect leak.)
 
-    enum ChunkTag {
-      kDirectlyLeaked = 0,  // default
-      kIndirectlyLeaked = 1,
-      kReachable = 2,
-      kIgnored = 3
-    };
+```
+enum ChunkTag {
+  kDirectlyLeaked = 0,  // default
+  kIndirectlyLeaked = 1,
+  kReachable = 2,
+  kIgnored = 3
+};
+```
 
 The idea may be that after the user fixes all direct leaks, indirect leaks will likely go away if directly leaked objects have destructors to deallocate their references. However, indirect leaks may form a cycle and fixing all direct leaks does not fix these indirect leaks.
 
-    #include <stdlib.h>
-    #include <stdio.h>
-    int main() {
-      void *x = malloc(8), *y = malloc(8);
-      *(void **)x = y;   // in a cycle. Indirect leak
-      *(void **)y = x;   // in a cycle. Indirect leak
-      printf("%p %p\n", x, y);
-    }
+```
+#include <stdlib.h>
+#include <stdio.h>
+int main() {
+  void *x = malloc(8), *y = malloc(8);
+  *(void **)x = y;   // in a cycle. Indirect leak
+  *(void **)y = x;   // in a cycle. Indirect leak
+  printf("%p %p\n", x, y);
+}
+```
 
 Standalone LSan uses this chunk metadata struct:
 
-    struct ChunkMetadata {
-      u8 allocated : 8;  // Must be first.
-      ChunkTag tag : 2;
-    #if SANITIZER_WORDSIZE == 64
-      uptr requested_size : 54;
-    #else
-      uptr requested_size : 32;
-      uptr padding : 22;
-    #endif
-      u32 stack_trace_id;
-    };
+```
+struct ChunkMetadata {
+  u8 allocated : 8;  // Must be first.
+  ChunkTag tag : 2;
+#if SANITIZER_WORDSIZE == 64
+  uptr requested_size : 54;
+#else
+  uptr requested_size : 32;
+  uptr padding : 22;
+#endif
+  u32 stack_trace_id;
+};
+```
 
 ASan just stores a 2-bit `ChunkTag` in its existing chunk metadata (`__asan::Chunkheader::lsan_tag`). Similarly, HWASan stores a 2-bit `ChunkTag` in its existing chunk metadata (`__hwasan::Metadata::lsan_tag`).
 
@@ -129,16 +141,18 @@ One template argument defines size classes (`SizeClassMap`). A `SizeClassAllocat
 
 Iterating over `SizeClassAllocator64` is simple and efficient. Each size class has just one region. A region consists of multiple chunks.
 
-    void ForEachChunk(ForEachChunkCallback callback, void *arg) {
-      for (uptr class_id = 1; class_id < kNumClasses; class_id++) {
-        RegionInfo *region = GetRegionInfo(class_id);
-        uptr chunk_size = ClassIdToSize(class_id);
-        uptr region_beg = SpaceBeg() + class_id * kRegionSize;
-        uptr region_allocated_user_size = AddressSpaceView::Load(region)->allocated_user;
-        for (uptr chunk = region_beg; chunk < region_beg + region_allocated_user_size; chunk += chunk_size)
-          callback(chunk, arg);
-      }
-    }
+```
+void ForEachChunk(ForEachChunkCallback callback, void *arg) {
+  for (uptr class_id = 1; class_id < kNumClasses; class_id++) {
+    RegionInfo *region = GetRegionInfo(class_id);
+    uptr chunk_size = ClassIdToSize(class_id);
+    uptr region_beg = SpaceBeg() + class_id * kRegionSize;
+    uptr region_allocated_user_size = AddressSpaceView::Load(region)->allocated_user;
+    for (uptr chunk = region_beg; chunk < region_beg + region_allocated_user_size; chunk += chunk_size)
+      callback(chunk, arg);
+  }
+}
+```
 
 LSan iterates over chunks to find ignored chunks (they are in the root set) and leaked chunks (for error reporting).
 
@@ -166,15 +180,19 @@ LSan provides some runtime options to toggle behaviors. Specify the environment 
 
 `use_stacks=0`: remove stacks from the root set. The default is 1 to prevent false positives for the following early exit code.
 
-    int main() {
-      std::unique_ptr<XXX> a = ...;
-      if (...) exit(0);
-    }
+```
+int main() {
+  std::unique_ptr<XXX> a = ...;
+  if (...) exit(0);
+}
+```
 
 However, the default can cause LSan to detect fewer leaks as there may be dangling pointers on the stacks.
 
-    struct C { int x = 0; };
-    int main() { C *a = new C, *b = new C, *c = new C, *d = new C; }
+```
+struct C { int x = 0; };
+int main() { C *a = new C, *b = new C, *c = new C, *d = new C; }
+```
 
 Some options (below) are implemented as common options (`compiler-rt/lib/sanitizer_common/sanitizer_flags.inc`).
 
@@ -200,16 +218,18 @@ First, when LSan scans the root set, it finds aligned bit patterns which look li
 
 Dangling pointers may trick LSan. The `use_stacks=0` section above gives an example. Let's see another example:
 
-    #include <vector>
-    std::vector<int *> *a;
-    int main() {
-      a = new std::vector<int *>;
-      a->push_back(new int[1]);
-      a->push_back(new int[2]);
-      a->push_back(new int[3]);
-      a->pop_back();
-      a->pop_back();
-    }
+```
+#include <vector>
+std::vector<int *> *a;
+int main() {
+  a = new std::vector<int *>;
+  a->push_back(new int[1]);
+  a->push_back(new int[2]);
+  a->push_back(new int[3]);
+  a->pop_back();
+  a->pop_back();
+}
+```
 
 ## Issue suppression
 
@@ -238,28 +258,30 @@ Note: symbolization requires debug information and a symbolizer (internal symbol
 
 Let's see an example.
 
-    cat > a.c <<'eof'
-    #include <stdlib.h>
-    #include <stdio.h>
-    void *foo();
-    int main() {
-      foo();
-      printf("%p\n", malloc(42));
-    }
-    eof
-    cat > b.c <<'eof'
-    #include <stdlib.h>
-    void *foo() { return malloc(42); }
-    eof
-    clang -fsanitize=leak -fpic -g -shared b.c -o b.so
-    clang -fsanitize=leak -g a.c ./b.so -o a
+```
+cat > a.c <<'eof'
+#include <stdlib.h>
+#include <stdio.h>
+void *foo();
+int main() {
+  foo();
+  printf("%p\n", malloc(42));
+}
+eof
+cat > b.c <<'eof'
+#include <stdlib.h>
+void *foo() { return malloc(42); }
+eof
+clang -fsanitize=leak -fpic -g -shared b.c -o b.so
+clang -fsanitize=leak -g a.c ./b.so -o a
 
-    which llvm-symbolizer  # available
-    LSAN_OPTIONS=suppressions=<(printf 'leak:a') ./a      # suppresses both leaks (by module name)
-    LSAN_OPTIONS=suppressions=<(printf 'leak:a.c') ./a    # suppresses both leaks (by source file name)
-    LSAN_OPTIONS=suppressions=<(printf 'leak:b.c') ./a    # suppresses the leak in b.so (by source file name)
-    LSAN_OPTIONS=suppressions=<(printf 'leak:main') ./a   # suppresses both leaks (by function name)
-    LSAN_OPTIONS=suppressions=<(printf 'leak:foo') ./a    # suppresses the leak in b.so (by function name)
+which llvm-symbolizer  # available
+LSAN_OPTIONS=suppressions=<(printf 'leak:a') ./a      # suppresses both leaks (by module name)
+LSAN_OPTIONS=suppressions=<(printf 'leak:a.c') ./a    # suppresses both leaks (by source file name)
+LSAN_OPTIONS=suppressions=<(printf 'leak:b.c') ./a    # suppresses the leak in b.so (by source file name)
+LSAN_OPTIONS=suppressions=<(printf 'leak:main') ./a   # suppresses both leaks (by function name)
+LSAN_OPTIONS=suppressions=<(printf 'leak:foo') ./a    # suppresses the leak in b.so (by function name)
+```
 
 ## Miscellaneous
 

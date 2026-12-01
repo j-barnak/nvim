@@ -1,3 +1,370 @@
-## 5. Using Solvers
+# 5. Using Solvers
 
 We now describe a collection of algorithms. They are developed on top of the interfaces described in the previous section.
+
+## 5.1. Blocking evaluations
+
+Models can be used to refine the state of a solver. For example, we may wish to invoke the solver in a loop where new calls to the solver blocks solutions that evaluate the constants to the exact same assignment.
+
+``` python
+def block_model(s):
+    m = s.model()
+    s.add(Or([ f() != m[f] for f in m.decls() if f.arity() == 0]))           
+```
+
+It is naturally also possible to block models based on the evaluation of only a selected set of terms, and not all constants mentioned in the model. The corresponding `block_model` is then
+
+``` python
+def block_model(s, terms):
+    m = s.model()
+    s.add(Or([t != m.eval(t, model_completion=True) for t in terms]))
+```
+
+A loop that cycles through multiple solutions can then be formulated:
+
+``` python
+def all_smt(s, terms):
+    while sat == s.check():
+       print(s.model())
+       block_model(s, terms)
+```
+
+A limitation of this approach is that the solver state is innudated with new lemmas that accumulate over multiple calls. Z3 does not offer any built-in method for solution enumeration that would avoid this overhead, but you can approximate a space efficient solver using scopes:
+
+``` python
+def all_smt(s, initial_terms):
+    def block_term(s, m, t):
+        s.add(t != m.eval(t, model_completion=True))
+    def fix_term(s, m, t):
+        s.add(t == m.eval(t, model_completion=True))
+    def all_smt_rec(terms):
+        if sat == s.check():
+           m = s.model()
+           yield m
+           for i in range(len(terms)):
+               s.push()
+               block_term(s, m, terms[i])
+               for j in range(i):
+                   fix_term(s, m, terms[j])
+               yield from all_smt_rec(terms[i:])
+               s.pop()   
+    yield from all_smt_rec(list(initial_terms))
+```
+
+The `all_smt` method splits the search space into disjoint models. It does so by dividing it into portions according to the *first* term in a list of terms evaluating differently in the next set of models.
+
+## 5.2. Maximizing Satisfying Assignments
+
+Another use of models is to use them as a guide to a notion of optimal model. A *maximal satisfying solution*, in short *mss*, for a set of formulas `ps` is a subset of `ps` that is consistent with respect to the solver state `s` and cannot be extended to a bigger subset of `ps` without becoming inconsistent relative to `s`. We provide a procedure, from [[48](#menciapm15)], for finding a maximal satisfying subset in Figure [5](#fig-mss). It extends a set `mss` greedily by adding as many satisfied predicates from `ps` in each round as possible. If it finds some predicate `p` that it cannot add, it notes that it is a backbone with respect to the current `mss`. As a friendly hint, it includes the negation of `p` when querying the solver in future rounds.
+
+``` python
+def tt(s, f): 
+    return is_true(s.model().eval(f))
+
+def get_mss(s, ps):
+    if sat != s.check():
+       return []
+    mss = { q for q in ps if tt(s, q) }
+    return get_mss(s, mss, ps)
+
+def get_mss(s, mss, ps):
+    ps = ps - mss
+    backbones = set([])
+    while len(ps) > 0:
+       p = ps.pop()
+       if sat == s.check(mss | backbones | { p }):
+          mss = mss | { p } | { q for q in ps if tt(s, q) }
+          ps  = ps - mss
+       else:
+          backbones = backbones | { Not(p) }
+    return mss          
+```
+
+**Figure 5.** An algorithm for computing [maximal satisfying subsets](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/mss.py)
+
+**Exercise 5a:**  
+Suppose `ps` is a list corresponding to digits in a binary number and `ps` is ordered by most significant digit down. The goal is to find an mss with the largest value as a binary number. Modify `get_mss` to produce such a number.
+
+## 5.3. All Cores and Correction Sets
+
+The Marco procedure [[45](#liffiton2016fast)] combines models and cores in a process that enumerates all unsatisfiable cores and all maximal satisfying subsets of a set of formulas `ps` with respect to solver `s`. It maintains a `map` solver that tells us which subsets of `ps` are not yet known to be a superset of a core or a subset of an `mss`.
+
+``` python
+def ff(s, p): 
+    return is_false(s.model().eval(p))
+
+def marco(s, ps):
+    map = Solver()
+    set_core_minimize(s)
+    while map.check() == sat:
+        seed = {p for p in ps if not ff(map, p)}
+        if s.check(seed) == sat:
+           mss = get_mss(s, seed, ps)
+           map.add(Or(ps - mss))
+           yield "MSS", mss
+        else:
+           mus = s.unsat_core()
+           map.add(Not(And(mus)))
+           yield "MUS", mus
+```
+
+**Figure 6.** The [MARCO](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/marco.py) algorithm for computing cores and maximal satisfying assignments
+
+Efficiently enumerating cores and correction sets is an active area of research. Many significant improvements have been developed over the above basic implementation [[1](#alviano17)–[3](#bacchusk16), [48](#menciapm15), [51](#narodytskabms18), [55](#previtimjm17)].
+
+## 5.4. Bounded Model Checking
+
+Figure [7](#fig-bmc) illustrates a bounded model checking procedure [[5](#biere09)] that takes a transition system as input and checks if a goal is reachable. Transition systems are described as
+
+$$
+\langle \mathit{Init}, \mathit{Trans}, \mathit{Goal}, \mathcal{V}, \mathcal{Y} \rangle
+$$
+
+where $\mathit{Init}$ is a predicate over $\mathcal{V}$, that describes the initial states, $\mathit{Trans}$ is a transition relation over $\mathcal{V} \times \mathcal{Y} \times \mathcal{V}'$. The set of reachable states is the set inductively defined as valuations $s$ of $\mathcal{V}$, such that either $s \models \mathit{Init}$ or there is a reachable $s_0$ and values $v$ for $\mathcal{Y}$, such that $s_0, v, s \models \mathit{Trans}$. A goal is reachable if there is some reachable state where $s \models \mathit{Goal}$.
+
+In Python we provide the initial condition as `init`, using variables `xs`, the transition `trans` that uses variables `xs, xns, fvs`, and `goal` using variables `xs`. Bounded model checking unfolds the transition relation `trans` until it can establish that the goal is reachable. Bounded model checking diverges if `goal` is unreachable. The function `substitute(e, subst)` takes an expression `e` and a list of pairs `subst` of the form `[(x1, y1), (x2, y2),..]` and replaces variables `x1, x2,..` by `y1, y2,..` in `e`.
+
+``` python
+index = 0
+def fresh(s):
+    global index
+    index += 1
+    return Const("!f%d" % index, s)
+
+def zipp(xs, ys):
+    return [p for p in zip(xs, ys)]
+
+def bmc(init, trans, goal, fvs, xs, xns):
+    s = Solver()
+    s.add(init)
+    count = 0
+    while True:
+        print("iteration ", count)
+        count += 1
+        p = fresh(BoolSort())
+        s.add(Implies(p, goal))
+        if sat == s.check(p):
+            print (s.model())
+            return
+        s.add(trans)
+        ys = [fresh(x.sort()) for x in xs]
+        nfvs = [fresh(x.sort()) for x in fvs]
+        trans = substitute(trans, 
+                           zipp(xns + xs + fvs, ys + xns + nfvs))
+        goal = substitute(goal, zipp(xs, xns))
+        xs, xns, fvs = xns, ys, nfvs
+```
+
+**Figure 7.** [Bounded Model Checking](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/bmc.py) of a transition system
+
+**Example 1.**  
+Let us check whether there is some $k$, such that $\underbrace{3 + 3 + \ldots + 3}_k = 10$ when numbers are represented using 4 bits. The corresponding transition system uses a state variable `x0` which is named `x1` in the next state. Initially `x0 == 0` and in each step the variable is incremented by 3. The goal state is `x0 == 10`.
+
+``` python
+x0, x1 = Consts('x0 x1', BitVecSort(4))
+bmc(x0 == 0, x1 == x0 + 3, x0 == 10, [], [x0], [x1])
+```
+
+Bounded model checking is good for establishing reachability, but does not produce certificates for non-reachability (or safety). The IC3 [[10](#bradleym07)] algorithm is complete for both reachability and non-reachability. You can find a simplistic implementation of IC3 using the Python API online
+
+[https://github.com/Z3Prover/z3/blob/master/examples/python/mini_ic3.py](https://github.com/Z3Prover/z3/blob/master/examples/python/mini_ic3.py)
+
+## 5.5. Propositional Interpolation
+
+It is possible to compute interpolants using models and cores [[13](#chocklerim12)]. A procedure that computes an interpolant $I$ for formulas $A$, $B$, where $A \land B$ is unsatisfiable proceeds by initializing $I = \true$ and saturating a state $\lceil A, B, I \rceil$ with respect to the rules:
+
+$$
+\begin{array}{lllll}
+\lceil A, B, I \rceil & \Longrightarrow & \lceil A, B, I \land \neg L\rceil & \mbox{if} & B \vdash \neg L, A \land I\not\vdash \neg L \\\\
+& & I & \mbox{if} & A \vdash \neg I
+\end{array}
+$$
+
+The partial interpolant $I$ produced by pogo satisfies $B \vdash I$. It terminates when $A \vdash \neg I$. The condition $A \land I \not\vdash \neg L$ ensures that the algorithm makes progress and suggests using an implicant $L' \supseteq L$ of $A \land I$ in each iteration. Such an implicant can be obtained from a model for $A \land I$.
+
+``` python
+def mk_lit(m, x):
+    if is_true(m.eval(x)):
+       return x
+    else:
+       return Not(x)
+
+def pogo(A, B, xs):   
+    while sat == A.check():
+       m = A.model()
+       L = [mk_lit(m, x) for x in xs]
+       if unsat == B.check(L):
+          notL = Not(And(B.unsat_core()))
+          yield notL
+          A.add(notL)
+       else:
+          print("expecting unsat")
+          break
+```
+
+**Figure 8.** [Propositional interpolation](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/interp.py)
+
+**Example 2.**  
+The (reverse) interpolant between $A: x_1 = a_1 \neq a_2 \neq x_2$ and $B: x_1 = b_1 \neq b_2 = x_2$ using vocabulary $x_1, x_2$ is $x_1 \neq x_2$. It is implied by $B$ and inconsistent with $A$.
+
+``` python
+A = SolverFor("QF_FD")
+B = SolverFor("QF_FD")
+a1, a2, b1, b2, x1, x2 = Bools('a1 a2 b1 b2 x1 x2')
+A.add(a1 == x1, a2 != a1, a2 != x2)
+B.add(b1 == x1, b2 != b1, b2 == x2)
+print(list(pogo(A, B, [x1, x2])))
+```
+
+## 5.6. Monadic Decomposition
+
+Suppose we are given a formula $\varphi[x, y]$ using variables $x$ and $y$. When is it possible to rewrite it as a Boolean combination of formulas $\psi_1(x), \ldots, \psi_k(x)$ and $\theta_1(y), \ldots, \theta_n(y)$? We say that the formulas $\psi_j$ and $\theta_j$ are *monadic*; they only depend on one variable. An application of monadic decomposition is to convert *extended* symbolic finite transducers into *regular* symbolic finite transducers. The regular versions are amenable to analysis and optimization. A procedure for monadic decomposition was developed in [[60](#veanesbnb17)], and we here recall the Python prototype.
+
+``` python
+from z3 import *
+def nu_ab(R, x, y, a, b):
+    x_ = [ Const("x_%d" %i, x[i].sort()) for i in range(len(x))]
+    y_ = [ Const("y_%d" %i, y[i].sort()) for i in range(len(y))]
+    return Or(Exists(y_, R(x+y_) != R(a+y_)), Exists(x_, R(x_+y) != R(x_+b)))
+
+def isUnsat(fml):
+    s = Solver(); s.add(fml); return unsat == s.check()
+
+def lastSat(s, m, fmls):
+    if len(fmls) == 0: return m
+    s.push(); s.add(fmls[0])
+    if s.check() == sat: m = lastSat(s, s.model(), fmls[1:])       
+    s.pop(); return m
+
+def mondec(R, variables):
+    print(variables)
+    phi = R(variables);    
+    if len(variables)==1: return phi
+    l = int(len(variables)/2)
+    x, y = variables[0:l], variables[l:]
+    def dec(nu, pi):
+        if isUnsat(And(pi, phi)): 
+           return BoolVal(False)
+        if isUnsat(And(pi, Not(phi))): 
+           return BoolVal(True)
+        fmls = [BoolVal(True), phi, pi] 
+        #try to extend nu
+        m = lastSat(nu, None, fmls)              
+        #nu must be consistent 
+        assert(m != None)                         
+        a = [ m.evaluate(z, True) for z in x ]
+        b = [ m.evaluate(z, True) for z in y ]
+        psi_ab = And(R(a+y), R(x+b))
+        phi_a = mondec(lambda z: R(a+z), y)
+        phi_b = mondec(lambda z: R(z+b), x)
+        nu.push()
+        #exclude: x~a and y~b
+        nu.add(nu_ab(R, x, y, a, b))              
+        t = dec(nu, And(pi, psi_ab)) 
+        f = dec(nu, And(pi, Not(psi_ab)))
+        nu.pop()
+        return If(And(phi_a, phi_b), t, f)
+    #nu is initially true
+    return dec(Solver(), BoolVal(True))             
+```
+
+**Figure 9.** [Monadic Decomposition](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/mondec.py)
+
+**Example 3.**  
+A formula that has a monadic decomposition is the bit-vector assertion for $x$, $y$ being bit-vectors of bit-width $2k$.
+
+$$
+y > 0 \land (y \& (y - 1)) = 0 \land (x \& (y \% ((1 << k) - 1))) \neq 0
+$$
+
+We can compute the monadic decomposition
+
+``` python
+def test_mondec(k):                             
+    R = lambda v:And(v[1] > 0, (v[1] & (v[1] - 1)) == 0,
+                     (v[0] & (v[1] % ((1 << k) - 1))) != 0)
+    bvs = BitVecSort(2*k)                        #use 2k-bit bitvectors
+    x, y = Consts('x y', bvs)
+    res = mondec(R, [x, y])
+    assert(isUnsat(res != R([x, y])))             #check correctness 
+    print("mondec1(", R([x, y]), ") =", res)
+test_mondec(2)
+```
+
+## 5.7. Subterm simplification
+
+The simplification routine exposed by Z3 performs only rudimentary algebraic simplifications. It also does not use contextual information into account. In the following example we develop a custom simplifier `simplify` that uses the current context to find subterms that are equal to the term being considered. In the example below, the term $4 + 4((H-1)/2/2)$ is equal to $H$.
+
+``` python
+H = Int('H')
+s = Solver()
+t = 4 + 4 * (((H - 1) / 2) / 2)
+s.add(H % 4 == 0)
+s.check()
+m = s.model()
+print(t, "-->", simplify(s, m, t))
+```
+
+To extract set of subterms it is useful to avoid traversing the same term twice.
+
+``` python
+def subterms(t):
+    seen = {}
+    def subterms_rec(t):
+        if is_app(t):
+            for ch in t.children():
+                if ch in seen:
+                    continue
+                seen[ch] = True
+                yield ch
+                yield from subterms_rec(ch)
+    return { s for s in subterms_rec(t) }
+```
+
+We can then define the simplification routine:
+
+``` python
+def are_equal(s, t1, t2):
+    s.push()
+    s.add(t1 != t2)
+    r = s.check()
+    s.pop()
+    return r == unsat
+
+def simplify(slv, mdl, t):
+    subs = subterms(t)
+    values = { s : mdl.eval(s) for s in subs }
+    values[t] = mdl.eval(t)
+    def simplify_rec(t):        
+        subs = subterms(t)
+        for s in subs:
+            if s.sort().eq(t.sort()) and values[s].eq(values[t]) and are_equal(slv, s, t):
+                return simplify_rec(s)
+        chs = [simplify_rec(ch) for ch in t.children()]
+        return t.decl()(chs)
+    return simplify_rec(t)
+```
+
+**Figure 10.** [Subterm simplification](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/subterm_simplify.py)
+
+**References**
+
+[1] Mario Alviano. Model enumeration in propositional circumscription via unsatisfiable core analysis. TPLP, 17 (5-6): 708–725, 2017.
+
+[3] Fahiem Bacchus and George Katsirelos. Finding a collection of muses incrementally.
+
+[5] Armin Biere. Bounded model checking.
+
+[10] Aaron R. Bradley and Zohar Manna. Checking safety by inductive generalization of counterexamples to induction. In Formal Methods in Computer-Aided Design, 7th International Conference, FMCAD 2007, Austin, Texas, USA, November 11-14, 2007, Proceedings, pages 173–180, 2007. doi:10.1109/FAMCAD.2007.15. URL http://dx.doi.org/10.1109/FAMCAD.2007.15.
+
+[13] Hana Chockler, Alexander Ivrii, and Arie Matsliah. Computing interpolants without proofs.
+
+[45] Mark H Liffiton, Alessandro Previti, Ammar Malik, and Joao Marques-Silva. Fast, flexible mus enumeration.
+
+[48] Carlos Mencía, Alessandro Previti, and João Marques-Silva. Literal-based MCS extraction.
+
+[51] Nina Narodytska, Nikolaj Bjørner, Maria-Cristina Marinescu, and Mooly Sagiv. Core-guided minimal correction set and core enumeration. In Jérôme Lang, editor, Proceedings of the Twenty-Seventh International Joint Conference on Artificial Intelligence, IJCAI 2018, July 13-19, 2018, Stockholm, Sweden., pages 1353–1361. ijcai.org, 2018. ISBN 978-0-9992411-2-7. doi:10.24963/ijcai.2018/188. URL https://doi.org/10.24963/ijcai.2018/188.
+
+[55] Alessandro Previti, Carlos Mencia, Matti Jarvisalo, and Joao Marques-Silva. Improving MCS enumeration via caching.
+
+[60] Margus Veanes, Nikolaj Bjørner, Lev Nachmanson, and Sergey Bereg. Monadic decomposition.

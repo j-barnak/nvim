@@ -4,7 +4,7 @@ Ok, back to our regularly scheduled linked lists!
 
 First let's knock out `Drop` which is trivial with pop:
 
-```rust ,ignore
+```rust
 impl<T> Drop for LinkedList<T> {
     fn drop(&mut self) {
         // Pop until we have to stop
@@ -19,7 +19,7 @@ You could do them with macros or whatever but honestly, that's a worse fate than
 
 Alright, first up, `front`:
 
-```rust ,ignore
+```rust
 pub fn front(&self) -> Option<&T> {
     unsafe {
         self.front.map(|node| &(*node.as_ptr()).elem)
@@ -29,8 +29,7 @@ pub fn front(&self) -> Option<&T> {
 
 Hey actually, this book is really old and some nice new things have been added like the `?` operator which does an early return on Option::None, does that make our code nicer?
 
-
-```rust ,ignore
+```rust
 pub fn front(&self) -> Option<&T> {
     unsafe {
         Some(&(*self.front?.as_ptr()).elem)
@@ -40,7 +39,7 @@ pub fn front(&self) -> Option<&T> {
 
 Maybe? It's kind of a wash for something this simple, and the previous section was all about how early returns are kinda spooky for us, so maybe we should prefer being a bit more explicit here (I'm sticking to the `map` implementation).  On to front_mut:
 
-```rust ,ignore
+```rust
 pub fn front_mut(&mut self) -> Option<&mut T> {
     unsafe {
         self.front.map(|node| &mut (*node.as_ptr()).elem)
@@ -48,7 +47,7 @@ pub fn front_mut(&mut self) -> Option<&mut T> {
 }
 ```
 
-I'll just dump all the `back` versions at the end. 
+I'll just dump all the `back` versions at the end.
 
 Next up, iterators. Unlike all of our previous lists we've *finally* unlocked the ability to do [DoubleEndedIterator](https://doc.rust-lang.org/std/iter/trait.DoubleEndedIterator.html), and if we're going for production quality we're gonna do [ExactSizeIterator](https://doc.rust-lang.org/std/iter/trait.ExactSizeIterator.html) too.
 
@@ -58,7 +57,7 @@ The vigilant among you might notice that IterMut seems a lot more sketchy with d
 
 ... god this is gonna be a lot of boilerplate. Maybe I should really write a macro... no, no, that's still a worse fate.
 
-```rust ,ignore
+```rust
 pub struct Iter<'a, T> {
     front: Link<T>,
     back: Link<T>,
@@ -136,7 +135,7 @@ impl<'a, T> ExactSizeIterator for Iter<'a, T> {
 
 we'll paste IterMut at the end, it's literally the exact same code with `mut` in a lot of places, let's just knock out `into_iter` first. We can mercifully still lean on our tried-and-true solution of just making it wrap our collection and using pop for next:
 
-```rust ,ignore
+```rust
 pub struct IntoIter<T> {
     list: LinkedList<T>,
 }

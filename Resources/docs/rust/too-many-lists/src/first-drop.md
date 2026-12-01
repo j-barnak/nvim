@@ -9,7 +9,7 @@ done with. A type has a destructor if it implements a *trait* called Drop.
 Traits are Rust's fancy term for interfaces. The Drop trait has the following
 interface:
 
-```rust ,ignore
+```rust
 pub trait Drop {
     fn drop(&mut self);
 }
@@ -28,7 +28,6 @@ The automatic handling is going to be bad.
 
 Let's consider a simple list:
 
-
 ```text
 list -> A -> B -> C
 ```
@@ -42,8 +41,7 @@ language would ensure that such code wouldn't blow the stack". This is, in fact,
 incorrect! To see why, let's try to write what the compiler has to do, by
 manually implementing Drop for our List as the compiler would:
 
-
-```rust ,ignore
+```rust
 impl Drop for List {
     fn drop(&mut self) {
         // NOTE: you can't actually explicitly call `drop` in real Rust code;
@@ -81,8 +79,7 @@ We *can't* drop the contents of the Box *after* deallocating, so there's no
 way to drop in a tail-recursive manner! Instead we're going to have to manually
 write an iterative drop for `List` that hoists nodes out of their boxes.
 
-
-```rust ,ignore
+```rust
 impl Drop for List {
     fn drop(&mut self) {
         let mut cur_link = mem::replace(&mut self.head, Link::Empty);
@@ -113,7 +110,7 @@ Great!
 
 ----------------------
 
-<span style="float:left">![Bonus](img/profbee.gif)</span>
+![Bonus](img/profbee.gif)
 
 ## Bonus Section For Premature Optimization!
 
@@ -122,12 +119,9 @@ Our implementation of drop is actually *very* similar to
 it different, and what performance issues could result from it once we start
 generalizing our list to store things other than integers?
 
-<details>
-  <summary>Click to expand for answer</summary>
+**Answer**
 
 Pop returns `Option<i32>`, while our implementation only manipulates Links (`Box<Node>`). So our implementation only moves around pointers to nodes, while the pop-based one will move around the values we stored in nodes. This could be very expensive if we generalize our list and someone uses it to store instances of VeryBigThingWithADropImpl (VBTWADI). Box is able to run the drop implementation of its contents in-place, so it doesn't suffer from this issue. Since VBTWADI is *exactly* the kind of thing that actually makes using a linked-list desirable over an array, behaving poorly on this case would be a bit of a disappointment.
 
 If you wish to have the best of both implementations, you could add a new method,
 `fn pop_node(&mut self) -> Link`, from-which `pop` and `drop` can both be cleanly derived.
-
-</details>

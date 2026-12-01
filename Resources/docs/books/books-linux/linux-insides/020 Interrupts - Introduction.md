@@ -1,13 +1,10 @@
-Interrupts and Interrupt Handling. Part 1.
-================================================================================
+# Interrupts and Interrupt Handling. Part 1.
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
-This is the first part of the new chapter of the [linux insides](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md) book. We have come a long way in the previous [chapter](https://0xax.gitbook.io/linux-insides/summary/initialization) of this book. We started from the earliest [steps](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-1) of kernel initialization and finished with the [launch](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-10) of the first `init` process. Yes, we saw several initialization steps which are related to the various kernel subsystems. But we did not dig deep into the details of these subsystems. With this chapter, we will try to understand how the various kernel subsystems work and how they are implemented. As you can already understand from the chapter's title, the first subsystem will be [interrupts](http://en.wikipedia.org/wiki/Interrupt).
+This is the first part of the new chapter of the [linux insides](000%20Overview.md#table-of-contents) book. We have come a long way in the previous [chapter](008%20Initialization%20-%20Overview.md) of this book. We started from the earliest [steps](009%20Initialization%20-%20First%20steps%20in%20the%20kernel.md) of kernel initialization and finished with the [launch](018%20Initialization%20-%20End%20of%20initialization.md) of the first `init` process. Yes, we saw several initialization steps which are related to the various kernel subsystems. But we did not dig deep into the details of these subsystems. With this chapter, we will try to understand how the various kernel subsystems work and how they are implemented. As you can already understand from the chapter's title, the first subsystem will be [interrupts](http://en.wikipedia.org/wiki/Interrupt).
 
-What is an Interrupt?
---------------------------------------------------------------------------------
+## What is an Interrupt?
 
 We have already heard of the word `interrupt` in several parts of this book. We even saw a couple of examples of interrupt handlers. In the current chapter we will start from the theory, i.e.
 
@@ -33,11 +30,11 @@ Of course there are numerous intricacies involved in this procedure of handling 
 
 Addresses of each of the interrupt handlers are maintained in a special location referred to as the - `Interrupt Descriptor Table` or `IDT`. The processor uses a unique number for recognizing the type of interruption or exception. This number is called - `vector number`. A vector number is an index in the `IDT`. There is a limited amount of the vector numbers and it can be from `0` to `255`. You can note the following range-check upon the vector number within the Linux kernel source-code:
 
-```C
+```c
 BUG_ON((unsigned)n > 0xFF);
 ```
 
-You can find this check within the Linux kernel source code related to interrupt setup (e.g. The `set_intr_gate` in [arch/x86/kernel/idt.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/idt.c)). The first 32 vector numbers from `0` to `31` are reserved by the processor and used for the processing of architecture-defined exceptions and interrupts. You can find the table with the description of these vector numbers in the second part of the Linux kernel initialization process - [Early interrupt and exception handling](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-2). Vector numbers from `32` to `255` are designated as user-defined interrupts and are not reserved by the processor. These interrupts are generally assigned to external I/O devices to enable those devices to send interrupts to the processor.
+You can find this check within the Linux kernel source code related to interrupt setup (e.g. The `set_intr_gate` in [arch/x86/kernel/idt.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/idt.c)). The first 32 vector numbers from `0` to `31` are reserved by the processor and used for the processing of architecture-defined exceptions and interrupts. You can find the table with the description of these vector numbers in the second part of the Linux kernel initialization process - [Early interrupt and exception handling](010%20Initialization%20-%20Early%20interrupts%20handler.md). Vector numbers from `32` to `255` are designated as user-defined interrupts and are not reserved by the processor. These interrupts are generally assigned to external I/O devices to enable those devices to send interrupts to the processor.
 
 Now let's talk about the types of interrupts. Broadly speaking, we can split interrupts into 2 major classes:
 
@@ -58,9 +55,9 @@ Next a `trap` is an exception, which is reported immediately following the execu
 
 Finally, an `abort` is an exception that does not always report the exact instruction which caused the exception and does not allow the interrupted program to be resumed.
 
-Also, we already know from the previous [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-3) that interrupts can be classified as `maskable` and `non-maskable`. Maskable interrupts are interrupts which can be blocked with the two following instructions for `x86_64` - `sti` and `cli`. We can find them in the Linux kernel source code:
+Also, we already know from the previous [part](004%20Booting%20-%20Video%20mode%20initialization%20and%20transition%20to%20protected%20mode.md) that interrupts can be classified as `maskable` and `non-maskable`. Maskable interrupts are interrupts which can be blocked with the two following instructions for `x86_64` - `sti` and `cli`. We can find them in the Linux kernel source code:
 
-```C
+```c
 static inline void native_irq_disable(void)
 {
         asm volatile("cli": : :"memory");
@@ -69,7 +66,7 @@ static inline void native_irq_disable(void)
 
 and
 
-```C
+```c
 static inline void native_irq_enable(void)
 {
         asm volatile("sti": : :"memory");
@@ -135,15 +132,15 @@ If multiple exceptions or interrupts occur at the same time, the processor handl
 +--------------+-------------------------------------------------+
 ```
 
-Now that we know a little about the various types of interrupts and exceptions, it is time to move on to a more practical part. We start with the description of the `Interrupt Descriptor Table`. As mentioned earlier, the `IDT` stores entry points of the interrupts and exceptions handlers. The `IDT` is similar in structure to the `Global Descriptor Table` which we saw in the second part of the [Kernel booting process](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-2). But of course it has some differences. Instead of `descriptors`, the `IDT` entries are called `gates`. It can contain one of the following gates:
+Now that we know a little about the various types of interrupts and exceptions, it is time to move on to a more practical part. We start with the description of the `Interrupt Descriptor Table`. As mentioned earlier, the `IDT` stores entry points of the interrupts and exceptions handlers. The `IDT` is similar in structure to the `Global Descriptor Table` which we saw in the second part of the [Kernel booting process](003%20Booting%20-%20First%20steps%20in%20the%20kernel%20setup%20code.md). But of course it has some differences. Instead of `descriptors`, the `IDT` entries are called `gates`. It can contain one of the following gates:
 
 * Interrupt gates
 * Task gates
 * Trap gates.
 
-In the `x86` architecture. Only [long mode](http://en.wikipedia.org/wiki/Long_mode) interrupt gates and trap gates can be referenced in the `x86_64`. Like the `Global Descriptor Table`, the `Interrupt Descriptor table` is an array of 8-byte gates on `x86` and an array of 16-byte gates on `x86_64`. We can remember from the second part of the [Kernel booting process](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-2), that `Global Descriptor Table` must contain `NULL` descriptor as its first element. Unlike the `Global Descriptor Table`, the `Interrupt Descriptor Table` may contain a gate; it is not mandatory. For example, you may remember that we have loaded the Interrupt Descriptor table with the `NULL` gates only in the earlier [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-3) while transitioning into [protected mode](http://en.wikipedia.org/wiki/Protected_mode):
+In the `x86` architecture. Only [long mode](http://en.wikipedia.org/wiki/Long_mode) interrupt gates and trap gates can be referenced in the `x86_64`. Like the `Global Descriptor Table`, the `Interrupt Descriptor table` is an array of 8-byte gates on `x86` and an array of 16-byte gates on `x86_64`. We can remember from the second part of the [Kernel booting process](003%20Booting%20-%20First%20steps%20in%20the%20kernel%20setup%20code.md), that `Global Descriptor Table` must contain `NULL` descriptor as its first element. Unlike the `Global Descriptor Table`, the `Interrupt Descriptor Table` may contain a gate; it is not mandatory. For example, you may remember that we have loaded the Interrupt Descriptor table with the `NULL` gates only in the earlier [part](004%20Booting%20-%20Video%20mode%20initialization%20and%20transition%20to%20protected%20mode.md) while transitioning into [protected mode](http://en.wikipedia.org/wiki/Protected_mode):
 
-```C
+```c
 /*
  * Set up the IDT
  */
@@ -172,7 +169,7 @@ The first instruction `LIDT` is used to load the base-address of the `IDT` i.e.,
 
 Looking at the implementation of `setup_idt`, we have prepared a `null_idt` and loaded it to the `IDTR` register with the `lidt` instruction. Note that `null_idt` has `gdt_ptr` type which is defined as:
 
-```C
+```c
 struct gdt_ptr {
         u16 len;
         u32 ptr;
@@ -231,15 +228,14 @@ The `IST` or `Interrupt Stack Table` is a new mechanism in the `x86_64`. It is u
 
 The `Interrupt Descriptor Table` represented by the array of the `gate_desc` structures:
 
-
-```C
+```c
 extern gate_desc idt_table[];
 ```
 
 where `gate_struct` is defined as:
 [/arch/x86/include/asm/desc_defs.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/desc_defs.h)
 
-```C
+```c
 struct gate_struct {
 	u16		offset_low;
 	u16		segment;
@@ -254,7 +250,7 @@ struct gate_struct {
 
 Each active thread has a large stack in the Linux kernel for the `x86_64` architecture. The stack size is defined as `THREAD_SIZE` and is equal to:
 
-```C
+```c
 #define PAGE_SHIFT      12
 #define PAGE_SIZE       (_AC(1,UL) << PAGE_SHIFT)
 ...
@@ -264,9 +260,9 @@ Each active thread has a large stack in the Linux kernel for the `x86_64` archit
 #define THREAD_SIZE  (PAGE_SIZE << THREAD_SIZE_ORDER)
 ```
 
-The `PAGE_SIZE` is `4096`-bytes and the `THREAD_SIZE_ORDER` depends on the `KASAN_STACK_ORDER`. As we can see, the `KASAN_STACK` depends on the `CONFIG_KASAN` kernel configuration parameter and is defined as:
+The `PAGE_SIZE` is `4096`-bytes and the `THREAD_SIZE_ORDER` depends on the `KASAN_STACK_ORDER`. As we can see, the `KASAN_STACK` depends on the [`CONFIG_KASAN`](https://github.com/torvalds/linux/blob/master/lib/Kconfig.kasan) kernel configuration parameter and is defined as:
 
-```C
+```c
 #ifdef CONFIG_KASAN
     #define KASAN_STACK_ORDER 1
 #else
@@ -274,23 +270,23 @@ The `PAGE_SIZE` is `4096`-bytes and the `THREAD_SIZE_ORDER` depends on the `KASA
 #endif
 ```
 
-`KASan` is a runtime memory [debugger](http://lwn.net/Articles/618180/). Thus, the `THREAD_SIZE` will be `16384` bytes if `CONFIG_KASAN` is disabled or `32768` if this kernel configuration option is enabled. These stacks contain useful data as long as a thread is alive or in a zombie state. While the thread is in user-space, the kernel stack is empty except for the `thread_info` structure (details about this structure are available in the fourth [part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-4) of the Linux kernel initialization process) at the end of the stack. The active or zombie threads aren't the only threads with their own stack. There also exist specialized stacks that are associated with each available CPU. These stacks are active when the kernel is executing on that CPU. When the user-space is executing on the CPU, these stacks do not contain any useful information. Each CPU has a few special per-cpu stacks as well. The first is the `interrupt stack` used for the external hardware interrupts. Its size is determined as follows:
+`KASan` is a runtime memory [debugger](http://lwn.net/Articles/618180/). Thus, the `THREAD_SIZE` will be `16384` bytes if `CONFIG_KASAN` is disabled or `32768` if this kernel configuration option is enabled. These stacks contain useful data as long as a thread is alive or in a zombie state. While the thread is in user-space, the kernel stack is empty except for the `thread_info` structure (details about this structure are available in the fourth [part](012%20Initialization%20-%20Kernel%20entry%20point.md) of the Linux kernel initialization process) at the end of the stack. The active or zombie threads aren't the only threads with their own stack. There also exist specialized stacks that are associated with each available CPU. These stacks are active when the kernel is executing on that CPU. When the user-space is executing on the CPU, these stacks do not contain any useful information. Each CPU has a few special per-cpu stacks as well. The first is the `interrupt stack` used for the external hardware interrupts. Its size is determined as follows:
 
-```C
+```c
 #define IRQ_STACK_ORDER (2 + KASAN_STACK_ORDER)
 #define IRQ_STACK_SIZE (PAGE_SIZE << IRQ_STACK_ORDER)
 ```
 
 Or `16384` bytes. The per-cpu interrupt stack is represented by the `irq_stack` struct and the `fixed_percpu_data` struct in the Linux kernel for `x86_64`:
 
-```C
+```c
 /* Per CPU interrupt stacks */
 struct irq_stack {
 	char		stack[IRQ_STACK_SIZE];
 } __aligned(IRQ_STACK_SIZE);
 ```
 
-```C
+```c
 #ifdef CONFIG_X86_64
 struct fixed_percpu_data {
 	/*
@@ -306,11 +302,11 @@ struct fixed_percpu_data {
 ```
 
 The `irq_stack` struct contains a 16 kilobytes array.
-Also, you can see that the fixed\_percpu\_data contains two fields:
+Also, you can see that the fixed_percpu_data contains two fields:
 
-* `gs_base` - The `gs` register always points to the bottom of the `fixed_percpu_data`. On the `x86_64`, the `gs` register is shared by per-cpu area and stack canary (more about `per-cpu` variables you can read in the special [part](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)).  All per-cpu symbols are zero-based and the `gs` points to the base of the per-cpu area. You already know that [segmented memory model](http://en.wikipedia.org/wiki/Memory_segmentation) is abolished in the long mode, but we can set the base address for the two segment registers - `fs` and `gs` with the [Model specific registers](http://en.wikipedia.org/wiki/Model-specific_register) and these registers can be still be used as address registers. If you remember the first [part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-1) of the Linux kernel initialization process, you can remember that we have set the `gs` register:
+* `gs_base` - The `gs` register always points to the bottom of the `fixed_percpu_data`. On the `x86_64`, the `gs` register is shared by per-cpu area and stack canary (more about `per-cpu` variables you can read in the special [part](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)).  All per-cpu symbols are zero-based and the `gs` points to the base of the per-cpu area. You already know that [segmented memory model](http://en.wikipedia.org/wiki/Memory_segmentation) is abolished in the long mode, but we can set the base address for the two segment registers - `fs` and `gs` with the [Model specific registers](http://en.wikipedia.org/wiki/Model-specific_register) and these registers can be still be used as address registers. If you remember the first [part](009%20Initialization%20-%20First%20steps%20in%20the%20kernel.md) of the Linux kernel initialization process, you can remember that we have set the `gs` register:
 
-```assembly
+```asm
 	movl	$MSR_GS_BASE,%ecx
 	movl	initial_gs(%rip),%eax
 	movl	initial_gs+4(%rip),%edx
@@ -319,7 +315,7 @@ Also, you can see that the fixed\_percpu\_data contains two fields:
 
 where `initial_gs` points to the `fixed_percpu_data`:
 
-```assembly
+```asm
 SYM_DATA(initial_gs,	.quad INIT_PER_CPU_VAR(fixed_percpu_data))
 ```
 
@@ -344,13 +340,13 @@ The `fixed_percpu_data` is the first datum in the `percpu` area, we can see it i
 
 We can see its definition in the code:
 
-```C
+```c
 DECLARE_PER_CPU_FIRST(struct fixed_percpu_data, fixed_percpu_data) __visible;
 ```
 
 Now, it's time to look at the initialization of the `fixed_percpu_data`. Besides the `fixed_percpu_data` definition, we can see the definition of the following per-cpu variables in the [arch/x86/include/asm/processor.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/processor.h):
 
-```C
+```c
 DECLARE_PER_CPU(struct irq_stack *, hardirq_stack_ptr);
 ...
 DECLARE_PER_CPU(unsigned int, irq_count);
@@ -361,7 +357,7 @@ DECLARE_PER_CPU(struct irq_stack *, softirq_stack_ptr);
 
 The first and third are the stack pointers for hardware and software interrupts. It is obvious from the name of the variables, that these point to the top of stacks. The second - `irq_count` is used to check if a CPU is already on an interrupt stack or not. Initialization of the `hardirq_stack_ptr` is located in the `irq_init_percpu_irqstack` function in [arch/x86/kernel/irq_64.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/irq_64.c):
 
-```C
+```c
 int irq_init_percpu_irqstack(unsigned int cpu)
 {
 	if (per_cpu(hardirq_stack_ptr, cpu))
@@ -370,15 +366,14 @@ int irq_init_percpu_irqstack(unsigned int cpu)
 }
 ```
 
-Here we go over all the CPUs one-by-one and setup the `hardirq_stack_ptr`.  
-Where `map_irq_stack` is called to initialize the `hardirq_stack_ptr`,  
-to point onto the `irq_stack_backing_store` of the current CPU with an offset of IRQ\_STACK\_SIZE,   
-either with guard pages or without when KASan is enabled.  
-
+Here we go over all the CPUs one-by-one and setup the `hardirq_stack_ptr`.
+Where `map_irq_stack` is called to initialize the `hardirq_stack_ptr`,
+to point onto the `irq_stack_backing_store` of the current CPU with an offset of IRQ_STACK_SIZE,
+either with guard pages or without when KASan is enabled.
 
 After the initialization of the interrupt stack, we need to initialize the gs register within [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/cpu/common.c):
 
-```C
+```c
 void load_percpu_segment(int cpu)
 {
         ...
@@ -393,7 +388,7 @@ void load_percpu_segment(int cpu)
 
 and as we already know the `gs` register points to the bottom of the interrupt stack.
 
-```assembly
+```asm
 	movl	$MSR_GS_BASE,%ecx
 	movl	initial_gs(%rip),%eax
 	movl	initial_gs+4(%rip),%edx
@@ -414,7 +409,7 @@ We already know that `x86_64` has a feature called `Interrupt Stack Table` or `I
 
 or
 
-```C
+```c
 #define DOUBLEFAULT_STACK 1
 #define NMI_STACK 2
 #define DEBUG_STACK 3
@@ -424,7 +419,7 @@ or
 All interrupt-gate descriptors, which switch to a new stack with the `IST`, are initialized within the `idt_setup_from_table` function. That function initializes every gate descriptor within the `struct idt_data def_idts[]` array.
 For example:
 
-```C
+```c
 static const __initconst struct idt_data def_idts[] = {
     ...
 	INTG(X86_TRAP_NMI,		nmi),
@@ -434,7 +429,7 @@ static const __initconst struct idt_data def_idts[] = {
 
 where `nmi` and `double_fault` are entry points created at [arch/x86/kernel/entry_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/entry/entry_64.S):
 
-```assembly
+```asm
 idtentry double_fault			do_double_fault			has_error_code=1 paranoid=2 read_cr2=1
 ...
 ...
@@ -445,9 +440,10 @@ SYM_CODE_START(nmi)
 ...
 SYM_CODE_END(nmi)
 ```
+
 for the the given interrupt handlers declared at [arch/x86/include/asm/traps.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/traps.h):
 
-```C
+```c
 asmlinkage void nmi(void);
 asmlinkage void double_fault(void);
 ```
@@ -471,8 +467,7 @@ If the `IST` field in the interrupt gate is not `0`, we read the `IST` pointer i
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 It is the end of the first part of `Interrupts and Interrupt Handling` in the Linux kernel. We covered some theory and the first steps of initialization of stuff related to interrupts and exceptions. In the next part we will continue to dive into the more practical aspects of interrupts and interrupt handling.
 
@@ -480,8 +475,7 @@ If you have any questions or suggestions write me a comment or ping me at [twitt
 
 **Please note that English is not my first language, And I am really sorry for any inconvenience. If you find any mistakes please send me a PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [PIC](http://en.wikipedia.org/wiki/Programmable_Interrupt_Controller)
 * [Advanced Programmable Interrupt Controller](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller)
@@ -492,4 +486,4 @@ Links
 * [segmented memory model](http://en.wikipedia.org/wiki/Memory_segmentation)
 * [Model specific registers](http://en.wikipedia.org/wiki/Model-specific_register)
 * [Stack canary](http://en.wikipedia.org/wiki/Stack_buffer_overflow#Stack_canaries)
-* [Previous chapter](https://0xax.gitbook.io/linux-insides/summary/initialization)
+* [Previous chapter](008%20Initialization%20-%20Overview.md)

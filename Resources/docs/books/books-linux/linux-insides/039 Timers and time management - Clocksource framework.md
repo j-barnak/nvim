@@ -1,15 +1,13 @@
-Timers and time management in the Linux kernel. Part 2.
-================================================================================
+# Timers and time management in the Linux kernel. Part 2.
 
-Introduction to the `clocksource` framework
---------------------------------------------------------------------------------
+## Introduction to the `clocksource` framework
 
-The previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1) was the first part in the current [chapter](https://0xax.gitbook.io/linux-insides/summary/timers/) that describes timers and time management related stuff in the Linux kernel. We got acquainted with two concepts in the previous part:
+The previous [part](038%20Timers%20and%20time%20management%20-%20Introduction.md) was the first part in the current [chapter](037%20Timers%20and%20time%20management%20-%20Overview.md) that describes timers and time management related stuff in the Linux kernel. We got acquainted with two concepts in the previous part:
 
   * `jiffies`
   * `clocksource`
 
-The first is the global variable that is defined in the [include/linux/jiffies.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/jiffies.h) header file and represents the counter that is increased during each timer interrupt. So if we can access this global variable and we know the timer interrupt rate we can convert `jiffies` to the human time units. As we already know the timer interrupt rate represented by the compile-time constant that is called `HZ` in the Linux kernel. The value of `HZ` is equal to the value of the `CONFIG_HZ` kernel configuration option and if we will look into the [arch/x86/configs/x86_64_defconfig](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/configs/x86_64_defconfig) kernel configuration file, we will see that:
+The first is the global variable that is defined in the [include/linux/jiffies.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/jiffies.h) header file and represents the counter that is increased during each timer interrupt. So if we can access this global variable and we know the timer interrupt rate we can convert `jiffies` to the human time units. As we already know the timer interrupt rate represented by the compile-time constant that is called `HZ` in the Linux kernel. The value of `HZ` is equal to the value of the [`CONFIG_HZ`](https://github.com/torvalds/linux/blob/master/kernel/Kconfig.hz) kernel configuration option and if we will look into the [arch/x86/configs/x86_64_defconfig](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/configs/x86_64_defconfig) kernel configuration file, we will see that:
 
 ```
 CONFIG_HZ_1000=y
@@ -23,7 +21,7 @@ jiffies / HZ
 
 we will get the amount of seconds that elapsed since the beginning of the moment the Linux kernel started to work or in other words we will get the system [uptime](https://en.wikipedia.org/wiki/Uptime). Since `HZ` represents the amount of timer interrupts in a second, we can set a value for some time in the future. For example:
 
-```C
+```c
 /* one minute from now */
 unsigned long later = jiffies + 60*HZ;
 
@@ -33,7 +31,7 @@ unsigned long later = jiffies + 5*60*HZ;
 
 This is a very common practice in the Linux kernel. For example, if you will look into the [arch/x86/kernel/smpboot.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/smpboot.c) source code file, you will find the `do_boot_cpu` function. This function boots all processors besides bootstrap processor. You can find a snippet that waits ten seconds for a response from the application processor:
 
-```C
+```c
 if (!boot_error) {
 	timeout = jiffies + 10*HZ;
 	while (time_before(jiffies, timeout)) {
@@ -52,7 +50,7 @@ We assign `jiffies + 10*HZ` value to the `timeout` variable here. As I think you
 
 Or for example if we look into the [sound/isa/sscape.c](https://github.com/torvalds/linux/blob/master/sound/isa/sscape.c) source code file which represents the driver for the [Ensoniq Soundscape Elite](https://en.wikipedia.org/wiki/Ensoniq_Soundscape_Elite) sound card, we will see the `obp_startup_ack` function that waits up to a given timeout for the On-Board Processor to return its start-up acknowledgement sequence:
 
-```C
+```c
 static int obp_startup_ack(struct soundscape *s, unsigned timeout)
 {
 	unsigned long end_time = jiffies + msecs_to_jiffies(timeout);
@@ -76,8 +74,7 @@ static int obp_startup_ack(struct soundscape *s, unsigned timeout)
 
 As you can see, the `jiffies` variable is very widely used in the Linux kernel [code](http://lxr.free-electrons.com/ident?i=jiffies). As I already wrote, we met yet another new time management related concept in the previous part - `clocksource`. We have only seen a short description of this concept and the API for a `clocksource` registration. Let's take a closer look in this part.
 
-Introduction to `clocksource`
---------------------------------------------------------------------------------
+## Introduction to `clocksource`
 
 The `clocksource` concept represents the generic API for clock sources management in the Linux kernel. Why do we need a separate framework for this? Let's go back to the beginning. The `time` concept is the fundamental concept in the Linux kernel and other operating system kernels. And the timekeeping is one of the necessities to use this concept. For example Linux kernel must know and update the time elapsed since system startup, it must determine how long the current process has been running for every processor and many many more. Where the Linux kernel can get information about time? First of all it is Real Time Clock or [RTC](https://en.wikipedia.org/wiki/Real-time_clock) that represents the nonvolatile device. You can find a set of architecture-independent real time clock drivers in the Linux kernel in the [drivers/rtc](https://github.com/torvalds/linux/tree/master/drivers/rtc) directory. Besides this, each architecture can provide a driver for the architecture-dependent real time clock, for example - `CMOS/RTC` - [arch/x86/kernel/rtc.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/rtc.c) for the [x86](https://en.wikipedia.org/wiki/X86) architecture. The second is system timer - timer that excites [interrupts](https://en.wikipedia.org/wiki/Interrupt) with a periodic rate. For example, for [IBM PC](https://en.wikipedia.org/wiki/IBM_Personal_Computer) compatibles it was - [programmable interval timer](https://en.wikipedia.org/wiki/Programmable_interval_timer).
 
@@ -89,12 +86,11 @@ Generic timeofday and `clocksource` management framework moved a lot of timekeep
 
 Within this framework, each clock source is required to maintain a representation of time as a monotonically increasing value. As we can see in the Linux kernel code, nanoseconds are the favorite choice for the time value units of a clock source at this time. One of the main point of the clock source framework is to allow a user to select clock source among a range of available hardware devices supporting clock functions when configuring the system and selecting, accessing and scaling different clock sources.
 
-The `clocksource` structure
---------------------------------------------------------------------------------
+## The `clocksource` structure
 
-The fundamental of the `clocksource` framework is the `clocksource` structure that defined in the [include/linux/clocksource.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/clocksource.h) header file. We already saw some fields that are provided by the `clocksource` structure in the previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1). Let's look on the full definition of this structure and try to describe all of its fields:
+The fundamental of the `clocksource` framework is the `clocksource` structure that defined in the [include/linux/clocksource.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/clocksource.h) header file. We already saw some fields that are provided by the `clocksource` structure in the previous [part](038%20Timers%20and%20time%20management%20-%20Introduction.md). Let's look on the full definition of this structure and try to describe all of its fields:
 
-```C
+```c
 struct clocksource {
 	cycle_t (*read)(struct clocksource *cs);
 	cycle_t mask;
@@ -125,7 +121,7 @@ struct clocksource {
 
 We already saw the first field of the `clocksource` structure in the previous part - it is a pointer to the `read` function that returns best counter selected by the clocksource framework. For example we use `jiffies_read` function to read `jiffies` value:
 
-```C
+```c
 static struct clocksource clocksource_jiffies = {
 	...
 	.read		= jiffies_read,
@@ -135,7 +131,7 @@ static struct clocksource clocksource_jiffies = {
 
 where `jiffies_read` just returns:
 
-```C
+```c
 static cycle_t jiffies_read(struct clocksource *cs)
 {
 	return (cycle_t) jiffies;
@@ -144,7 +140,7 @@ static cycle_t jiffies_read(struct clocksource *cs)
 
 Or the `read_tsc` function:
 
-```C
+```c
 static struct clocksource clocksource_tsc = {
 	...
     .read                   = read_tsc,
@@ -156,11 +152,11 @@ for the [time stamp counter](https://en.wikipedia.org/wiki/Time_Stamp_Counter) r
 
 The next field is `mask` that allows to ensure that subtraction between counters values from non `64 bit` counters do not need special overflow logic. After the `mask` field, we can see two fields: `mult` and `shift`. These are the fields that are base of mathematical functions that are provide ability to convert time values specific to each clock source. In other words these two fields help us to convert an abstract machine time units of a counter to nanoseconds.
 
-After these two fields we can see the `64` bits `max_idle_ns` field represents max idle time permitted by the clocksource in nanoseconds. We need in this field for the Linux kernel with enabled `CONFIG_NO_HZ` kernel configuration option. This kernel configuration option enables the Linux kernel to run without a regular timer tick (we will see full explanation of this in other part). The problem that dynamic tick allows the kernel to sleep for periods longer than a single tick, moreover sleep time could be unlimited. The `max_idle_ns` field represents this sleeping limit.
+After these two fields we can see the `64` bits `max_idle_ns` field represents max idle time permitted by the clocksource in nanoseconds. We need in this field for the Linux kernel with enabled [`CONFIG_NO_HZ`](https://github.com/torvalds/linux/blob/master/kernel/time/Kconfig) kernel configuration option. This kernel configuration option enables the Linux kernel to run without a regular timer tick (we will see full explanation of this in other part). The problem that dynamic tick allows the kernel to sleep for periods longer than a single tick, moreover sleep time could be unlimited. The `max_idle_ns` field represents this sleeping limit.
 
 The next field after the `max_idle_ns` is the `maxadj` field which is the maximum adjustment value to `mult`. The main formula by which we convert cycles to the nanoseconds:
 
-```C
+```c
 ((u64) cycles * mult) >> shift;
 ```
 
@@ -175,7 +171,7 @@ The next field is the `max_cycles` and as we can understand from its name, this 
 
 The first field is the `archdata`. This field has `arch_clocksource_data` type and depends on the `CONFIG_ARCH_CLOCKSOURCE_DATA` kernel configuration option. This field is actual only for the [x86](https://en.wikipedia.org/wiki/X86) and [IA64](https://en.wikipedia.org/wiki/IA-64) architectures for this moment. And again, as we can understand from the field's name, it represents architecture-specific data for a clock source. For example, it represents `vDSO` clock mode:
 
-```C
+```c
 struct arch_clocksource_data {
     int vclock_mode;
 };
@@ -183,23 +179,22 @@ struct arch_clocksource_data {
 
 for the `x86` architectures. Where the `vDSO` clock mode can be one of the:
 
-```C
+```c
 #define VCLOCK_NONE 0
 #define VCLOCK_TSC  1
 #define VCLOCK_HPET 2
 #define VCLOCK_PVCLOCK 3
 ```
 
-The last three fields are `wd_list`, `cs_last` and the `wd_last` depends on the `CONFIG_CLOCKSOURCE_WATCHDOG` kernel configuration option. First of all let's try to understand what is `watchdog`. In a simple words, watchdog is a timer that is used for detection of the computer malfunctions and recovering from it. All of these three fields contain watchdog related data that is used by the `clocksource` framework. If we will grep the Linux kernel source code, we will see that only [arch/x86/KConfig](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/Kconfig#L54) kernel configuration file contains the `CONFIG_CLOCKSOURCE_WATCHDOG` kernel configuration option. So, why do `x86` and `x86_64` need in [watchdog](https://en.wikipedia.org/wiki/Watchdog_timer)? You already may know that all `x86` processors has special 64-bit register - [time stamp counter](https://en.wikipedia.org/wiki/Time_Stamp_Counter). This register contains number of [cycles](https://en.wikipedia.org/wiki/Clock_rate) since the reset. Sometimes the time stamp counter needs to be verified against another clock source. We will not see initialization of the `watchdog` timer in this part, before this we must learn more about timers.
+The last three fields are `wd_list`, `cs_last` and the `wd_last` depends on the [`CONFIG_CLOCKSOURCE_WATCHDOG`](https://github.com/torvalds/linux/blob/master/kernel/time/Kconfig) kernel configuration option. First of all let's try to understand what is `watchdog`. In a simple words, watchdog is a timer that is used for detection of the computer malfunctions and recovering from it. All of these three fields contain watchdog related data that is used by the `clocksource` framework. If we will grep the Linux kernel source code, we will see that only [arch/x86/KConfig](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/Kconfig#L54) kernel configuration file contains the `CONFIG_CLOCKSOURCE_WATCHDOG` kernel configuration option. So, why do `x86` and `x86_64` need in [watchdog](https://en.wikipedia.org/wiki/Watchdog_timer)? You already may know that all `x86` processors has special 64-bit register - [time stamp counter](https://en.wikipedia.org/wiki/Time_Stamp_Counter). This register contains number of [cycles](https://en.wikipedia.org/wiki/Clock_rate) since the reset. Sometimes the time stamp counter needs to be verified against another clock source. We will not see initialization of the `watchdog` timer in this part, before this we must learn more about timers.
 
 That's all. From this moment we know all fields of the `clocksource` structure. This knowledge will help us to learn insides of the `clocksource` framework.
 
-New `clocksource` registration
---------------------------------------------------------------------------------
+## New `clocksource` registration
 
-We saw only one function from the `clocksource` framework in the previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1). This function was - `__clocksource_register`. This function defined in the [include/linux/clocksource.h](https://github.com/torvalds/linux/tree/master/include/linux/clocksource.h) header file and as we can understand from the function's name, main point of this function is to register new clocksource. If we will look on the implementation of the `__clocksource_register` function, we will see that it just makes call of the `__clocksource_register_scale` function and returns its result:
+We saw only one function from the `clocksource` framework in the previous [part](038%20Timers%20and%20time%20management%20-%20Introduction.md). This function was - `__clocksource_register`. This function defined in the [include/linux/clocksource.h](https://github.com/torvalds/linux/tree/master/include/linux/clocksource.h) header file and as we can understand from the function's name, main point of this function is to register new clocksource. If we will look on the implementation of the `__clocksource_register` function, we will see that it just makes call of the `__clocksource_register_scale` function and returns its result:
 
-```C
+```c
 static inline int __clocksource_register(struct clocksource *cs)
 {
 	return __clocksource_register_scale(cs, 1, 0);
@@ -208,7 +203,7 @@ static inline int __clocksource_register(struct clocksource *cs)
 
 Before we will see implementation of the `__clocksource_register_scale` function, we can see that `clocksource` provides additional API for a new clock source registration:
 
-```C
+```c
 static inline int clocksource_register_hz(struct clocksource *cs, u32 hz)
 {
         return __clocksource_register_scale(cs, 1, hz);
@@ -228,7 +223,7 @@ And all of these functions do the same. They return value of the `__clocksource_
 
 Now let's look on the implementation of the `__clocksource_register_scale` function:
 
-```C
+```c
 int __clocksource_register_scale(struct clocksource *cs, u32 scale, u32 freq)
 {
         __clocksource_update_freq_scale(cs, scale, freq);
@@ -241,11 +236,11 @@ int __clocksource_register_scale(struct clocksource *cs, u32 scale, u32 freq)
 }
 ```
 
-First of all we can see that the `__clocksource_register_scale` function starts from the call of the `__clocksource_update_freq_scale` function that defined in the same source code file and updates given clock source with the new frequency. Let's look on the implementation of this function. In the first step we need to check given frequency and if it was not passed as `zero`, we need to calculate `mult` and `shift` parameters for the given clock source. Why do we need to check value of the `frequency`? Actually it can be zero. If you attentively looked on the implementation of the `__clocksource_register` function, you may have noticed that we passed `frequency` as `0`. We will do it only for some clock sources that have self defined `mult` and `shift` parameters. Look in the previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1) and you will see that we saw calculation of the `mult` and `shift` for `jiffies`. The `__clocksource_update_freq_scale` function will do it for us for other clock sources.
+First of all we can see that the `__clocksource_register_scale` function starts from the call of the `__clocksource_update_freq_scale` function that defined in the same source code file and updates given clock source with the new frequency. Let's look on the implementation of this function. In the first step we need to check given frequency and if it was not passed as `zero`, we need to calculate `mult` and `shift` parameters for the given clock source. Why do we need to check value of the `frequency`? Actually it can be zero. If you attentively looked on the implementation of the `__clocksource_register` function, you may have noticed that we passed `frequency` as `0`. We will do it only for some clock sources that have self defined `mult` and `shift` parameters. Look in the previous [part](038%20Timers%20and%20time%20management%20-%20Introduction.md) and you will see that we saw calculation of the `mult` and `shift` for `jiffies`. The `__clocksource_update_freq_scale` function will do it for us for other clock sources.
 
 So in the start of the `__clocksource_update_freq_scale` function we check the value of the `frequency` parameter and if it is not zero we need to calculate `mult` and `shift` for the given clock source. Let's look on the `mult` and `shift` calculation:
 
-```C
+```c
 void __clocksource_update_freq_scale(struct clocksource *cs, u32 scale, u32 freq)
 {
         u64 sec;
@@ -273,14 +268,14 @@ Here we can see calculation of the maximum number of seconds which we can run be
 
 After we have got maximum number of seconds, we check this value and set it to `1` or `600` depends on the result at the next step. These values is maximum sleeping time for a clocksource in seconds. In the next step we can see call of the `clocks_calc_mult_shift`. Main point of this function is calculation of the `mult` and `shift` values for a given clock source. In the end of the `__clocksource_update_freq_scale` function we check that just calculated `mult` value of a given clock source will not cause overflow after adjustment, update the `max_idle_ns` and `max_cycles` values of a given clock source with the maximum nanoseconds that can be converted to a clock source counter and print result to the kernel buffer:
 
-```C
+```c
 pr_info("%s: mask: 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns\n",
 	cs->name, cs->mask, cs->max_cycles, cs->max_idle_ns);
 ```
 
 that we can see in the [dmesg](https://en.wikipedia.org/wiki/Dmesg) output:
 
-```
+```console
 $ dmesg | grep "clocksource:"
 [    0.000000] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns
 [    0.000000] clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 133484882848 ns
@@ -291,7 +286,7 @@ $ dmesg | grep "clocksource:"
 
 After the `__clocksource_update_freq_scale` function will finish its work, we can return back to the `__clocksource_register_scale` function that will register new clock source. We can see the call of the following three functions:
 
-```C
+```c
 mutex_lock(&clocksource_mutex);
 clocksource_enqueue(cs);
 clocksource_enqueue_watchdog(cs);
@@ -303,7 +298,7 @@ Note that before the first will be called, we lock the `clocksource_mutex` [mute
 
 The first `clocksource_enqueue` function and other two defined in the same source code [file](https://github.com/torvalds/linux/tree/master/kernel/time/clocksource.c). We go through all already registered `clocksources` or in other words we go through all elements of the `clocksource_list` and tries to find best place for a given `clocksource`:
 
-```C
+```c
 /*
  * Enqueue the clocksource sorted by rating
  */
@@ -326,7 +321,7 @@ In the end we just insert new clocksource to the `clocksource_list`. The second 
 
 The last function is the `clocksource_select`. As we can understand from the function's name, main point of this function - select the best `clocksource` from registered clocksources. This function consists only from the call of the function helper:
 
-```C
+```c
 static void clocksource_select(void)
 {
 	return __clocksource_select(false);
@@ -335,7 +330,7 @@ static void clocksource_select(void)
 
 Note that the `__clocksource_select` function takes one parameter (`false` in our case). This [bool](https://en.wikipedia.org/wiki/Boolean_data_type) parameter shows how to traverse the `clocksource_list`. In our case we pass `false` that is meant that we will go through all entries of the `clocksource_list`. We already know that `clocksource` with the best rating will the first in the `clocksource_list` after the call of the `clocksource_enqueue` function, so we can easily get it from this list. After we found a clock source with the best rating, we switch to it:
 
-```C
+```c
 if (curr_clocksource != best && !timekeeping_notify(best)) {
 	pr_info("Switched to clocksource %s\n", best->name);
 	curr_clocksource = best;
@@ -344,7 +339,7 @@ if (curr_clocksource != best && !timekeeping_notify(best)) {
 
 The result of this operation we can see in the `dmesg` output:
 
-```
+```console
 $ dmesg | grep Switched
 [    0.199688] clocksource: Switched to clocksource hpet
 [    2.452966] clocksource: Switched to clocksource tsc
@@ -354,7 +349,7 @@ Note that we can see two clock sources in the `dmesg` output (`hpet` and `tsc` i
 
 If we will look on the bottom of the [kernel/time/clocksource.c](https://github.com/torvalds/linux/tree/master/kernel/time/clocksource.c) source code file, we will see that it has [sysfs](https://en.wikipedia.org/wiki/Sysfs) interface. Main initialization occurs in the `init_clocksource_sysfs` function which will be called during device `initcalls`. Let's look on the implementation of the `init_clocksource_sysfs` function:
 
-```C
+```c
 static struct bus_type clocksource_subsys = {
 	.name = "clocksource",
 	.dev_name = "clocksource",
@@ -384,14 +379,14 @@ device_initcall(init_clocksource_sysfs);
 
 First of all we can see that it registers a `clocksource` subsystem with the call of the `subsys_system_register` function. In other words, after the call of this function, we will have following directory:
 
-```
+```console
 $ pwd
 /sys/devices/system/clocksource
 ```
 
 After this step, we can see registration of the `device_clocksource` device which is represented by the following structure:
 
-```C
+```c
 static struct device device_clocksource = {
 	.id	= 0,
 	.bus	= &clocksource_subsys,
@@ -408,14 +403,14 @@ These files will provide information about current clock source in the system, a
 
 After the `init_clocksource_sysfs` function is executed, we will be able to find some information about available clock sources in the:
 
-```
+```console
 $ cat /sys/devices/system/clocksource/clocksource0/available_clocksource
 tsc hpet acpi_pm
 ```
 
 Or for example information about current clock source in the system:
 
-```
+```console
 $ cat /sys/devices/system/clocksource/clocksource0/current_clocksource
 tsc
 ```
@@ -424,8 +419,7 @@ In the previous part, we saw API for the registration of the `jiffies` clock sou
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the second part of the chapter that describes timers and timer management related stuff in the Linux kernel. In the previous part got acquainted with the following two concepts: `jiffies` and `clocksource`. In this part we saw some examples of the `jiffies` usage and knew more details about the `clocksource` concept.
 
@@ -433,8 +427,7 @@ If you have questions or suggestions, feel free to ping me in twitter [0xAX](htt
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
--------------------------------------------------------------------------------
+## Links
 
 * [x86](https://en.wikipedia.org/wiki/X86)
 * [x86_64](https://en.wikipedia.org/wiki/X86-64)
@@ -454,4 +447,4 @@ Links
 * [clock rate](https://en.wikipedia.org/wiki/Clock_rate)
 * [mutex](https://en.wikipedia.org/wiki/Mutual_exclusion)
 * [sysfs](https://en.wikipedia.org/wiki/Sysfs)
-* [previous part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1)
+* [previous part](038%20Timers%20and%20time%20management%20-%20Introduction.md)

@@ -7,7 +7,7 @@ Let's take a crack at iterating this bad-boy.
 IntoIter, as always, is going to be the easiest. Just wrap the stack and
 call `pop`:
 
-```rust ,ignore
+```rust
 pub struct IntoIter<T>(List<T>);
 
 impl<T> List<T> {
@@ -46,7 +46,7 @@ reversed iterator are just calls to `next_back`.
 
 Anyway, because we're already a deque providing this API is pretty easy:
 
-```rust ,ignore
+```rust
 impl<T> DoubleEndedIterator for IntoIter<T> {
     fn next_back(&mut self) -> Option<T> {
         self.0.pop_back()
@@ -56,7 +56,7 @@ impl<T> DoubleEndedIterator for IntoIter<T> {
 
 And let's test it out:
 
-```rust ,ignore
+```rust
 #[test]
 fn into_iter() {
     let mut list = List::new();
@@ -70,7 +70,6 @@ fn into_iter() {
     assert_eq!(iter.next(), None);
 }
 ```
-
 
 ```text
 cargo test
@@ -102,7 +101,7 @@ Iter will be a bit less forgiving. We'll have to deal with those awful `Ref`
 things again! Because of Refs, we can't store `&Node`s like we did before.
 Instead, let's try to store `Ref<Node>`s:
 
-```rust ,ignore
+```rust
 pub struct Iter<'a, T>(Option<Ref<'a, Node<T>>>);
 
 impl<T> List<T> {
@@ -121,7 +120,7 @@ So far so good. Implementing `next` is going to be a bit hairy, but I think
 it's the same basic logic as the old stack IterMut but with extra RefCell
 madness:
 
-```rust ,ignore
+```rust
 impl<'a, T> Iterator for Iter<'a, T> {
     type Item = Ref<'a, T>;
     fn next(&mut self) -> Option<Self::Item> {
@@ -170,7 +169,7 @@ allowed to live as long as `node_ref`, but we end up trashing that in our
 
 The function we want exists, and it's called *[map_split][]*:
 
-```rust ,ignore
+```rust
 pub fn map_split<U, V, F>(orig: Ref<'b, T>, f: F) -> (Ref<'b, U>, Ref<'b, V>) where
     F: FnOnce(&T) -> (&U, &V),
     U: ?Sized,
@@ -179,7 +178,7 @@ pub fn map_split<U, V, F>(orig: Ref<'b, T>, f: F) -> (Ref<'b, U>, Ref<'b, V>) wh
 
 Woof. Let's give it a try...
 
-```rust ,ignore
+```rust
 fn next(&mut self) -> Option<Self::Item> {
     self.0.take().map(|node_ref| {
         let (next, elem) = Ref::map_split(node_ref, |node| {
@@ -216,7 +215,7 @@ Ref to map over our Option...
 
 ??????
 
-```rust ,ignore
+```rust
 fn next(&mut self) -> Option<Self::Item> {
     self.0.take().map(|node_ref| {
         let (next, elem) = Ref::map_split(node_ref, |node| {
@@ -258,7 +257,7 @@ What about our `Rc`s. Who said we even needed to store references?
 Why can't we just Clone the whole Rc to get a nice owning handle into the middle
 of the list?
 
-```rust ,ignore
+```rust
 pub struct Iter<T>(Option<Rc<Node<T>>>);
 
 impl<T> List<T> {

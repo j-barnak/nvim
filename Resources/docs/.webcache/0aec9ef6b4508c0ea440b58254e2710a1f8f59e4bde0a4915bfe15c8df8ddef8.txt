@@ -19,13 +19,15 @@ The io-wq path through `io_uring/io-wq.c` and the core submission machinery in `
 
 A process can install a strict seccomp filter that allows almost no syscalls, then use io_uring to perform those same operations asynchronously. The kernel does not re-evaluate the submitting process's seccomp policy when an io-wq thread executes the work.
 
-    Userspace (seccomp: deny openat) ──► io_uring_enter ──► SQE: IORING_OP_OPENAT
-                                                                  │
-                                              ┌───────────────────┘
-                                              │  io-wq thread
-                                              │  (no seccomp check)
-                                              ▼
-                                          do_filp_open()   ← opens the file
+```
+Userspace (seccomp: deny openat) ──► io_uring_enter ──► SQE: IORING_OP_OPENAT
+                                                              │
+                                          ┌───────────────────┘
+                                          │  io-wq thread
+                                          │  (no seccomp check)
+                                          ▼
+                                      do_filp_open()   ← opens the file
+```
 
 `IORING_SETUP_SQPOLL` makes this worse: a dedicated kernel polling thread drains the SQ ring continuously, so the process does not even need to call `io_uring_enter` (a syscall that *could* be blocked by seccomp) after the ring is set up.
 
@@ -54,80 +56,82 @@ After setting up a ring, a privileged component can **lock it down** before hand
 
 Restriction types:
 
-| Type                                    | Effect                                                 |
-|-----------------------------------------|--------------------------------------------------------|
-| `IORING_RESTRICTION_REGISTER_OP`        | Allow only the specified IORING_REGISTER\_\* operation |
-| `IORING_RESTRICTION_SQE_OP`             | Allow only the specified IORING_OP\_\* opcode in SQEs  |
-| `IORING_RESTRICTION_SQE_FLAGS_ALLOWED`  | Mask of SQE flags userspace is allowed to set          |
-| `IORING_RESTRICTION_SQE_FLAGS_REQUIRED` | Mask of SQE flags that must be set on every SQE        |
+| Type                                    | Effect                                               |
+|-----------------------------------------|------------------------------------------------------|
+| `IORING_RESTRICTION_REGISTER_OP`        | Allow only the specified IORING_REGISTER_* operation |
+| `IORING_RESTRICTION_SQE_OP`             | Allow only the specified IORING_OP_* opcode in SQEs  |
+| `IORING_RESTRICTION_SQE_FLAGS_ALLOWED`  | Mask of SQE flags userspace is allowed to set        |
+| `IORING_RESTRICTION_SQE_FLAGS_REQUIRED` | Mask of SQE flags that must be set on every SQE      |
 
 The implementation lives in `io_uring/rsrc.c` (resource registration) and `io_uring/io_uring.c` (`io_uring_register` dispatch and restriction enforcement).
 
 ### Example: handing a restricted ring to an untrusted component
 
-    #include <linux/io_uring.h>
-    #include <sys/syscall.h>
-    #include <unistd.h>
-    #include <string.h>
-    #include <stdint.h>
+```
+#include <linux/io_uring.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdint.h>
 
-    /* Wrapper — liburing provides io_uring_register() but this shows the raw call */
-    static int uring_register(int ring_fd, unsigned opcode, void *arg, unsigned nr_args)
-    {
-        return (int)syscall(__NR_io_uring_register, ring_fd, opcode, arg, nr_args);
-    }
+/* Wrapper — liburing provides io_uring_register() but this shows the raw call */
+static int uring_register(int ring_fd, unsigned opcode, void *arg, unsigned nr_args)
+{
+    return (int)syscall(__NR_io_uring_register, ring_fd, opcode, arg, nr_args);
+}
 
-    int setup_restricted_ring(unsigned sq_entries)
-    {
-        struct io_uring_params params;
-        memset(&params, 0, sizeof(params));
+int setup_restricted_ring(unsigned sq_entries)
+{
+    struct io_uring_params params;
+    memset(&params, 0, sizeof(params));
 
-        /*
-         * IORING_SETUP_SINGLE_ISSUER: only the creating thread may submit.
-         * IORING_SETUP_DEFER_TASKRUN: no SQPOLL thread; completions run on
-         *   the submission thread, keeping execution off io-wq.
-         * Both flags require Linux 6.2 for combined use.
-         */
-        params.flags = IORING_SETUP_SINGLE_ISSUER |
-                       IORING_SETUP_DEFER_TASKRUN;
+    /*
+     * IORING_SETUP_SINGLE_ISSUER: only the creating thread may submit.
+     * IORING_SETUP_DEFER_TASKRUN: no SQPOLL thread; completions run on
+     *   the submission thread, keeping execution off io-wq.
+     * Both flags require Linux 6.2 for combined use.
+     */
+    params.flags = IORING_SETUP_SINGLE_ISSUER |
+                   IORING_SETUP_DEFER_TASKRUN;
 
-        int ring_fd = (int)syscall(__NR_io_uring_setup, sq_entries, &params);
-        if (ring_fd < 0)
-            return ring_fd;
-
-        /* Build the restriction list */
-        struct io_uring_restriction restrictions[] = {
-            /* Only allow IORING_OP_READ and IORING_OP_WRITE */
-            {
-                .opcode     = IORING_RESTRICTION_SQE_OP,
-                .sqe_op     = IORING_OP_READ,
-            },
-            {
-                .opcode     = IORING_RESTRICTION_SQE_OP,
-                .sqe_op     = IORING_OP_WRITE,
-            },
-            /* Disallow IOSQE_FIXED_FILE and IOSQE_IO_DRAIN in SQE flags */
-            {
-                .opcode             = IORING_RESTRICTION_SQE_FLAGS_ALLOWED,
-                .sqe_flags          = IOSQE_IO_LINK | IOSQE_ASYNC,
-            },
-        };
-
-        int ret = uring_register(ring_fd, IORING_REGISTER_RESTRICTIONS,
-                                  restrictions,
-                                  sizeof(restrictions) / sizeof(restrictions[0]));
-        if (ret < 0) {
-            close(ring_fd);
-            return ret;
-        }
-
-        /*
-         * ring_fd is now locked: any SQE with an opcode other than READ or
-         * WRITE, or with disallowed flags, will be rejected with -EACCES.
-         * Hand ring_fd to the untrusted component.
-         */
+    int ring_fd = (int)syscall(__NR_io_uring_setup, sq_entries, &params);
+    if (ring_fd < 0)
         return ring_fd;
+
+    /* Build the restriction list */
+    struct io_uring_restriction restrictions[] = {
+        /* Only allow IORING_OP_READ and IORING_OP_WRITE */
+        {
+            .opcode     = IORING_RESTRICTION_SQE_OP,
+            .sqe_op     = IORING_OP_READ,
+        },
+        {
+            .opcode     = IORING_RESTRICTION_SQE_OP,
+            .sqe_op     = IORING_OP_WRITE,
+        },
+        /* Disallow IOSQE_FIXED_FILE and IOSQE_IO_DRAIN in SQE flags */
+        {
+            .opcode             = IORING_RESTRICTION_SQE_FLAGS_ALLOWED,
+            .sqe_flags          = IOSQE_IO_LINK | IOSQE_ASYNC,
+        },
+    };
+
+    int ret = uring_register(ring_fd, IORING_REGISTER_RESTRICTIONS,
+                              restrictions,
+                              sizeof(restrictions) / sizeof(restrictions[0]));
+    if (ret < 0) {
+        close(ring_fd);
+        return ret;
     }
+
+    /*
+     * ring_fd is now locked: any SQE with an opcode other than READ or
+     * WRITE, or with disallowed flags, will be rejected with -EACCES.
+     * Hand ring_fd to the untrusted component.
+     */
+    return ring_fd;
+}
+```
 
 After `IORING_REGISTER_RESTRICTIONS` is applied, the kernel checks each SQE against the restriction bitmap in `io_ring_ctx->restrictions` on the hot submission path. Attempts to use a disallowed opcode or flag return `-EACCES`.
 
@@ -155,11 +159,13 @@ These platforms concluded that the seccomp bypass risk outweighs the performance
 
 **Linux Security Modules**: SELinux and AppArmor can restrict io_uring operations via the `io_uring` object class (added in Linux 5.12). Policy can deny `sqpoll` (spawning the SQPOLL kernel thread) and `override_creds` (using the `personality` field to run ops under alternate credentials) independently of the general io_uring access.
 
-    # SELinux: deny SQPOLL thread creation for confined_t
-    deny confined_t self:io_uring sqpoll;
+```
+# SELinux: deny SQPOLL thread creation for confined_t
+deny confined_t self:io_uring sqpoll;
 
-    # AppArmor: deny credential override
-    deny io_uring override_creds,
+# AppArmor: deny credential override
+deny io_uring override_creds,
+```
 
 ## Best practices for production
 

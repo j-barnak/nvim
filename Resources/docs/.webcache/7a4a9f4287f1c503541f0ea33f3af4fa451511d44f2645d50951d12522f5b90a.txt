@@ -6,12 +6,14 @@
 
 When a process calls `write()`, the kernel copies data into **page cache** pages and marks them **dirty** — modified in memory but not yet on disk. At some later point the kernel must flush these dirty pages to storage. That process is called **writeback**.
 
-    write() path:
-      process → copy_from_user() → page cache (dirty) → return to caller
-                                           ↓
-                                  [later, asynchronously]
-                                           ↓
-                                 writeback → block layer → disk
+```
+write() path:
+  process → copy_from_user() → page cache (dirty) → return to caller
+                                       ↓
+                              [later, asynchronously]
+                                       ↓
+                             writeback → block layer → disk
+```
 
 Writeback sits at the intersection of two competing pressures:
 
@@ -24,68 +26,74 @@ The kernel balances these by limiting how much of RAM can be dirty at any time, 
 
 Each block device has an associated **backing device info** (`struct bdi_writeback`) that owns the writeback state for all filesystems on that device. A per-BDI kernel worker thread (`wb_workfn`) runs the actual flush work.
 
-    /* include/linux/backing-dev-defs.h */
-    struct bdi_writeback {
-        struct backing_dev_info *bdi;   /* parent BDI */
-        unsigned long state;            /* WB_writeback_running, etc. */
-        unsigned long last_old_flush;   /* timestamp of last old-data (time-expired) writeback run */
+```
+/* include/linux/backing-dev-defs.h */
+struct bdi_writeback {
+    struct backing_dev_info *bdi;   /* parent BDI */
+    unsigned long state;            /* WB_writeback_running, etc. */
+    unsigned long last_old_flush;   /* timestamp of last old-data (time-expired) writeback run */
 
-        struct list_head b_dirty;       /* dirty inodes */
-        struct list_head b_io;          /* inodes ready for writeback */
-        struct list_head b_more_io;     /* inodes waiting for more writeback */
-        struct list_head b_dirty_time;  /* time-expired dirty inodes */
+    struct list_head b_dirty;       /* dirty inodes */
+    struct list_head b_io;          /* inodes ready for writeback */
+    struct list_head b_more_io;     /* inodes waiting for more writeback */
+    struct list_head b_dirty_time;  /* time-expired dirty inodes */
 
-        spinlock_t list_lock;           /* protects the inode lists */
+    spinlock_t list_lock;           /* protects the inode lists */
 
-        struct percpu_counter stat[NR_WB_STAT_ITEMS]; /* bytes written, etc. */
+    struct percpu_counter stat[NR_WB_STAT_ITEMS]; /* bytes written, etc. */
 
-        struct delayed_work dwork;      /* work item for wb_workfn */
-        struct delayed_work bw_dwork;   /* bandwidth estimation work */
-    };
+    struct delayed_work dwork;      /* work item for wb_workfn */
+    struct delayed_work bw_dwork;   /* bandwidth estimation work */
+};
+```
 
 The work function `wb_workfn()` (in `fs/fs-writeback.c`) is scheduled via the `dwork` delayed work item. It calls `writeback_inodes_wb()` to walk the dirty inode lists and push pages to storage:
 
-    /* fs/fs-writeback.c (simplified) */
-    void wb_workfn(struct work_struct *work)
-    {
-        struct bdi_writeback *wb =
-            container_of(to_delayed_work(work), struct bdi_writeback, dwork);
-        struct wb_writeback_work *work_item;
+```
+/* fs/fs-writeback.c (simplified) */
+void wb_workfn(struct work_struct *work)
+{
+    struct bdi_writeback *wb =
+        container_of(to_delayed_work(work), struct bdi_writeback, dwork);
+    struct wb_writeback_work *work_item;
 
-        /* Process any explicit work items (sync, fsync) first */
-        while ((work_item = get_next_work_item(wb)) != NULL) {
-            wb_do_writeback(wb);
-            finish_writeback_work(wb, work_item);
-        }
-
-        /* Then do periodic/background writeback */
+    /* Process any explicit work items (sync, fsync) first */
+    while ((work_item = get_next_work_item(wb)) != NULL) {
         wb_do_writeback(wb);
-
-        /* Reschedule if there is still dirty data */
-        if (wb_has_dirty_io(wb))
-            wb_wakeup_delayed(wb);
+        finish_writeback_work(wb, work_item);
     }
 
-    static long writeback_inodes_wb(struct bdi_writeback *wb,
-                                     struct wb_writeback_work *work)
-    {
-        /* Move inodes from b_dirty → b_io */
-        queue_io(wb, work, dirtied_before);
+    /* Then do periodic/background writeback */
+    wb_do_writeback(wb);
 
-        /* Iterate b_io list and write each inode's dirty pages */
-        while (!list_empty(&wb->b_io)) {
-            struct inode *inode = wb_inode(wb->b_io.prev);
-            writeback_sb_inodes(inode->i_sb, wb, work);
-        }
+    /* Reschedule if there is still dirty data */
+    if (wb_has_dirty_io(wb))
+        wb_wakeup_delayed(wb);
+}
+
+static long writeback_inodes_wb(struct bdi_writeback *wb,
+                                 struct wb_writeback_work *work)
+{
+    /* Move inodes from b_dirty → b_io */
+    queue_io(wb, work, dirtied_before);
+
+    /* Iterate b_io list and write each inode's dirty pages */
+    while (!list_empty(&wb->b_io)) {
+        struct inode *inode = wb_inode(wb->b_io.prev);
+        writeback_sb_inodes(inode->i_sb, wb, work);
     }
+}
+```
 
 To see which BDIs exist on a running system:
 
-    ls /sys/class/bdi/
-    # e.g.: 8:0  259:0  0:12  ...
+```
+ls /sys/class/bdi/
+# e.g.: 8:0  259:0  0:12  ...
 
-    # Writeback stats per BDI:
-    cat /sys/class/bdi/8:0/stats
+# Writeback stats per BDI:
+cat /sys/class/bdi/8:0/stats
+```
 
 ## Dirty throttling
 
@@ -99,11 +107,13 @@ The **soft limit**. When dirty pages exceed this fraction of memory, the backgro
 
 The **hard limit**. When dirty pages hit this fraction of memory, the kernel throttles the writing process directly: `balance_dirty_pages()` stalls the process (via `io_schedule_timeout()`, putting it in `TASK_UNINTERRUPTIBLE` D-state) until enough dirty pages have been flushed. This is sometimes called **direct reclaim throttling** or **dirty throttling**. Throttled writers appear in D-state (uninterruptible sleep waiting for I/O), which is why `vmstat` reports them under `b` (blocked).
 
-              0%        10%         20%
-              |---------|-----------|
-              clean   background   direct
-                       flusher     reclaim
-                       wakes up    (process stalls)
+```
+          0%        10%         20%
+          |---------|-----------|
+          clean   background   direct
+                   flusher     reclaim
+                   wakes up    (process stalls)
+```
 
 ### `/proc/sys/vm/` parameters
 
@@ -116,41 +126,45 @@ The **hard limit**. When dirty pages hit this fraction of memory, the kernel thr
 | `dirty_writeback_centisecs` | 500     | How often the flusher wakes up, in centiseconds (500 = 5 s)                     |
 | `dirty_expire_centisecs`    | 3000    | How old a dirty page must be before it is eligible for writeback (3000 = 30 s)  |
 
-    # Read current values:
-    sysctl vm.dirty_ratio vm.dirty_background_ratio \
-           vm.dirty_writeback_centisecs vm.dirty_expire_centisecs
+```
+# Read current values:
+sysctl vm.dirty_ratio vm.dirty_background_ratio \
+       vm.dirty_writeback_centisecs vm.dirty_expire_centisecs
 
-    # Tune for a write-heavy workload (more buffering):
-    sysctl -w vm.dirty_ratio=40
-    sysctl -w vm.dirty_background_ratio=20
+# Tune for a write-heavy workload (more buffering):
+sysctl -w vm.dirty_ratio=40
+sysctl -w vm.dirty_background_ratio=20
 
-    # Tune for durability (flush more aggressively):
-    sysctl -w vm.dirty_writeback_centisecs=100   # wake up every 1 s
-    sysctl -w vm.dirty_expire_centisecs=500      # flush pages older than 5 s
+# Tune for durability (flush more aggressively):
+sysctl -w vm.dirty_writeback_centisecs=100   # wake up every 1 s
+sysctl -w vm.dirty_expire_centisecs=500      # flush pages older than 5 s
+```
 
 The logic that enforces the hard limit lives in `mm/page-writeback.c`:
 
-    /* mm/page-writeback.c (simplified) */
-    static void balance_dirty_pages(struct bdi_writeback *wb,
-                                     unsigned long pages_dirtied)
-    {
-        for (;;) {
-            unsigned long nr_dirty = global_node_page_state(NR_FILE_DIRTY);
-            unsigned long dirty_thresh = wb_calc_thresh(wb, ...);
+```
+/* mm/page-writeback.c (simplified) */
+static void balance_dirty_pages(struct bdi_writeback *wb,
+                                 unsigned long pages_dirtied)
+{
+    for (;;) {
+        unsigned long nr_dirty = global_node_page_state(NR_FILE_DIRTY);
+        unsigned long dirty_thresh = wb_calc_thresh(wb, ...);
 
-            if (nr_dirty <= dirty_thresh)
-                break;
+        if (nr_dirty <= dirty_thresh)
+            break;
 
-            /* Kick background writeback */
-            wb_start_background_writeback(wb);
+        /* Kick background writeback */
+        wb_start_background_writeback(wb);
 
-            /* Throttle the writing process (task enters D-state / TASK_UNINTERRUPTIBLE) */
-            nr_reclaimable = nr_dirty - dirty_thresh;
-            pause = msecs_to_jiffies(
-                balance_dirty_pages_ratelimited_interval(wb, nr_reclaimable));
-            io_schedule_timeout(pause);
-        }
+        /* Throttle the writing process (task enters D-state / TASK_UNINTERRUPTIBLE) */
+        nr_reclaimable = nr_dirty - dirty_thresh;
+        pause = msecs_to_jiffies(
+            balance_dirty_pages_ratelimited_interval(wb, nr_reclaimable));
+        io_schedule_timeout(pause);
     }
+}
+```
 
 ## When writeback triggers
 
@@ -172,62 +186,70 @@ When `kswapd` tries to reclaim pages, it cannot reclaim dirty pages without writ
 
 `sync()`, `fsync()`, and `fdatasync()` inject a `wb_writeback_work` item directly into the BDI's work queue, bypassing the periodic timer entirely.
 
-                    ┌─────────────────────────────────────────┐
-                    │            writeback triggers            │
-                    ├───────────┬───────────┬──────────────────┤
-                    │ periodic  │ mem       │ explicit         │
-                    │ (5s timer)│ pressure  │ sync/fsync       │
-                    └─────┬─────┴─────┬─────┴────┬─────────────┘
-                          └───────────┴──────────┘
-                                      │
-                               wb_workfn()
-                                      │
-                        writeback_inodes_wb()
+```
+                ┌─────────────────────────────────────────┐
+                │            writeback triggers            │
+                ├───────────┬───────────┬──────────────────┤
+                │ periodic  │ mem       │ explicit         │
+                │ (5s timer)│ pressure  │ sync/fsync       │
+                └─────┬─────┴─────┬─────┴────┬─────────────┘
+                      └───────────┴──────────┘
+                                  │
+                           wb_workfn()
+                                  │
+                    writeback_inodes_wb()
+```
 
 ## The writeback path
 
 Once `wb_workfn` is running, the call chain proceeds down through the VFS and into the filesystem:
 
-    wb_workfn()
-      └── wb_do_writeback()
-            └── writeback_inodes_wb()          fs/fs-writeback.c
-                  └── writeback_sb_inodes()    per-superblock loop
-                        └── writeback_single_inode()
-                              └── do_writepages()     mm/page-writeback.c
-                                    └── a_ops->writepages()   filesystem op
-                                          └── (e.g.) ext4_writepages()
-                                                └── mpage_writepages() / iomap_writepages()
-                                                      └── submit_bio()
-                                                            └── block layer → driver → disk
+```
+wb_workfn()
+  └── wb_do_writeback()
+        └── writeback_inodes_wb()          fs/fs-writeback.c
+              └── writeback_sb_inodes()    per-superblock loop
+                    └── writeback_single_inode()
+                          └── do_writepages()     mm/page-writeback.c
+                                └── a_ops->writepages()   filesystem op
+                                      └── (e.g.) ext4_writepages()
+                                            └── mpage_writepages() / iomap_writepages()
+                                                  └── submit_bio()
+                                                        └── block layer → driver → disk
+```
 
 The key boundary is `a_ops->writepages` — the `address_space_operations` vector. Each filesystem implements its own, but they all eventually call down to `submit_bio()`.
 
-    /* mm/page-writeback.c */
-    int do_writepages(struct address_space *mapping, struct writeback_control *wbc)
-    {
-        int ret;
+```
+/* mm/page-writeback.c */
+int do_writepages(struct address_space *mapping, struct writeback_control *wbc)
+{
+    int ret;
 
-        if (mapping->a_ops->writepages)
-            ret = mapping->a_ops->writepages(mapping, wbc);
-        else
-            ret = generic_writepages(mapping, wbc);
+    if (mapping->a_ops->writepages)
+        ret = mapping->a_ops->writepages(mapping, wbc);
+    else
+        ret = generic_writepages(mapping, wbc);
 
-        return ret;
-    }
+    return ret;
+}
+```
 
 The `writeback_control` struct carries the parameters for the writeback pass: how many pages to write, whether to wait for I/O completion, and which range of the file to flush.
 
-    /* include/linux/writeback.h */
-    struct writeback_control {
-        long nr_to_write;           /* number of pages to write (decremented) */
-        long pages_skipped;         /* pages that were skipped */
-        loff_t range_start;         /* start of file range to write */
-        loff_t range_end;           /* end of file range */
-        enum writeback_sync_modes sync_mode; /* WB_SYNC_NONE or WB_SYNC_ALL */
-        unsigned for_kupdate:1;     /* periodic flusher writeback */
-        unsigned for_background:1;  /* background (soft limit) writeback */
-        unsigned tagged_writepages:1; /* tag-based writeback */
-    };
+```
+/* include/linux/writeback.h */
+struct writeback_control {
+    long nr_to_write;           /* number of pages to write (decremented) */
+    long pages_skipped;         /* pages that were skipped */
+    loff_t range_start;         /* start of file range to write */
+    loff_t range_end;           /* end of file range */
+    enum writeback_sync_modes sync_mode; /* WB_SYNC_NONE or WB_SYNC_ALL */
+    unsigned for_kupdate:1;     /* periodic flusher writeback */
+    unsigned for_background:1;  /* background (soft limit) writeback */
+    unsigned tagged_writepages:1; /* tag-based writeback */
+};
+```
 
 ## `fsync()` vs `fdatasync()` vs `sync()`
 
@@ -239,42 +261,46 @@ These three calls are often confused. They differ in scope and in what metadata 
 | `fsync(fd)`     | single file     | yes  | yes                               | no                                       |
 | `sync()`        | all filesystems | yes  | yes                               | yes (deferred, not guaranteed immediate) |
 
-    /* Ensure a newly written file is durable and findable after crash */
+```
+/* Ensure a newly written file is durable and findable after crash */
 
-    int fd = open("data.bin", O_WRONLY | O_CREAT, 0644);
-    write(fd, buf, len);
+int fd = open("data.bin", O_WRONLY | O_CREAT, 0644);
+write(fd, buf, len);
 
-    /* Step 1: flush file data and metadata to disk */
-    fsync(fd);
+/* Step 1: flush file data and metadata to disk */
+fsync(fd);
 
-    /* Step 2: flush the directory entry (so the filename survives a crash) */
-    int dir_fd = open(dirname(path), O_RDONLY);
-    fsync(dir_fd);    /* flushes the directory's data, making the entry durable */
-    close(dir_fd);
+/* Step 2: flush the directory entry (so the filename survives a crash) */
+int dir_fd = open(dirname(path), O_RDONLY);
+fsync(dir_fd);    /* flushes the directory's data, making the entry durable */
+close(dir_fd);
 
-    close(fd);
+close(fd);
+```
 
 `fdatasync()` skips all non-critical metadata (mtime, atime, ctime) and the associated journal commit for the inode — unless the file size changed, in which case the size update is still flushed because it is required for correct data reads. On ext4 this can save one full journal transaction per `fdatasync` when no size change occurred.
 
 The kernel path for `fsync()`:
 
-    /* fs/sync.c */
-    SYSCALL_DEFINE1(fsync, unsigned int, fd)
-    {
-        return do_fsync(fd, 0);  /* 0 = sync data + metadata */
-    }
+```
+/* fs/sync.c */
+SYSCALL_DEFINE1(fsync, unsigned int, fd)
+{
+    return do_fsync(fd, 0);  /* 0 = sync data + metadata */
+}
 
-    SYSCALL_DEFINE1(fdatasync, unsigned int, fd)
-    {
-        return do_fsync(fd, 1);  /* 1 = datasync (metadata only if needed) */
-    }
+SYSCALL_DEFINE1(fdatasync, unsigned int, fd)
+{
+    return do_fsync(fd, 1);  /* 1 = datasync (metadata only if needed) */
+}
 
-    static int do_fsync(unsigned int fd, int datasync)
-    {
-        struct fd f = fdget(fd);
-        ret = vfs_fsync(f.file, datasync);
-        /* vfs_fsync → file->f_op->fsync → filesystem fsync implementation */
-    }
+static int do_fsync(unsigned int fd, int datasync)
+{
+    struct fd f = fdget(fd);
+    ret = vfs_fsync(f.file, datasync);
+    /* vfs_fsync → file->f_op->fsync → filesystem fsync implementation */
+}
+```
 
 ## Write barriers and persistence
 
@@ -286,13 +312,15 @@ Opening a file with `O_SYNC` makes every `write()` behave like `write()` + `fsyn
 
 `O_DSYNC` is the per-write equivalent of `fdatasync()`: each `write()` flushes data (and size metadata if the file was extended), but not timestamps.
 
-    /* O_SYNC: every write is immediately durable */
-    int fd = open("journal.log", O_WRONLY | O_CREAT | O_SYNC, 0644);
-    write(fd, record, len);  /* does not return until on disk */
+```
+/* O_SYNC: every write is immediately durable */
+int fd = open("journal.log", O_WRONLY | O_CREAT | O_SYNC, 0644);
+write(fd, record, len);  /* does not return until on disk */
 
-    /* O_DSYNC: data durable, mtime may lag */
-    int fd = open("data.bin", O_WRONLY | O_CREAT | O_DSYNC, 0644);
-    write(fd, buf, len);  /* data durable; inode mtime may not be */
+/* O_DSYNC: data durable, mtime may lag */
+int fd = open("data.bin", O_WRONLY | O_CREAT | O_DSYNC, 0644);
+write(fd, buf, len);  /* data durable; inode mtime may not be */
+```
 
 These flags set `IOCB_SYNC` / `IOCB_DSYNC` on the in-kernel `kiocb`, which the filesystem checks after completing the write to decide whether to call `vfs_fsync_range()` inline.
 
@@ -307,50 +335,56 @@ The block layer translates write barrier requirements into storage commands:
 
 FUA (Force Unit Access) tells the drive to bypass its write cache for a specific write, avoiding the round-trip cost of a separate flush command. The block layer uses FUA for `O_DSYNC` writes on drives that support it:
 
-    # Check if a drive supports FUA:
-    cat /sys/block/sda/queue/fua       # 1 = supported
-    cat /sys/block/nvme0n1/queue/fua   # 1 = supported
+```
+# Check if a drive supports FUA:
+cat /sys/block/sda/queue/fua       # 1 = supported
+cat /sys/block/nvme0n1/queue/fua   # 1 = supported
 
-    # Check write cache status:
-    hdparm -W /dev/sda                 # 0 = disabled, 1 = enabled
+# Check write cache status:
+hdparm -W /dev/sda                 # 0 = disabled, 1 = enabled
+```
 
 ### Ordering guarantees summary
 
-    O_SYNC write:
-      write() → page cache → writeback → FLUSH CACHE → return
-                                              (or FUA on supported drives)
+```
+O_SYNC write:
+  write() → page cache → writeback → FLUSH CACHE → return
+                                          (or FUA on supported drives)
 
-    fsync():
-      write() → page cache → return
-      ...
-      fsync() → writeback of all dirty pages → FLUSH CACHE → return
+fsync():
+  write() → page cache → return
+  ...
+  fsync() → writeback of all dirty pages → FLUSH CACHE → return
 
-    fdatasync():
-      same as fsync() but skips all non-critical metadata (mtime, atime, ctime)
-      and the associated journal commit for the inode — unless the file size
-      changed, in which case the size update is still flushed because it is
-      required for correct data reads. On ext4 this can save one full journal
-      transaction per fdatasync when no size change occurred.
+fdatasync():
+  same as fsync() but skips all non-critical metadata (mtime, atime, ctime)
+  and the associated journal commit for the inode — unless the file size
+  changed, in which case the size update is still flushed because it is
+  required for correct data reads. On ext4 this can save one full journal
+  transaction per fdatasync when no size change occurred.
+```
 
 If a drive has a volatile write cache and write cache is enabled, data written without `O_SYNC`/`fsync()` can be lost on power failure even after `write()` returns — it may still be sitting in the drive's DRAM.
 
 ## Observing writeback
 
-    # Real-time dirty page stats:
-    watch -n1 'grep -E "Dirty|Writeback" /proc/meminfo'
+```
+# Real-time dirty page stats:
+watch -n1 'grep -E "Dirty|Writeback" /proc/meminfo'
 
-    # Per-BDI writeback statistics:
-    cat /sys/class/bdi/*/stats
+# Per-BDI writeback statistics:
+cat /sys/class/bdi/*/stats
 
-    # Trace writeback events with ftrace:
-    echo 1 > /sys/kernel/debug/tracing/events/writeback/enable
-    cat /sys/kernel/debug/tracing/trace_pipe
+# Trace writeback events with ftrace:
+echo 1 > /sys/kernel/debug/tracing/events/writeback/enable
+cat /sys/kernel/debug/tracing/trace_pipe
 
-    # vmstat: see writeback columns (bo = blocks out per second):
-    vmstat 1
+# vmstat: see writeback columns (bo = blocks out per second):
+vmstat 1
 
-    # iostat: see write throughput per device:
-    iostat -x 1
+# iostat: see write throughput per device:
+iostat -x 1
+```
 
 ## Further reading
 

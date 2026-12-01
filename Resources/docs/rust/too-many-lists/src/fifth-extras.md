@@ -7,7 +7,7 @@ take the chance to make sure we aren't missing something.
 
 But anyway, let's start copy-pasting code from the stack implementation:
 
-```rust ,ignore
+```rust
 // ...
 
 pub struct IntoIter<T>(List<T>);
@@ -23,7 +23,7 @@ pub struct IterMut<'a, T> {
 
 IntoIter looks fine, but `Iter` and `IterMut` are breaking our simple rule of never using safe pointers in our types anymore. Let's be safe and change those to use raw pointers:
 
-```rust ,ignore
+```rust
 pub struct IntoIter<T>(List<T>);
 
 pub struct Iter<'a, T> {
@@ -89,13 +89,13 @@ Ah so we're naming a lifetime in our type but not actually using it. We *could* 
 
 We're in an interesting situation where we actually don't need PhantomData. *I think*. I'm just going to claim that and trust that it's true, and if miri yells at us at the end I'll concede the point and we'll do the PhantomData thing.
 
-What we're actually going to do is put the references back in these Iterator types and be happy we get to use references in some places still. I think that's sound because there's still a kind of proper nesting when you use an iterator: you create the iterator, use safe references for a while, and then discard the iterator. 
+What we're actually going to do is put the references back in these Iterator types and be happy we get to use references in some places still. I think that's sound because there's still a kind of proper nesting when you use an iterator: you create the iterator, use safe references for a while, and then discard the iterator.
 
 Only once the iterator is gone can you access the list and call things like `push` and `pop` which need to mess with the tail pointer and Boxes. Now, during the iteration we *are* going to be dereferencing a bunch of raw pointers, so there is a kind of mixing there, but we should be able to think of those references as reborrows of the unsafe pointers.
 
 *I'm* not even 100% convinced but I just wanna give it a try and see!
 
-```rust ,ignore
+```rust
 pub struct IntoIter<T>(List<T>);
 
 pub struct Iter<'a, T> {
@@ -135,7 +135,7 @@ Those methods come with a lot of warnings, but the most interesting is this:
 
 Hey look it's the thing we talked about for 25 pages! I have already asserted we're *definitely* going to be fine to use references here, so aliasing solved! The other evil part is the signature:
 
-```rust ,ignore
+```rust
 pub unsafe fn as_mut<'a>(self) -> Option<&'a mut T>
 ```
 
@@ -143,7 +143,7 @@ Do you see how that lifetime isn't attached to the input at all, because `self` 
 
 Boy I'm nervous about this but we're gonna keep pushing through! Let's steal some iterator impls from the stack:
 
-```rust ,ignore
+```rust
 impl<T> Iterator for IntoIter<T> {
     type Item = T;
     fn next(&mut self) -> Option<Self::Item> {
@@ -234,7 +234,7 @@ YEAH WELL SOMETIMES THE LESSON IS THAT I'M RIGHT AND EVERYONE SHOULD LISTEN TO M
 
 Anyway here's `peek` and `peek_mut`.
 
-```rust ,ignore
+```rust
 pub fn peek(&self) -> Option<&T> {
     unsafe {
         self.head.as_ref()
@@ -274,7 +274,7 @@ error[E0308]: mismatched types
 
 FINE.
 
-```rust ,ignore
+```rust
 pub fn peek(&self) -> Option<&T> {
     unsafe {
         self.head.as_ref().map(|node| &node.elem)
@@ -290,7 +290,7 @@ pub fn peek_mut(&mut self) -> Option<&mut T> {
 
 I guess I am going to *continue* to make mistakes, so we're going to be extra careful and add a new test I'm going to call "miri food": something that just messes around and mixes up our APIs a bunch to help miri catch our mistakes.
 
-```rust ,ignore
+```rust
 #[test]
 fn miri_food() {
     let mut list = List::new();
@@ -329,7 +329,6 @@ fn miri_food() {
     // Drop it on the ground and let the dtor exercise itself
 }
 ```
-
 
 ```text
 cargo test

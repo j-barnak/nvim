@@ -4,7 +4,7 @@ Notice in the previous example that our immediate reaction to calling
 `parse` is to `map` the error from a library error into a boxed
 error:
 
-```rust,ignore
+```rust
 .and_then(|s| s.parse::<i32>())
     .map_err(|e| e.into())
 ```
@@ -22,7 +22,7 @@ convertible to the return type, it will convert automatically.
 Here, we rewrite the previous example using `?`. As a result, the
 `map_err` will go away when `From::from` is implemented for our error type:
 
-```rust,editable
+```rust
 use std::error;
 use std::fmt;
 
@@ -71,7 +71,7 @@ is very similar to replacing the `unwrap` calls with `?` except that the
 return types are `Result`. As a result, they must be destructured at the
 top level.
 
-### See also:
+## See also:
 
 [`From::from`][from] and [`?`][q_mark]
 

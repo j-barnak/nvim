@@ -5,12 +5,12 @@ generic traits for converting between types. Unlike `From`/`Into`, the
 `TryFrom`/`TryInto` traits are used for fallible conversions, and as such,
 return [`Result`]s.
 
-[from-into]: from_into.html
+[from-into]: from_into.md
 [`TryFrom`]: https://doc.rust-lang.org/std/convert/trait.TryFrom.html
 [`TryInto`]: https://doc.rust-lang.org/std/convert/trait.TryInto.html
 [`Result`]: https://doc.rust-lang.org/std/result/enum.Result.html
 
-```rust,editable
+```rust
 use std::convert::TryFrom;
 use std::convert::TryInto;
 

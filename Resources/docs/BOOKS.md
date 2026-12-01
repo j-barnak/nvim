@@ -13,14 +13,14 @@ Two kinds of book:
   (`title<TAB>url` rows) whose pages are `Resources/docs/.webcache/<sha256(url)>.txt`,
   shared between books.
 
-## Chapter books (epub / pdf / markdown repo) — 12
+## Chapter books (epub / pdf / markdown repo) — 14
 
 ### Rust (`books-rust`)
 
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
-| 1 | Rust by Example | mdbook | `rust/rust-by-example` | 198 | keep |
-| 2 | Learn Rust With Entirely Too Many Linked Lists | mdbook | `rust/too-many-lists` | 59 | keep |
+| 1 | Rust by Example | mdbook | `rust/rust-by-example` | 197 | keep |
+| 2 | Learn Rust With Entirely Too Many Linked Lists | mdbook | `rust/too-many-lists` | 58 | keep |
 
 ### Operating Systems (`books-os`)
 
@@ -51,23 +51,25 @@ Two kinds of book:
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
 | 7 | Linux Insides (0xAX) | md | `linux-insides` | 79 | keep |
+| 8 | Linux Device Drivers, 3rd Edition (LDD3) | pdf | `ldd3` | 22 | keep — Linux Device Drivers 3rd ed., CC BY-SA; added 2026-11-30 (kernel task simulation) |
 
 ### Security (`books-security`)
 
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
-| 8 | Linternals + Kernel Exploitation (sam4k) | md | `linternals-sam4k` | 12 | keep |
-| 9 | Nightmare: Binary Exploitation Course | md | `nightmare-binary-exploitation` | 136 | keep |
-| 10 | Heap Exploitation (Dhaval Kapil) | md | `heap-exploitation-dhaval-kapil` | 22 | keep |
-| 11 | ir0nstone: Binary Exploitation Notes | md | `ir0nstone-binary-exploitation` | 121 | keep |
+| 9 | Linternals + Kernel Exploitation (sam4k) | md | `linternals-sam4k` | 12 | keep |
+| 10 | Nightmare: Binary Exploitation Course | md | `nightmare-binary-exploitation` | 136 | keep |
+| 11 | Heap Exploitation (Dhaval Kapil) | md | `heap-exploitation-dhaval-kapil` | 22 | keep |
+| 12 | ir0nstone: Binary Exploitation Notes | md | `ir0nstone-binary-exploitation` | 121 | keep |
+| 13 | Tame The QEMU (SSTIC 2024, Cauquil) | pdf | `tame-the-qemu-sstic-2024` | 15 | keep — Tame the (q)emu (Cauquil, SSTIC 2024): adding a custom board/MCU to QEMU and debugging its firmware with gdb; the only end-to-end QOM board walkthrough in the library; added 2026-11-30 |
 
 ### Version Control (`books-vcs`)
 
 | # | Title | Fmt | Slug | Chapters | Keep? |
 |---|---|---|---|---|---|
-| 12 | Build Your Own Git (CodeCrafters) | md | `build-your-own-git` | 8 | keep — CodeCrafters course |
+| 14 | Build Your Own Git (CodeCrafters) | md | `build-your-own-git` | 8 | keep — CodeCrafters course |
 
-## Frozen web books (`WEB_BOOKS`) — 65
+## Frozen web books (`WEB_BOOKS`) — 66
 
 | # | Title | Key | Entries | Source | Keep? |
 |---|---|---|---|---|---|
@@ -86,56 +88,57 @@ Two kinds of book:
 | 13 | LearnOpenGL | `learnopengl` | 72 | learnopengl.com | keep |
 | 14 | Hypervisor Development (revers.engineering) | `revers-hypervisor` | 8 | revers.engineering | keep |
 | 15 | ELF (Series) | `elf-series` | 6 | intezer.com, lwn.net, nathanotterness.com | keep |
-| 16 | glibc malloc | `glibc-malloc` | 3 | azeria-labs.com, sploitfun.wordpress.com | keep |
-| 17 | JavaScript Exploitation | `javascript-exploitation` | 12 | jhalon.github.io, madstacks.dev, phrack.org | keep |
-| 18 | Bootloader (Articles) | `bootloader-articles` | 9 | 0xc0ffee.netlify.app, en.wikibooks.org, interrupt.memfault.com … | keep |
-| 19 | Binary Exploitation Dojo | `binary-exploitation-dojo` | 49 | 0x434b.dev, 4xura.com, axcheron.github.io … | keep |
-| 20 | Learn Makefiles | `makefile-tutorial` | 19 | makefiletutorial.com | keep |
-| 21 | Advanced Bash-Scripting Guide | `abs` | 140 | tldp.org | keep |
-| 22 | Professional C++ (studyplan.dev) | `studyplan-pro-cpp` | 128 | studyplan.dev | keep |
-| 23 | Data Structures & Algorithms (studyplan.dev) | `studyplan-dsa` | 69 | studyplan.dev | keep |
-| 24 | Software Foundations: Logic Foundations | `software-foundations-lf` | 21 | softwarefoundations.cis.upenn.edu | keep |
-| 25 | Linux Kernel Module Programming Guide | `lkmpg` | 1 | sysprog21.github.io | keep |
-| 26 | High Performance Browser Networking (Grigorik) | `hpbn` | 18 | hpbn.co | keep |
-| 27 | Cryptopals Crypto Challenges | `cryptopals` | 57 | cryptopals.com | keep |
-| 28 | LazyFoo SDL3 Tutorials | `lazyfoo-sdl3` | 21 | lazyfoo.net | keep |
-| 29 | QEMU Internals (Airbus Seclab) | `qemu-internals` | 15 | airbus-seclab.github.io | keep |
-| 30 | JIT (Series) | `jit-series` | 4 | eli.thegreenplace.net, nullprogram.com | keep |
-| 31 | EmuDev (Emulator Development reading list) | `emudev` | 43 | alexaltea.github.io, andrewkelley.me, bheisler.github.io … | keep |
-| 32 | The C10K Problem (Kegel) | `c10k` | 1 | kegel.com | keep |
-| 33 | BashGuide + Bash FAQ (Greg's Wiki) | `bashguide` | 13 | mywiki.wooledge.org | keep |
-| 34 | The Fuzzing Book (fuzzingbook.org) | `fuzzingbook` | 30 | fuzzingbook.org | keep |
-| 35 | Fuzzing Made Easy (SRLabs) | `fuzzing-made-easy` | 7 | srlabs.de | keep |
-| 36 | Fuzzing BitDefender's AntiVirus Engine (stackbits) | `fuzzing-bitdefender` | 2 | stackbits.eu | keep |
-| 37 | AFL++ Under The Hood (ritsec + core.gen.tr) | `afl-under-the-hood` | 17 | blog.ritsec.club, core.gen.tr | keep |
-| 38 | Syzkaller Articles (Collabora, xairy, LWN, ...) | `syzkaller-articles` | 9 | collabora.com, lwn.net, slavamoskvin.com … | keep |
-| 39 | Namespaces in operation (LWN, Kerrisk) | `namespaces-lwn` | 9 | lwn.net | keep |
-| 40 | Control groups (LWN, Neil Brown) | `cgroups-lwn` | 7 | lwn.net | keep |
-| 41 | LWN Kernel Index (categorized reference) | `lwn-index` | 5988 | lwn.net | keep |
-| 42 | The Modern JavaScript Tutorial (javascript.info) | `javascript-info` | 175 | javascript.info | keep |
-| 43 | Testing Handbook (Trail of Bits, appsec.guide) | `testing-handbook` | 70 | appsec.guide | keep |
-| 44 | LibAFL (Articles) | `fuzzing-101-libafl` | 12 | aflplus.plus, andreafioraldi.github.io, atredis.com … | keep |
-| 45 | AFL++ Articles | `aflpp-articles` | 20 | aflplus.plus, airbus-seclab.github.io, appsec.guide … | keep |
-| 46 | What The Fuzz (wtf) Articles | `wtf-articles` | 5 | blog.ret2.io, blog.thalium.re, doar-e.github.io … | keep |
-| 47 | Coding for SSDs (codecapsule) | `coding-for-ssds` | 6 | codecapsule.com | keep |
-| 48 | Ptrace Injection (Articles) | `ptrace-injection` | 2 | akamai.com, blog.xpnsec.com | keep |
-| 49 | PCIe (Articles) | `pcie-articles` | 3 | ctf.re, en.wikipedia.org | keep |
-| 50 | Perf Wiki | `perf-wiki` | 13 | perfwiki.github.io | keep |
-| 51 | Intel PT (Articles) | `intel-pt-articles` | 2 | carteryagemann.com, jauu.net | keep |
-| 52 | Perf Ninja (Articles) | `perf-ninja` | 58 | easyperf.net | keep |
-| 53 | Game Networking (Articles) | `game-networking` | 6 | gabrielgambetta.com, keithjohnston.wordpress.com, web.archive.org | keep |
-| 54 | Android by 8K Sec (Series) | `android-8ksec` | 5 | 8ksec.io | keep |
-| 55 | Memory Integrity Enforcement (Series) | `mie-8ksec` | 2 | 8ksec.io | keep |
-| 56 | Advanced Frida (Series by 8ksec) | `advanced-frida-8ksec` | 10 | 8ksec.io | keep |
-| 57 | ARM64 Reversing and Exploitation (8KSec) | `arm64-exploitation-8ksec` | 10 | 8ksec.io | keep |
-| 58 | Page Cache (Series) | `page-cache` | 10 | biriukov.dev | keep |
-| 59 | Write Your Own Allocators | `write-your-own-allocators` | 9 | danluu.com, dgtlgrove.com, gingerbill.org … | keep |
-| 60 | Exploit Development (Connor McGarr) | `exploit-dev-mcgarr` | 16 | connormcgarr.github.io | keep |
-| 61 | Linux Kernel Security (Index) | `linux-kernel-security` | 1083 | 0x434b.dev, 0xkol.github.io, 0xnull007.github.io … | keep |
-| 62 | Unicorn Engine (Articles & Tutorial) | `unicorn-articles` | 4 | blog.quarkslab.com, reverse.put.as, sect.iij.ad.jp … | keep |
-| 63 | Decompilation (decompilation.wiki + papers) | `decompilation-wiki` | 73 | academic.oup.com, arxiv.org, cs.cornell.edu … | keep |
-| 64 | Writing an OS in Rust (Phil Opp) | `writing-an-os-in-rust` | 12 | os.phil-opp.com | keep |
-| 65 | Algorithms for Modern Hardware (Algorithmica) | `algorithmica-hpc` | 82 | en.algorithmica.org | keep |
+| 16 | glibc malloc (articles, Safe-Linking, glibc NEWS) | `glibc-malloc` | 5 | azeria-labs.com, raw.githubusercontent.com, research.checkpoint.com … | keep |
+| 17 | how2heap (heap exploitation techniques) | `how2heap` | 39 | github.com, raw.githubusercontent.com |  |
+| 18 | JavaScript Exploitation | `javascript-exploitation` | 12 | jhalon.github.io, madstacks.dev, phrack.org | keep |
+| 19 | Bootloader (Articles) | `bootloader-articles` | 9 | 0xc0ffee.netlify.app, en.wikibooks.org, interrupt.memfault.com … | keep |
+| 20 | Binary Exploitation Dojo | `binary-exploitation-dojo` | 49 | 0x434b.dev, 4xura.com, axcheron.github.io … | keep |
+| 21 | Learn Makefiles | `makefile-tutorial` | 19 | makefiletutorial.com | keep |
+| 22 | Advanced Bash-Scripting Guide | `abs` | 140 | tldp.org | keep |
+| 23 | Professional C++ (studyplan.dev) | `studyplan-pro-cpp` | 128 | studyplan.dev | keep |
+| 24 | Data Structures & Algorithms (studyplan.dev) | `studyplan-dsa` | 69 | studyplan.dev | keep |
+| 25 | Software Foundations: Logic Foundations | `software-foundations-lf` | 21 | softwarefoundations.cis.upenn.edu | keep |
+| 26 | Linux Kernel Module Programming Guide | `lkmpg` | 34 | sysprog21.github.io | keep |
+| 27 | High Performance Browser Networking (Grigorik) | `hpbn` | 18 | hpbn.co | keep |
+| 28 | Cryptopals Crypto Challenges | `cryptopals` | 57 | cryptopals.com | keep |
+| 29 | LazyFoo SDL3 Tutorials | `lazyfoo-sdl3` | 21 | lazyfoo.net | keep |
+| 30 | QEMU Internals (Airbus Seclab) | `qemu-internals` | 15 | airbus-seclab.github.io | keep |
+| 31 | JIT (Series) | `jit-series` | 4 | eli.thegreenplace.net, nullprogram.com | keep |
+| 32 | EmuDev (Emulator Development reading list) | `emudev` | 43 | alexaltea.github.io, andrewkelley.me, bheisler.github.io … | keep |
+| 33 | The C10K Problem (Kegel) | `c10k` | 1 | kegel.com | keep |
+| 34 | BashGuide + Bash FAQ (Greg's Wiki) | `bashguide` | 13 | mywiki.wooledge.org | keep |
+| 35 | The Fuzzing Book (fuzzingbook.org) | `fuzzingbook` | 30 | fuzzingbook.org | keep |
+| 36 | Fuzzing Made Easy (SRLabs) | `fuzzing-made-easy` | 7 | srlabs.de | keep |
+| 37 | Fuzzing BitDefender's AntiVirus Engine (stackbits) | `fuzzing-bitdefender` | 2 | stackbits.eu | keep |
+| 38 | AFL++ Under The Hood (ritsec + core.gen.tr) | `afl-under-the-hood` | 17 | blog.ritsec.club, core.gen.tr | keep |
+| 39 | Syzkaller Articles (Collabora, xairy, LWN, ...) | `syzkaller-articles` | 9 | collabora.com, lwn.net, slavamoskvin.com … | keep |
+| 40 | Namespaces in operation (LWN, Kerrisk) | `namespaces-lwn` | 9 | lwn.net | keep |
+| 41 | Control groups (LWN, Neil Brown) | `cgroups-lwn` | 7 | lwn.net | keep |
+| 42 | LWN Kernel Index (categorized reference) | `lwn-index` | 5988 | lwn.net | keep |
+| 43 | The Modern JavaScript Tutorial (javascript.info) | `javascript-info` | 175 | javascript.info | keep |
+| 44 | Testing Handbook (Trail of Bits, appsec.guide) | `testing-handbook` | 70 | appsec.guide | keep |
+| 45 | LibAFL (Articles) | `fuzzing-101-libafl` | 12 | aflplus.plus, andreafioraldi.github.io, atredis.com … | keep |
+| 46 | AFL++ Articles | `aflpp-articles` | 20 | aflplus.plus, airbus-seclab.github.io, appsec.guide … | keep |
+| 47 | What The Fuzz (wtf) Articles | `wtf-articles` | 5 | blog.ret2.io, blog.thalium.re, doar-e.github.io … | keep |
+| 48 | Coding for SSDs (codecapsule) | `coding-for-ssds` | 6 | codecapsule.com | keep |
+| 49 | Ptrace Injection (Articles) | `ptrace-injection` | 2 | akamai.com, blog.xpnsec.com | keep |
+| 50 | PCIe (Articles) | `pcie-articles` | 3 | ctf.re, en.wikipedia.org | keep |
+| 51 | Perf Wiki | `perf-wiki` | 13 | perfwiki.github.io | keep |
+| 52 | Intel PT (Articles) | `intel-pt-articles` | 2 | carteryagemann.com, jauu.net | keep |
+| 53 | Perf Ninja (Articles) | `perf-ninja` | 58 | easyperf.net | keep |
+| 54 | Game Networking (Articles) | `game-networking` | 6 | gabrielgambetta.com, keithjohnston.wordpress.com, web.archive.org | keep |
+| 55 | Android by 8K Sec (Series) | `android-8ksec` | 5 | 8ksec.io | keep |
+| 56 | Memory Integrity Enforcement (Series) | `mie-8ksec` | 2 | 8ksec.io | keep |
+| 57 | Advanced Frida (Series by 8ksec) | `advanced-frida-8ksec` | 10 | 8ksec.io | keep |
+| 58 | ARM64 Reversing and Exploitation (8KSec) | `arm64-exploitation-8ksec` | 10 | 8ksec.io | keep |
+| 59 | Page Cache (Series) | `page-cache` | 10 | biriukov.dev | keep |
+| 60 | Write Your Own Allocators | `write-your-own-allocators` | 9 | danluu.com, dgtlgrove.com, gingerbill.org … | keep |
+| 61 | Exploit Development (Connor McGarr) | `exploit-dev-mcgarr` | 16 | connormcgarr.github.io | keep |
+| 62 | Linux Kernel Security (Index) | `linux-kernel-security` | 1083 | 0x434b.dev, 0xkol.github.io, 0xnull007.github.io … | keep |
+| 63 | Unicorn Engine (Articles & Tutorial) | `unicorn-articles` | 4 | blog.quarkslab.com, reverse.put.as, sect.iij.ad.jp … | keep |
+| 64 | Decompilation (decompilation.wiki + papers) | `decompilation-wiki` | 73 | academic.oup.com, arxiv.org, cs.cornell.edu … | keep |
+| 65 | Writing an OS in Rust (Phil Opp) | `writing-an-os-in-rust` | 12 | os.phil-opp.com | keep |
+| 66 | Algorithms for Modern Hardware (Algorithmica) | `algorithmica-hpc` | 81 | en.algorithmica.org | keep |
 
 ## Removed from Books — 184
 

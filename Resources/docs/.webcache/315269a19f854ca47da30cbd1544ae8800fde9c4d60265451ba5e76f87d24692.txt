@@ -1,0 +1,438 @@
+### 13 Synchronization
+
+If processes running on different CPUs or in different threads try to access the same memory, then it is possible that strange things can happen or your system can lock up. To avoid this, various types of mutual exclusion kernel functions are available. These indicate if a section of code is "locked" or "unlocked" so that simultaneous attempts to run it can not happen.
+
+#### 13.1 Mutex
+
+You can use kernel mutexes (mutual exclusions) in much the same manner that you might deploy them in userland. This may be all that is needed to avoid collisions in most cases.
+
+Mutexes in the Linux kernel enforce strict ownership: only the task that successfully acquired the mutex can release (or unlock) it. Attempting to release a mutex held by another task or releasing an unheld mutex multiple times by the same task typically leads to errors or undefined behavior. If a task tries to lock a mutex it already holds, it may be blocked or sleep, where the task waits for itself to release the lock.
+
+Before use, a mutex must be initialized through specific APIs (such as `mutex_init` or by using the `DEFINE_MUTEX` macro for compile-time initialization). And it is prohibited to directly modify the internal structure of a mutex using a memory manipulation function like `memset`.
+
+```
+/*
+ * example_mutex.c
+ */
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/printk.h>
+
+static DEFINE_MUTEX(mymutex);
+
+static int __init example_mutex_init(void)
+{
+    int ret;
+
+    pr_info("example_mutex init\n");
+
+    ret = mutex_trylock(&mymutex);
+    if (ret != 0) {
+        pr_info("mutex is locked\n");
+
+        if (mutex_is_locked(&mymutex) == 0)
+            pr_info("The mutex failed to lock!\n");
+
+        mutex_unlock(&mymutex);
+        pr_info("mutex is unlocked\n");
+    } else
+        pr_info("Failed to lock\n");
+
+    return 0;
+}
+
+static void __exit example_mutex_exit(void)
+{
+    pr_info("example_mutex exit\n");
+}
+
+module_init(example_mutex_init);
+module_exit(example_mutex_exit);
+
+MODULE_DESCRIPTION("Mutex example");
+MODULE_LICENSE("GPL");
+```
+
+The various suffixes appended to mutex functions in the Linux kernel primarily dictate how a task waiting to acquire a lock will behave, particularly concerning its interruptibility.
+
+When a task calls `mutex_lock()`, and if the mutex is currently unavailable, the task enters a sleep state until it can successfully obtain the lock. During this period, the task cannot be interrupted. In contrast, functions with the `_interruptible` suffix, such as `mutex_lock_interruptible()`, behave similarly to `mutex_lock()` but allow the waiting process to be interrupted by signals. If a task receives a signal (like a termination signal) while waiting for the lock, it will exit the waiting state and return an error code (`-EINTR`). This is useful for applications that need to handle external events even while waiting for a lock.
+
+Beyond these fundamental locking behaviors, other mutex functions offer specialized capabilities. Functions like `mutex_lock_nested` and `mutex_lock_interruptible_nested()` incorporate the `__nested()` functionality, providing support for nested locking. This prior locking mechanism aids in managing lock acquisition and preventing deadlocks, often employing a subclass parameter for more precise deadlock detection. The latter variant combines nested locking with the ability for the waiting process to be interrupted by signals. Another function is `mutex_trylock()`, which attempts to acquire the mutex without blocking. It returns 1 if the lock is successfully acquired and 0 if the mutex is already held by another task.
+
+Despite the fact that `mutex_trylock` does not sleep, it is still generally not safe for use in interrupt context because its implementation isn’t atomic. If an interrupt occurs between checking the lock’s availability and its acquisition, this can lead to race conditions and potential data corruption.
+
+#### 13.2 Spinlocks
+
+As the name suggests, spinlocks lock up the CPU that the code is running on, taking 100% of its resources. Because of this you should only use the spinlock mechanism around code which is likely to take no more than a few milliseconds to run and so will not noticeably slow anything down from the user’s point of view.
+
+The example here is `"irq safe"` in that if interrupts happen during the lock then they will not be forgotten and will activate when the unlock happens, using the `flags` variable to retain their state.
+
+```
+/*
+ * example_spinlock.c
+ */
+#include <linux/init.h>
+#include <linux/module.h>
+#include <linux/printk.h>
+#include <linux/spinlock.h>
+
+static DEFINE_SPINLOCK(sl_static);
+static spinlock_t sl_dynamic;
+
+static void example_spinlock_static(void)
+{
+    unsigned long flags;
+
+    spin_lock_irqsave(&sl_static, flags);
+    pr_info("Locked static spinlock\n");
+
+    /* Do something or other safely. Because this uses 100% CPU time, this
+     * code should take no more than a few milliseconds to run.
+     */
+
+    spin_unlock_irqrestore(&sl_static, flags);
+    pr_info("Unlocked static spinlock\n");
+}
+
+static void example_spinlock_dynamic(void)
+{
+    unsigned long flags;
+
+    spin_lock_init(&sl_dynamic);
+    spin_lock_irqsave(&sl_dynamic, flags);
+    pr_info("Locked dynamic spinlock\n");
+
+    /* Do something or other safely. Because this uses 100% CPU time, this
+     * code should take no more than a few milliseconds to run.
+     */
+
+    spin_unlock_irqrestore(&sl_dynamic, flags);
+    pr_info("Unlocked dynamic spinlock\n");
+}
+
+static int __init example_spinlock_init(void)
+{
+    pr_info("example spinlock started\n");
+
+    example_spinlock_static();
+    example_spinlock_dynamic();
+
+    return 0;
+}
+
+static void __exit example_spinlock_exit(void)
+{
+    pr_info("example spinlock exit\n");
+}
+
+module_init(example_spinlock_init);
+module_exit(example_spinlock_exit);
+
+MODULE_DESCRIPTION("Spinlock example");
+MODULE_LICENSE("GPL");
+```
+
+Taking 100% of a CPU’s resources comes with greater responsibility. Situations where the kernel code monopolizes a CPU are called atomic contexts. Holding a spinlock is one of those situations. Sleeping in atomic contexts may leave the system hanging, as the occupied CPU devotes 100% of its resources doing nothing but sleeping. In some worse cases the system may crash. Thus, sleeping in atomic contexts is considered a bug in the kernel. They are sometimes called “sleep-in-atomic-context” in some materials.
+
+Note that sleeping here is not limited to calling the sleep functions explicitly. If subsequent function calls eventually invoke a function that sleeps, it is also considered sleeping. Thus, it is important to pay attention to functions being used in atomic context. There’s no documentation recording all such functions, but code comments may help. Sometimes you may find comments in kernel source code stating that a function “may sleep”, “might sleep”, or more explicitly “the caller should not hold a spinlock”. Those comments are hints that a function may implicitly sleep and must not be called in atomic contexts.
+
+Now, let’s differentiate between a few types of spinlock functions in the Linux kernel: `spin_lock()`, `spin_lock_irq()`, `spin_lock_irqsave()`, and `spin_lock_bh()`.
+
+`spin_lock()` does not allow the CPU to sleep while waiting for the lock, which makes it suitable for most use cases where the critical section is short. However, this is problematic for real-time Linux because spinlocks in this configuration behave as sleeping locks. This can prevent other tasks from running and cause the system to become unresponsive. To address this in real-time Linux environments, a `raw_spin_lock()` is used, which behaves similarly to a `spin_lock()` but without causing the system to sleep.
+
+On non-`PREEMPT_RT` kernels, `spin_lock_irq()` disables local hard interrupts before acquiring the lock, and `spin_unlock_irq()` unconditionally re-enables them when the lock is released. Because this pair does not save the previous interrupt state, use it only when you know hard interrupts are enabled on entry and it is correct to re-enable them on exit. In contrast, `spin_lock_irqsave()` disables local hard interrupts and stores the previous state in an opaque `unsigned long flags` variable. The matching `spin_unlock_irqrestore()` restores that saved state, so it is safe regardless of whether hard interrupts were enabled or disabled before entering the critical section. This makes `spin_lock_irqsave()` the preferred interface when a function may be called from both process context and hardirq context, or from any path where the caller’s interrupt state is unknown. On `PREEMPT_RT` kernels, `spinlock_t` becomes an RT-mutex-based sleeping lock, so the `_irq` and `_irqsave` suffixes do not actually disable hardware interrupts. If you genuinely need hard interrupts disabled, use the `raw_spin_lock_irqsave()` family (see `raw_spin_lock()` above), but note that raw spinlocks really spin, disable preemption, and must not be held across any potentially sleeping operation.
+
+Next, `spin_lock_bh()` disables softirqs (software interrupts) but allows hardware interrupts to continue. Unlike `spin_lock_irq()` and `spin_lock_irqsave()`, which disable both hardware and software interrupts, `spin_lock_bh()` is useful when hardware interrupts need to remain active.
+
+A common deadlock scenario illustrates why the right variant matters. Suppose process-context code acquires a spinlock with plain `spin_lock()`, then a hardware interrupt fires on the same CPU. The interrupt handler tries to acquire the same lock and spins forever, because the CPU that holds the lock is the same CPU that needs to release it, but it is stuck in the interrupt handler. The solution: use `spin_lock_irqsave()` in the process-context path so that local interrupts are disabled while the lock is held. A hardirq top-half handler can normally use plain `spin_lock()` for that lock because local interrupts are already disabled on entry. Threaded IRQ handlers (registered with `request_threaded_irq()`) run in process context and follow process-context locking rules instead. The quick reference:
+
+| Data shared between …       | Recommended primitive              |
+|-----------------------------|------------------------------------|
+| Process context only        | `spin_lock()` / `mutex_lock()`     |
+| Process and softirq/tasklet | `spin_lock_bh()`                   |
+| Process and hardirq         | `spin_lock_irqsave()`              |
+| Hardirq and softirq         | `spin_lock_irqsave()` (in softirq) |
+
+For more information about spinlock usage and lock types, see the following resources:
+
+- [Lesson 1: Spin locks](https://www.kernel.org/doc/Documentation/locking/spinlocks.txt)
+- [Lock types and their rules](https://docs.kernel.org/locking/locktypes.html)
+
+#### 13.3 Read and write locks
+
+Read and write locks are specialised kinds of spinlocks so that you can exclusively read from something or write to something. Like the earlier spinlocks example, the one below shows an "irq safe" situation in which if other functions were triggered from irqs which might also read and write to whatever you are concerned with then they would not disrupt the logic. As before it is a good idea to keep anything done within the lock as short as possible so that it does not hang up the system and cause users to start revolting against the tyranny of your module.
+
+```
+/*
+ * example_rwlock.c
+ */
+#include <linux/module.h>
+#include <linux/printk.h>
+#include <linux/rwlock.h>
+
+static DEFINE_RWLOCK(myrwlock);
+
+static void example_read_lock(void)
+{
+    unsigned long flags;
+
+    read_lock_irqsave(&myrwlock, flags);
+    pr_info("Read Locked\n");
+
+    /* Read from something */
+
+    read_unlock_irqrestore(&myrwlock, flags);
+    pr_info("Read Unlocked\n");
+}
+
+static void example_write_lock(void)
+{
+    unsigned long flags;
+
+    write_lock_irqsave(&myrwlock, flags);
+    pr_info("Write Locked\n");
+
+    /* Write to something */
+
+    write_unlock_irqrestore(&myrwlock, flags);
+    pr_info("Write Unlocked\n");
+}
+
+static int __init example_rwlock_init(void)
+{
+    pr_info("example_rwlock started\n");
+
+    example_read_lock();
+    example_write_lock();
+
+    return 0;
+}
+
+static void __exit example_rwlock_exit(void)
+{
+    pr_info("example_rwlock exit\n");
+}
+
+module_init(example_rwlock_init);
+module_exit(example_rwlock_exit);
+
+MODULE_DESCRIPTION("Read/Write locks example");
+MODULE_LICENSE("GPL");
+```
+
+Of course, if you know for sure that there are no functions triggered by irqs which could possibly interfere with your logic then you can use the simpler `read_lock(&myrwlock)` and `read_unlock(&myrwlock)` or the corresponding write functions.
+
+#### 13.4 Atomic operations
+
+If you are doing simple arithmetic: adding, subtracting or bitwise operations, then there is another way in the multi-CPU and multi-hyperthreaded world to stop other parts of the system from messing with your mojo. By using atomic operations you can be confident that your addition, subtraction or bit flip did actually happen and was not overwritten by some other shenanigans. An example is shown below.
+
+```
+/*
+ * example_atomic.c
+ */
+#include <linux/atomic.h>
+#include <linux/bitops.h>
+#include <linux/module.h>
+#include <linux/printk.h>
+
+#define BYTE_TO_BINARY_PATTERN "%c%c%c%c%c%c%c%c"
+#define BYTE_TO_BINARY(byte)                                                   \
+    ((byte & 0x80) ? 1 : 0), ((byte & 0x40) ? 1 : 0),                  \
+        ((byte & 0x20) ? 1 : 0), ((byte & 0x10) ? 1 : 0),              \
+        ((byte & 0x08) ? 1 : 0), ((byte & 0x04) ? 1 : 0),              \
+        ((byte & 0x02) ? 1 : 0), ((byte & 0x01) ? 1 : 0)
+
+static void atomic_add_subtract(void)
+{
+    atomic_t debbie;
+    atomic_t chris = ATOMIC_INIT(50);
+
+    atomic_set(&debbie, 45);
+
+    /* subtract one */
+    atomic_dec(&debbie);
+
+    atomic_add(7, &debbie);
+
+    /* add one */
+    atomic_inc(&debbie);
+
+    pr_info("chris: %d, debbie: %d\n", atomic_read(&chris),
+            atomic_read(&debbie));
+}
+
+static void atomic_bitwise(void)
+{
+    unsigned long word = 0;
+
+    pr_info("Bits 0: " BYTE_TO_BINARY_PATTERN, BYTE_TO_BINARY(word));
+    set_bit(3, &word);
+    set_bit(5, &word);
+    pr_info("Bits 1: " BYTE_TO_BINARY_PATTERN, BYTE_TO_BINARY(word));
+    clear_bit(5, &word);
+    pr_info("Bits 2: " BYTE_TO_BINARY_PATTERN, BYTE_TO_BINARY(word));
+    change_bit(3, &word);
+
+    pr_info("Bits 3: " BYTE_TO_BINARY_PATTERN, BYTE_TO_BINARY(word));
+    if (test_and_set_bit(3, &word))
+        pr_info("wrong\n");
+    pr_info("Bits 4: " BYTE_TO_BINARY_PATTERN, BYTE_TO_BINARY(word));
+
+    word = 255;
+    pr_info("Bits 5: " BYTE_TO_BINARY_PATTERN "\n", BYTE_TO_BINARY(word));
+}
+
+static int __init example_atomic_init(void)
+{
+    pr_info("example_atomic started\n");
+
+    atomic_add_subtract();
+    atomic_bitwise();
+
+    return 0;
+}
+
+static void __exit example_atomic_exit(void)
+{
+    pr_info("example_atomic exit\n");
+}
+
+module_init(example_atomic_init);
+module_exit(example_atomic_exit);
+
+MODULE_DESCRIPTION("Atomic operations example");
+MODULE_LICENSE("GPL");
+```
+
+Before the C11 standard adopted the built-in atomic types, the kernel already provided a small set of atomic types by using a bunch of tricky architecture-specific codes. Implementing the atomic types by C11 atomics may allow the kernel to throw away the architecture-specific codes and make the kernel code be more friendly to the people who understand the standard. But there are some problems, such as the memory model of the kernel doesn’t match the model formed by the C11 atomics. For further details, see:
+
+- [kernel documentation of atomic types](https://www.kernel.org/doc/Documentation/atomic_t.txt)
+- [Time to move to C11 atomics?](https://lwn.net/Articles/691128/)
+- [Atomic usage patterns in the kernel](https://lwn.net/Articles/698315/)
+
+#### 13.5 Read-Copy-Update (RCU)
+
+Read-Copy-Update (RCU) is a synchronization mechanism that allows extremely fast, lock-free reads while still permitting concurrent updates. It is highly optimized for read-mostly scenarios.
+
+Unlike spinlocks or mutexes, RCU readers do not acquire any locks or write to shared memory. This completely avoids cache-line bouncing and results in near-zero overhead for the read path. The tradeoff is that the updaters bear the cost of synchronization. When modifying a data structure, an updater creates a copy, modifies it, and then publishes the new version by replacing the old pointer in a single atomic operation.
+
+Because concurrent readers might still be accessing the old data, the updater cannot free it immediately. Instead, it must wait for a "grace period" to elapse—a duration long enough to ensure that all pre-existing readers have left their critical sections. Only then can the old memory be safely reclaimed.
+
+The RCU API relies on a few fundamental primitives:
+
+- `rcu_read_lock()` and `rcu_read_unlock()`: Define a read-side critical section. Readers must not sleep inside this section.
+- `rcu_dereference()`: Safely fetches an RCU-protected pointer for readers, preventing stale or reordered pointer loads.
+- `rcu_assign_pointer()`: Used by updaters to publish a new pointer.
+- `synchronize_rcu()`: Blocks the updater until all pre-existing RCU readers have completed their critical sections.
+
+Keep in mind that RCU only protects the readers. Concurrent writers must still serialize among themselves using a standard lock, such as a spinlock or a mutex. For more comprehensive details, you can refer to the official Linux kernel documentation on RCU: [`https://docs.kernel.org/RCU/whatisRCU.html`](https://docs.kernel.org/RCU/whatisRCU.html).
+
+The following example demonstrates a basic RCU implementation where a reader safely accesses shared data while a writer updates it.
+
+```
+#include <linux/module.h>
+#include <linux/rcupdate.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/kthread.h>
+#include <linux/delay.h>
+
+struct my_data {
+    int value;
+};
+
+static struct my_data __rcu *shared_data;
+static DEFINE_SPINLOCK(data_lock);
+static struct task_struct *reader_thread;
+
+static int reader_thread_fn(void *data)
+{
+    while (!kthread_should_stop()) {
+        struct my_data *p;
+        int val;
+        bool valid = false;
+
+        rcu_read_lock();
+        p = rcu_dereference(shared_data);
+        if (p) {
+            val = p->value;
+            valid = true;
+        }
+        rcu_read_unlock();
+
+        if (valid)
+            pr_info("RCU Reader: value = %d\n", val);
+        else
+            pr_info("RCU Reader: data is NULL\n");
+
+        msleep(500);
+    }
+    return 0;
+}
+
+static void update_data(int new_value)
+{
+    struct my_data *new_p, *old_p;
+
+    new_p = kmalloc(sizeof(*new_p), GFP_KERNEL);
+    if (!new_p)
+        return;
+    new_p->value = new_value;
+
+    spin_lock(&data_lock);
+
+    old_p = rcu_dereference_protected(shared_data, lockdep_is_held(&data_lock));
+    rcu_assign_pointer(shared_data, new_p);
+
+    spin_unlock(&data_lock);
+
+    if (old_p) {
+        synchronize_rcu();
+        kfree(old_p);
+        pr_info("RCU Updater: old memory freed\n");
+    }
+}
+
+static int __init example_rcu_init(void)
+{
+    pr_info("Loading RCU example module\n");
+
+    update_data(42);
+
+    reader_thread = kthread_run(reader_thread_fn, NULL, "rcu_reader");
+    if (IS_ERR(reader_thread))
+        return PTR_ERR(reader_thread);
+
+    msleep(1000);
+    update_data(100);
+    msleep(1000);
+
+    return 0;
+}
+
+static void __exit example_rcu_exit(void)
+{
+    struct my_data *old_p;
+
+    pr_info("Unloading RCU example module\n");
+
+    kthread_stop(reader_thread);
+
+    spin_lock(&data_lock);
+    old_p = rcu_dereference_protected(shared_data, lockdep_is_held(&data_lock));
+    RCU_INIT_POINTER(shared_data, NULL);
+    spin_unlock(&data_lock);
+
+    if (old_p) {
+        synchronize_rcu();
+        kfree(old_p);
+    }
+}
+
+module_init(example_rcu_init);
+module_exit(example_rcu_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Kuan-Wei Chiu <visitorckw@gmail.com>");
+MODULE_DESCRIPTION("RCU Example Module");
+```

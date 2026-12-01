@@ -1,0 +1,184 @@
+# CVE-2022-34918 netfilter 分析笔记
+
+veritas501
+
+2022-08-02 (Updated: 2023-12-08)
+
+[kernel](https://veritas501.github.io/tags/kernel/)
+
+## 影响范围
+
+- 引入commit：[fdb9c405e35bdc6e305b9b4e20ebc141ed14fc81](https://github.com/torvalds/linux/commit/fdb9c405e35bdc6e305b9b4e20ebc141ed14fc81)
+- 修复commit：[7e6bc1f6cabcd30aba0b11219d8e01b952eacbb6](https://github.com/torvalds/linux/commit/7e6bc1f6cabcd30aba0b11219d8e01b952eacbb6)
+- 时间跨度：2020/04/28 ~ 2022/07/03
+- 版本跨度：v5.8 ~ v5.19
+
+## 简介
+
+在netfilter模块的`nft_setelem_parse_data() `中存在一处类型混淆(type confusion)，从而在`nft_set_elem_init() `中产生了堆越界问题。
+
+## 修复方案
+
+更新内核或使用下面命令禁止普通用户改变user namspace。
+
+``` plaintext
+1
+```
+
+## 漏洞分析
+
+漏洞的patch如链接：[https://github.com/torvalds/linux/commit/7e6bc1f6cab.diff](https://github.com/torvalds/linux/commit/7e6bc1f6cab.diff)
+
+``` diff
+1234567891011121314151617181920212223242526
+```
+
+变化不是很大。仔细看的话，原代码其实强制把`set->dtype`当做`NFT_DATA_VERDICT`，但实际上`set->dtype`有其他类型的可能性（类型混淆）。
+
+> 这个函数其实是在5.8加入的。在5.8之前，调用逻辑是这样的：
+>
+> ``` c
+> 123456789101112131415161718192021
+> ```
+>
+> 在5.8之后添加了`nft_setelem_parse_data()`，逻辑变成如下：
+>
+> ``` c
+> 123456789101112131415161718192021222324252627282930313233343536
+> ```
+>
+> **仔细看**！5.8之前调用`nft_data_init()`时第3个参数是值为sizeof(data)，即16bytes。但到了5.8之后第3个参数莫名变成了`NFT_DATA_VALUE_MAXLEN`，即64bytes。其实patch修复的那一行在5.8之前已经存在，但5.8前却不受影响，因为`nft_data_init()`的第三个参数保证了datalen不会大于16bytes，从而不会导致溢出。
+
+先看`nft_setelem_parse_data()`函数的参数部分，`attr`是用户可控的数据，将attr传入`nft_data_init()`中对`data`和`desc`进行初始化。因此`data`和`desc`也是用户可控的。
+
+``` c
+123456789
+```
+
+下面是初始化的过程。
+
+先进入`nla_parse_nested_deprecated()`将`nla`（即上层的attr）中的数据解析到tb中。然后根据tb中的值在设置`data`和`desc`（Line 9543 和 Line 9546）
+
+``` c
+1234567891011121314151617181920
+```
+
+``` c
+12345678910111213
+```
+
+初始化完`data`和`desc`后就是下面这段判断了。
+
+``` c
+1234567891011121314
+```
+
+由于上面说了，`desc`和`data`是通过解析用户提供的`attr`得到的，而`set->dlen`又是用户在创建netfilter的set时可以控制的（但上层存在一个限制，即`set->dlen < 64`）。
+
+**重点来了**，假设此时`set->dtype == NFT_DATA_VALUE`且`desc->type == NFT_DATA_VERDICT`，则`desc->len == 16`，`set->dlen`和`desc->len`可以不同，但由于这两个判断中间是“与”逻辑，因此并不会走到错误分支。
+
+`nft_setelem_parse_data()`外层由`nft_add_set_elem()`调用，在其下还调用`nft_set_elem_init()`。
+
+``` c
+123456789101112131415161718192021222324252627282930
+```
+
+在`nft_set_elem_init()`中存在一处memcpy，来源为data，长度为`set->dlen`，但ext长度和分配和参数中的`tmpl`有关，`tmpl`在上层函数中根据`desc`进行修改。又因为在`nft_setelem_parse_data()`中我们提到，`set->dlen`和`desc->len`可以不同，前者最大可到64，而后者只为16定值，因此此处memcpy会造成堆越界写。
+
+``` c
+12345678910111213141516171819
+```
+
+根据数据的不同，分配的elem结构体可以位于kmalloc-64、kmalloc-128、kmalloc-192中。
+
+## 漏洞利用
+
+先观察一下这个发生堆越界写的对象：elem。
+
+如下设置结构体可以在kmalloc-64中发生堆溢出：
+
+![](https://veritas501.github.io/2022_08_02-CVE-2022-34918%20netfilter%20%E5%88%86%E6%9E%90%E7%AC%94%E8%AE%B0/image-20220802165516046.png)
+
+如下设置结构体可以在kmalloc-128中发生堆溢出：
+
+![](https://veritas501.github.io/2022_08_02-CVE-2022-34918%20netfilter%20%E5%88%86%E6%9E%90%E7%AC%94%E8%AE%B0/image-20220802165924035.png)
+
+如下设置结构体可以在kmalloc-192中发生堆溢出：
+
+![](https://veritas501.github.io/2022_08_02-CVE-2022-34918%20netfilter%20%E5%88%86%E6%9E%90%E7%AC%94%E8%AE%B0/image-20220802170139279.png)
+
+这里可以选择kmalloc-64的排布，当然其他的也可以利用成功。
+
+之后我们堆喷结构体`user_key_payload`，做linux内核利用的朋友应该很熟悉这个结构体了。
+
+``` c
+1234567891011121314151617181920
+```
+
+结构体中的`datalen`字段描述了后面data的长度。通过堆越界写修改它就能通过`keyctl`syscall 来越界读取data中的数据。
+
+我们先堆喷一些`user_key_payload`来简单的做一下堆风水。然后再喷一些`user_key_payload`，并隔空释放几个。之后触发`nft_add_set_elem()`中的kzalloc时大概率会得到如下的堆布局：
+
+![](https://veritas501.github.io/2022_08_02-CVE-2022-34918%20netfilter%20%E5%88%86%E6%9E%90%E7%AC%94%E8%AE%B0/image-20220802170923279.png)
+
+之后越界写就可以修改`user_key_payload`中的 datalen字段。我们可以使用keyctl遍历读取所有的key，并检查读取的长度。如果长度变成我们修改的长度，则说明修改成功，否则需要重复这一步。
+
+成功后我们把其他所有的`user_key_payload`通过keyctl的`KEYCTL_REVOKE`删掉。需要注意的是，这里的删掉并不是直接调用kfree将堆块释放，而是通过向`user_key_payload`中的rcu写入func值，并让这个key对用户不可见，之后在垃圾回收中将其释放。man中是这样描述的：
+
+``` plaintext
+12
+```
+
+此时我们通过corrupted的`user_key_payload`做越界读，就能读到rcu.func中的`user_free_payload_rcu`这个函数指针，从而泄露出内核代码段地址。
+
+> 稍微提一嘴，原作者博客中使用了另一个结构体作为泄露来源，即通过`io_uring`来分配`percpu_ref_data `结构体。但我看了眼这个结构体是在Linux 5.10中加入的，这意味着受影响的5.8~5.9并不能使用这个方法来leak。
+
+有了leak就是想办法通过越界写来提权了。这边我打算试试360在今年blackhat上提到的新利用思路[USMA](https://vul.360.net/archives/391)。
+
+在raw_packet中存在这样一条路径：
+
+``` c
+12345678910111213141516171819202122232425262728293031323334353637383940414243444546
+```
+
+平时我们只是拿它来做方便的page level 风水，即4292行的功能。而USMA使用的是4287行分配的数组。
+
+首先我们设置`block_nr`为5~8，这样`pg_vec`就能分配到kmalloc-64中。之后我们触发`nft_add_set_elem()`中的堆溢出就能覆盖到pg_vec中的虚拟地址。
+
+之后通过`packet_mmap`就能将这些page映射到用户态进行读写。
+
+其中在mmap时还存在如下的校验：
+
+``` c
+12345678
+```
+
+即检查page是否为匿名页，是否为Slab子系统分配的页，以及page是否含有type，而内存页的type总共有以下四种。
+
+``` c
+1234
+```
+
+PG_buddy为伙伴系统中的页，PG_offline为内存交换出去的页，PG_table为用作页表的页，PG_guard为用作内存屏障的页。可以看到如果传入的page为内核代码段的页，以上的检查全都可以绕过。
+
+例如我们可以将pg_vec中的页修改为`__sys_setresuid()`所在的页，从而直接patch它的代码让任意用户都可以直接提权到root。
+
+``` c
+12345678910111213141516
+```
+
+> 稍微提一嘴，原作者博客中使用[这篇文章](https://starlabs.sg/blog/2022/06-io_uring-new-code-new-bugs-and-a-new-exploit-technique/)中所描述的手法来实现任意地址写。简单来说是借助了`simple_xattr`结构体中对`list_head`的unlink操作，从而修改modprobe_path。
+
+![](https://veritas501.github.io/2022_08_02-CVE-2022-34918%20netfilter%20%E5%88%86%E6%9E%90%E7%AC%94%E8%AE%B0/image-20220802174129707.png)
+
+[https://github.com/veritas501/CVE-2022-34918](https://github.com/veritas501/CVE-2022-34918)
+
+## 参考资料
+
+- [https://github.com/randorisec/CVE-2022-34918-LPE-PoC](https://github.com/randorisec/CVE-2022-34918-LPE-PoC)
+
+- [https://randorisec.fr/crack-linux-firewall/](https://randorisec.fr/crack-linux-firewall/)
+
+- [https://starlabs.sg/blog/2022/06-io_uring-new-code-new-bugs-and-a-new-exploit-technique/](https://starlabs.sg/blog/2022/06-io_uring-new-code-new-bugs-and-a-new-exploit-technique/)
+
+- [https://vul.360.net/archives/391](https://vul.360.net/archives/391)

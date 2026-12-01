@@ -5,7 +5,7 @@ about functions. And indeed they can! If you declare a function that takes a
 closure as parameter, then any function that satisfies the trait bound of that
 closure can be passed as a parameter.
 
-```rust,editable
+```rust
 // Define a function which takes a generic `F` argument
 // bounded by `Fn`, and calls it
 fn call_me<F: Fn()>(f: F) {
@@ -29,7 +29,7 @@ fn main() {
 As an additional note, the `Fn`, `FnMut`, and `FnOnce` `traits` dictate how
 a closure captures variables from the enclosing scope.
 
-### See also:
+## See also:
 
 [`Fn`][fn], [`FnMut`][fn_mut], and [`FnOnce`][fn_once]
 

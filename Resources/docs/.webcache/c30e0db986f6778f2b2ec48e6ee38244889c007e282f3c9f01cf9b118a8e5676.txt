@@ -1,0 +1,133 @@
+# In-the-Wild Series: Android Exploits
+
+[2021-Jan-12](https://googleprojectzero.blogspot.com/2021/01/in-wild-series-android-exploits.html) Mark Brand
+
+*This is part 4 of a 6-part series detailing a set of vulnerabilities found by Project Zero being exploited in the wild. To read the other parts of the series, see the [introduction post](https://googleprojectzero.blogspot.com/2021/01/introducing-in-wild-series.html).*
+
+Posted by Mark Brand, Project Zero
+
+A survey of the exploitation techniques used by a high-tier attacker against Android devices in 2020
+
+## Introduction
+
+After one of the Chrome exploits has been successful, there are several (quite simple) stages of payload decryption that occur. Once we've got through that, we reach a much more complex binary that is clearly the result of some engineering work. Thanks to that engineering it's very simple for us to locate and examine the exploits embedded inside! For each privilege elevation, they have a function in the .init_array which will register it into a global list which they later use -- this makes it easy for them to plug-and-play additional exploits into their framework, but is also very convenient for us when reverse-engineering their framework:
+
+![](https://googleprojectzero.blogspot.com/images/oldblog/blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjgrv-_s645_android1.png)
+
+Each of the "xyz_register" functions looks like the following, adding an entry to the global list with a probe function used to check whether the device is vulnerable to the given exploit, and to estimate likelihood of success, and an exploit function used to launch the exploit. These probe functions are then used to dynamically determine the best exploit to use based on runtime information about the target device.
+
+![](https://googleprojectzero.blogspot.com/images/oldblog/blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhVpNC_s914_android2.png)
+
+Looking at the probe functions gives us an idea of which devices are supported, but we can already see something fairly surprising: this attacker is using entirely public exploits for their privilege elevations. Of course, we can't tell for sure that they didn't know about any of these bugs prior to the original public disclosures; but their exploit configuration structure contains an internal "name" describing the exploit, and those map very neatly to either public naming ("iovy", "cow") or CVE numbers ("0569", "0820" for exploits targeting CVE-2015-0569 and CVE-2016-0820 respectively), suggesting that these exploits were very likely developed after those public disclosures and not before.
+
+In addition, as we'll see below, most of the exploits are closely related to public exploits or descriptions of techniques used to exploit the bugs -- adding further weight to the theory that these exploits were implemented well after the original patches were shipped.
+
+Of course, it's important to note that we had a narrow window of opportunity during which we were capturing these exploit chains, and it wasn't possible for us to exhaustively test with different devices and patch levels. It's entirely possible that this attacker also has access to Android 0-day privilege elevations, and we just failed to extract those from the server before being detected. Nonetheless, it's certainly an interesting data-point to see an attacker pairing a sophisticated 0-day exploit for Chrome with, well, a load of bugs patched between 2 and 5 years ago.
+
+Anyway, without further ado let's take a look at the exploits they did fit in here!
+
+## Common Techniques
+
+**addr_limit pipe kernel read-write**: By corrupting the `addr_limit` variable in the `task_struct`, this technique gives a user-mode process the ability to read and write arbitrary kernel memory by passing kernel pointers when reading to and writing from a pipe.
+
+**Userspace shellcode**: PXN support on 32-bit Android devices is quite rare, so on most 32-bit devices it was/is still possible to directly execute shellcode from the user-mode portion of the address space. See [KEEN Lab "Emerging Defense in Android Kernel"](https://keenlab.tencent.com/en/2016/06/01/Emerging-Defense-in-Android-Kernel/) for more information.
+
+**Point to userspace memory**: PAN support is not ubiquitous on 64-bit Android devices, so it was (on older Android versions) often possible even on 64-bit devices for a kernel exploit to use this technique. See [KEEN Lab "Emerging Defense in Android Kernel"](https://keenlab.tencent.com/en/2016/06/01/Emerging-Defense-in-Android-Kernel/) for more information.
+
+## iovy
+
+**The vulnerabilities**:
+
+[CVE-2015-1805](https://source.android.com/security/advisory/2016-03-18) is a vulnerability in the Linux kernel handling read/write for pipe iovectors, leading to the use of an out-of-bounds struct `iovec`.
+
+[CVE-2016-3809](http://bits-please.blogspot.com/2015/08/effectively-bypassing-kptrrestrict-on.html) is an information leak, disclosing the address of a kernel `sock` structure.
+
+**Strategy**: Heap-spray with fake iovectors using `sendmmsg`, race `write`, `readv` and `mmap/munmap` to trigger the vulnerability. This produces a single-use kernel **write-what-where**.
+
+**Subsequent flow**: Use CVE-2016-3809 to leak the kernel address of a `sock` structure, then corrupt the `socket` member of the `sock` structure to **point to userspace memory** containing a fake structure (and function pointer table); execute **userspace shellcode**, elevating privileges.
+
+**Copy/Paste: ~**90%. The exploit strategy is the same as [public exploit code](https://github.com/dosomder/iovyroot), and it looks like this was used as a starting point. The authors did some additional work, presumably to increase portability and stability, and the subsequent flow doesn't match any existing public exploit (that I found), but all of the techniques are publicly known.
+
+**Additional References**: [KEEN Lab "Talk is Cheap, Show Me the Code"](https://speakerdeck.com/retme7/talk-is-cheap-show-me-the-code).
+
+## iovy_pxn2
+
+**The vulnerabilities**: Same as iovy, plus:  
+[P0-822](https://bugs.chromium.org/p/project-zero/issues/detail?id=822) is an information leak, allowing the reading of arbitrary kernel memory.
+
+**Strategy**: Same as above.
+
+**Subsequent flow**: Use CVE-2016-3809 to leak the kernel address of a `sock` structure, and use P0-822 to leak the address of the function pointer table associated with the socket. Then use P0-822 again to leak the necessary details to build a JOP chain that will clear the `addr_limit`. Corrupt one of the function pointers to invoke the JOP chain, giving the **addr_limit pipe kernel read-write**. Overwrite the `cred` struct for the current process, elevating privileges.
+
+**Copy/Paste: ~**70%. The exploit strategy is the same as above, building the same primitive as the public exploit (**addr_limit pipe kernel read-write**). Instead of the public approach, they leverage the two additional vulnerabilities, which had public code available. It seems like the development of this exploit was copy/paste integration of the alternative memory-leak primitives, probably to increase portability. The code used for P0-822 is direct copy-paste (inner loop shown below).
+
+![](https://googleprojectzero.blogspot.com/images/oldblog/blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEilrYF_s547_android3.png)
+
+## iovy_pxn3
+
+**The vulnerabilities**: Same as iovy.
+
+**Strategy**: Heap-spray with pipe buffers. One thread each for `read/write/readv/writev` and the usual `mmap/munmap` thread. Modify all of the pipe buffers, and then run either "read and writev" or "write and readv" threads to get a reusable **kernel read-write**.
+
+**Subsequent flow**: Use CVE-2016-3809 to leak the kernel address of a `sock` structure, then use kernel-read to leak the address of the function pointer table associated with the socket. Use kernel-read again to leak the necessary details to build a JOP chain that will clear the `addr_limit`. Corrupt one of the function pointers to invoke the JOP chain, giving the **addr_limit pipe kernel read-write**. Overwrite the `cred` struct for the current process, elevating privileges.
+
+**Copy/Paste: ~**30%. The heap-spray technique is the same as another [public exploit](https://github.com/snorez/exploits/blob/master/cve-2015-1805/exp.c), but there is significant additional synchronization added to support multiple reads and writes. There's not really enough unique commonality to determine whether the authors started with that code as a reference or not.
+
+## 0569
+
+**The vulnerability**: According to the release notes, [CVE-2015-0569](https://www.codeaurora.org/security-advisory/multiple-issues-in-wlan-driver-allow-local-privilege-escalation-cve-2015-0569-cve-2015-0570-cve-2015-0571) is a heap overflow in Qualcomm's wireless extension IOCTLs. This appears to be where the exploit name is derived from; however as you can see at the Qualcomm advisory, there were actually 15 commits here under 3 CVEs, and the exploit appears to actually target one of the stack overflows, which was patched as CVE-2015-0570.
+
+**Strategy**: Corrupt return address; return to **userspace shellcode**.
+
+**Subsequent flow**: The shellcode corrupts `addr_limit`, giving the **addr_limit pipe kernel read-write.** Overwrite the `cred` struct for the current process, elevating privileges.
+
+**Copy/Paste:** 0%. This bug is trivial to exploit for non-PXN targets, so there would be little to gain by borrowing code.
+
+**Additional References**: [KEEN Lab "Rooting every Android".](https://www.blackhat.com/docs/eu-16/materials/eu-16-Shen-Rooting-Every-Android-From-Extension-To-Exploitation-wp.pdf)
+
+## 0820
+
+**The vulnerability**: [CVE-2016-0820](https://bugs.chromium.org/p/project-zero/issues/detail?id=678), a linear data-section overflow resulting from a lack of bounds checking.
+
+**Strategy & subsequent flow**: This exploit follows exactly the strategy and flow described in the KEEN Lab presentation.
+
+**Copy/Paste:** ~20%. The only public code we could find for this is the PoC attached to our bugtracker - it seems most likely that this was an independent implementation written after KEEN lab's presentation and based on their description.
+
+**Additional References**: [KEEN Lab "Rooting every Android".](https://www.blackhat.com/docs/eu-16/materials/eu-16-Shen-Rooting-Every-Android-From-Extension-To-Exploitation-wp.pdf)
+
+## COW
+
+**The vulnerability**: [CVE-2016-5195](https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2016-5195), also known as DirtyCOW.
+
+**Strategy**: Depending on the system configuration their exploit will choose between using `/proc/self/mem` or `ptrace` for the write thread.
+
+**Subsequent flow**: There are several different exploitation strategies depending on the target environment, and the full exploitation process here is a fairly complex state-machine involving several hops into different processes, which is likely necessary to support launching the exploit from within an isolated app context.
+
+**Copy/Paste:** ~5%. The basic code necessary to exploit CVE-2016-5195 was probably copied from one of the many public sources, but the majority of the complexity here is in what is done next, and this doesn't seem to be similar to any of the public Android exploits.
+
+## 9568
+
+**The vulnerability**: [CVE-2018-9568](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/net/core/sock.c?id=9d538fa60bad4f7b23193c89e843797a1cf71ef3), also known as WrongZone.
+
+**Strategy & subsequent flow**: This exploit follows exactly the strategy and flow described in the Baidu Security Lab blog post.
+
+**Copy/Paste:** ~20%. The code doesn't seem to match the publicly available exploit code for this bug, and it seems most likely that this was an independent implementation written after Baidu's blog post and based on their description.
+
+**Additional References**: [Alibaba Security "From Zero to Root".](https://github.com/ThomasKing2014/slides/blob/master/Building%20universal%20Android%20rooting%20with%20a%20type%20confusion%20vulnerability.pdf)   
+[Baidu Security Lab: "KARMA shows you offense and defense".](https://mp.weixin.qq.com/s?__biz=MzA3NTQ3ODI0NA==&mid=2247485060&idx=1&sn=b3773b0478f7b5ee39fa1a6527b4f3ff)
+
+## Conclusion
+
+Nothing very interesting, which is interesting in itself!
+
+Here is an attacker who has access to 0day vulnerabilities in Chrome and Windows, and the ability to develop new and very reliable exploitation techniques in order to exploit these vulnerabilities -- and yet their Android privilege elevation capabilities appear to consist entirely of exploits using public, documented techniques and n-day vulnerabilities.
+
+It certainly seems like they have the capability to write Android exploits. The exploits seem to be based on publicly available source code, and their implementations are based on exploitation strategies described in public sources.
+
+One explanation for this would be that they serve different payloads depending on the targeting, and we were only receiving a "low-value" privilege-elevation capability. Alternatively,  perhaps exploit server URLs that we had access to were specifically configured for a user that they know uses an older device that would be vulnerable to one of these exploits?
+
+Based on all the information available, it's likely that they have more device-specific 0day exploits. We might just not have tested with a device/firmware version that they supported for those exploits and inadvertently missed their more modern exploits.
+
+About the only solid conclusion that we can make is that attackers clearly still see value in developing and maintaining exploits for fairly old Android vulnerabilities, to the extent of supporting those devices long past when their original manufacturers provide support for them.
+
+*This is part 4 of a 6-part series detailing a set of vulnerabilities found by Project Zero being exploited in the wild. To continue reading, see [In The Wild Part 5: Android Post-Exploitation](https://googleprojectzero.blogspot.com/2021/01/in-wild-series-android-post-exploitation.html).*

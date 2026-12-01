@@ -32,8 +32,10 @@ Spectre broke the premise underneath that. In January 2018, Alexei Starovoitov's
 
 That patch's answer was masking. Every array map stores an `index_mask` of `roundup_pow_of_two(max_entries) - 1`, and the C paths — `array_map_lookup_elem()`, the percpu variants, the update paths — AND every index with it unconditionally. For maps created by an unprivileged process, two more things happen: the allocation itself is rounded up to `index_mask + 1` so a masked index always lands in allocated memory, and the inlined instruction sequences (`array_map_gen_lookup()`, and the verifier's `bpf_tail_call` patching) emit the AND too:
 
-    /* kernel/bpf/arraymap.c, after b2157399cc98 */
-    return array->value + array->elem_size * (index & array->index_mask);
+```
+/* kernel/bpf/arraymap.c, after b2157399cc98 */
+return array->value + array->elem_size * (index & array->index_mask);
+```
 
 `bpf_tail_call()` got the same treatment, patched by the verifier into an explicit `if (index >= max_entries) goto out; index &= array->index_mask;` sequence so that every JIT inherited the mask without each one having to be touched. The commit states plainly what it does and does not cover: *"That fixes bpf side of 'Variant 1: bounds check bypass (CVE-2017-5753)' on all architectures with and without JIT."*
 
@@ -47,15 +49,17 @@ The verifier enumerates only paths that are reachable in the architectural machi
 
 Daniel Borkmann's fix commit opens with a six-line program that makes this concrete:
 
-    // r0 = pointer to a map array entry
-    // r6 = pointer to readable stack slot
-    // r9 = scalar controlled by attacker
-    1: r0 = *(u64 *)(r0) // cache miss
-    2: if r0 != 0x0 goto line 4
-    3: r6 = r9
-    4: if r0 != 0x1 goto line 6
-    5: r9 = *(u8 *)(r6)
-    6: // leak r9
+```
+// r0 = pointer to a map array entry
+// r6 = pointer to readable stack slot
+// r9 = scalar controlled by attacker
+1: r0 = *(u64 *)(r0) // cache miss
+2: if r0 != 0x0 goto line 4
+3: r6 = r9
+4: if r0 != 0x1 goto line 6
+5: r9 = *(u8 *)(r6)
+6: // leak r9
+```
 
 Line 3 runs only if `r0 == 0`. Line 5 runs only if `r0 == 1`. The two are mutually exclusive, so no real execution can assign the attacker-controlled scalar into `r6` *and then* dereference it. The verifier walks both paths, finds no path containing both, and accepts the program.
 
@@ -91,27 +95,29 @@ There is a second, quieter contributing factor visible in the same era's patches
 
 The fix inverts the verifier's handling of provably-untaken branches. Instead of discarding them, it pushes them onto the verification stack, explicitly marked as speculative:
 
-    /* kernel/bpf/verifier.c, added by 9183671af6db */
-    static struct bpf_verifier_state *
-    sanitize_speculative_path(struct bpf_verifier_env *env,
-                  const struct bpf_insn *insn,
-                  u32 next_idx, u32 curr_idx)
-    {
-        struct bpf_verifier_state *branch;
-        struct bpf_reg_state *regs;
+```
+/* kernel/bpf/verifier.c, added by 9183671af6db */
+static struct bpf_verifier_state *
+sanitize_speculative_path(struct bpf_verifier_env *env,
+              const struct bpf_insn *insn,
+              u32 next_idx, u32 curr_idx)
+{
+    struct bpf_verifier_state *branch;
+    struct bpf_reg_state *regs;
 
-        branch = push_stack(env, next_idx, curr_idx, true);
-        if (branch && insn) {
-            regs = branch->frame[branch->curframe]->regs;
-            if (BPF_SRC(insn->code) == BPF_K) {
-                mark_reg_unknown(env, regs, insn->dst_reg);
-            } else if (BPF_SRC(insn->code) == BPF_X) {
-                mark_reg_unknown(env, regs, insn->dst_reg);
-                mark_reg_unknown(env, regs, insn->src_reg);
-            }
+    branch = push_stack(env, next_idx, curr_idx, true);
+    if (branch && insn) {
+        regs = branch->frame[branch->curframe]->regs;
+        if (BPF_SRC(insn->code) == BPF_K) {
+            mark_reg_unknown(env, regs, insn->dst_reg);
+        } else if (BPF_SRC(insn->code) == BPF_X) {
+            mark_reg_unknown(env, regs, insn->dst_reg);
+            mark_reg_unknown(env, regs, insn->src_reg);
         }
-        return branch;
     }
+    return branch;
+}
+```
 
 In `check_cond_jmp_op()`, both the `pred == 1` and `pred == 0` cases now call it — gated on `!env->bypass_spec_v1`, so privileged loaders that already opt out of speculative analysis pay nothing. The registers involved in the condition are marked unknown on the speculative branch, because no assumption about their contents survives a mispredict.
 

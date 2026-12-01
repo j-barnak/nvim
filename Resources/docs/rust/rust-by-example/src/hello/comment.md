@@ -14,7 +14,8 @@ These are ignored by the compiler:
 
  - `///` - Generates docs for the item that follows it
 - `//!` - Generates docs for the enclosing item (typically used at the top of a file or module)
-```rust,editable
+
+```rust
 
 fn main() {
     // Line comments start with two slashes.

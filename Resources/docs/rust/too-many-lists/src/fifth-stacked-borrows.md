@@ -2,33 +2,31 @@
 
 In the previous section we tried running our unsafe singly-linked queue under miri, and it said we had broken the rules of *stacked borrows*, and linked us some documentation.
 
-Normally I'd give a guided tour of the docs, but we're not really the target audience of that documentation. It's more designed for compiler developers and academics who are working on the semantics of Rust. 
+Normally I'd give a guided tour of the docs, but we're not really the target audience of that documentation. It's more designed for compiler developers and academics who are working on the semantics of Rust.
 
 So I'm going to just give you the high level *idea* of "stacked borrows", and then give you a simple strategy for following the rules.
 
 > **NARRATOR:** Stacked borrows are still "experimental" as a semantic model for Rust, so breaking these rules may not actually mean your program is "wrong". But unless you literally work on the compiler, you should just fix your program when miri complains. Better safe than sorry when it comes to Undefined Behaviour.
 
-
-
-# The Motivation: Pointer Aliasing
+## The Motivation: Pointer Aliasing
 
 Before we get into *what* rules we've broken, it will help to understand *why* the rules exist in the first place. There are a few different motivating problems, but I think the most important one is *pointer aliasing*.
 
 We say two pointers *alias* when the pieces of memory they point to overlap. Just as someone who "goes by an alias" can be referred to by two different names, that overlapping piece of memory can be referred to by two different pointers. This can lead to problems.
 
-The compiler uses information about pointer aliasing to optimize accesses to memory, so if the information it has is *wrong* then the program will be miscompiled and do random garbage. 
+The compiler uses information about pointer aliasing to optimize accesses to memory, so if the information it has is *wrong* then the program will be miscompiled and do random garbage.
 
 > **NARRATOR:** Practically speaking, aliasing is more concerned with memory accesses than the pointers themselves, and only really matters when one of the accesses is mutating. Pointers are emphasized because they're a convenient thing to attach rules to.
 
-To understand why pointer aliasing information is important, let's consider *The Parable of the Tiny Angry Man*. 
+To understand why pointer aliasing information is important, let's consider *The Parable of the Tiny Angry Man*.
 
 ----
 
-Michiel was looking through their bookshelf one day when they saw a book they didn't remember. They pulled it from the bookcase and looked at the cover. 
+Michiel was looking through their bookshelf one day when they saw a book they didn't remember. They pulled it from the bookcase and looked at the cover.
 
 "Oh yes, my old copy of *War and Peace*, a book I definitely have read. I loved the part with all the Peace."
 
-Suddenly there was a knock at the door. Michiel returned the book to its shelf and opened the door -- it was their sworn nemesis **Hamslaw**. As Hamslaw prepared a devastating remark about Michiel's clearly inferior codegolfing skills, they sensed an opening: 
+Suddenly there was a knock at the door. Michiel returned the book to its shelf and opened the door -- it was their sworn nemesis **Hamslaw**. As Hamslaw prepared a devastating remark about Michiel's clearly inferior codegolfing skills, they sensed an opening:
 
 "Hey Hamslaw, have you ever read War and Peace?"
 
@@ -54,7 +52,7 @@ And then they saw a bit of motion in the bookcase. It was a tiny man. A tiny man
 
 Michiel's plan *had* been perfect, but they had failed to account for the possibility of a tiny angry man with a sharpie and the desire for destruction. They thought they knew what the cover of the book said, and they thought that no one could have possibly changed it. But alas, they were wrong.
 
-Hamslaw was already working on a zine commemorating her incredible victory &mdash; Michiel's reputation at the local Internet Cafe would never recover.
+Hamslaw was already working on a zine commemorating her incredible victory — Michiel's reputation at the local Internet Cafe would never recover.
 
 ----
 
@@ -64,12 +62,7 @@ That's the (very simplified) crux of pointer aliasing: when can the compiler ass
 
 > **NARRATOR:** the compiler also uses this information to cache stores, which just means it can avoid committing things to memory if it thinks no one will notice. In this case the problem is still tiny angry men, but they only need to read the memory for it to be a problem.
 
-
-
-
-
-
-# Safe Stacked Borrows
+## Safe Stacked Borrows
 
 Ok so we want the compiler to have good pointer aliasing information, can we do that? Well, seemingly Rust is *designed* for it. Mutable references aren't aliased by definition, and although shared references *can* alias eachother, they can't mutate. Perfect! Ship it!
 
@@ -86,11 +79,11 @@ let ref2 = &mut *ref1;
 println!("{}", data);
 ```
 
-The compiles and runs fine. What's the deal? 
+The compiles and runs fine. What's the deal?
 
 Well we can see what's going on by swapping the two uses:
 
-```rust ,ignore
+```rust
 let mut data = 10;
 let ref1 = &mut data;
 let ref2 = &mut *ref1;
@@ -120,7 +113,7 @@ error: could not compile `playground` due to previous error
 
 It's suddenly a compiler error!
 
-When we reborrow a mutable pointer, the original pointer can't be used anymore until the borrower is done with it (no more uses). 
+When we reborrow a mutable pointer, the original pointer can't be used anymore until the borrower is done with it (no more uses).
 
 In the code that works, there's a nice little nesting of the uses. We reborrow the pointer, use the new pointer for a while, and then stop using it before using the older pointer again. In the code that *doesn't* work, that doesn't happen. We just interleave the uses arbitrarily.
 
@@ -140,11 +133,7 @@ Hence "cannot use `*ref1` because it was mutably borrowed". It's the same result
 
 But the borrowchecker can't help us when we start using unsafe pointers!
 
-
-
-
-
-# Unsafe Stacked Borrows
+## Unsafe Stacked Borrows
 
 So we want to somehow have a way for unsafe pointers to participate in this stacked borrows system, even though the compiler can't track them properly. And we also want the system to be fairly permissive so that it's not *too* easy to mess it up and cause UB.
 
@@ -175,12 +164,9 @@ cargo +nightly-2022-01-21 miri test
 
 We'll generally be trying to conform to this extra-strict mode just to be *extra* confident in our work. It's also in some sense "simpler", so it's actually better for messing around and getting an intuition for stacked borrows.
 
+## Managing Stacked Borrows
 
-
-
-# Managing Stacked Borrows
-
-So when using raw pointers we're going to try to stick to a heuristic that's simple and blunt and will hopefully have a large margin of error: 
+So when using raw pointers we're going to try to stick to a heuristic that's simple and blunt and will hopefully have a large margin of error:
 
 **Once you start using raw pointers, try to ONLY use raw pointers.**
 
@@ -192,7 +178,7 @@ This makes it as unlikely as possible to accidentally lose the raw pointer's "pe
 >
 > 2. Even if you stay in raw pointer land, you can't just wildly alias any memory. Pointers are conceptually tied to specific "allocations" (which can be as granular as a local variable on the stack), and you're not supposed to take a pointer from one allocation, offset it, and then access memory in a different allocation. If this was allowed, there would *always* be the threat of tiny angry men *everywhere*. This is part of the reason "pointers are just integers" is a *problematic* viewpoint.
 
-Now, we still want safe references in our *interface*, because we want to build a nice *safe abstraction* so the user of our list doesn't have to know or worry about. 
+Now, we still want safe references in our *interface*, because we want to build a nice *safe abstraction* so the user of our list doesn't have to know or worry about.
 
 So what we're going to do is:
 
@@ -207,5 +193,3 @@ In fact, part of the big mistake we made was continuing to use Box! Box has a sp
 But the raw pointer we were keeping to the end of the list was pointing into a Box, so whenever we access the Box normally we're probably invalidating that raw pointer's "reborrow"! ☠
 
 In the next section we'll return to our true form and hit our heads against a bunch of examples.
-
-

@@ -2,7 +2,7 @@
 
 Alright I put off testing for a while because well, we both know that we're now masters of Rust and we don't make mistakes anymore! Also just, this is a rewrite of an old crate, so I just have all the tests already. They're tests, you've seen tests a lot already. Here they are:
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::LinkedList;

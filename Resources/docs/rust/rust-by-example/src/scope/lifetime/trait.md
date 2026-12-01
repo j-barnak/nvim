@@ -3,7 +3,7 @@
 Annotation of lifetimes in trait methods basically are similar to functions.
 Note that `impl` may have annotation of lifetimes too.
 
-```rust,editable
+```rust
 // A struct with annotation of lifetimes.
 #[derive(Debug)]
 struct Borrowed<'a> {
@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [`trait`s][trait]
 

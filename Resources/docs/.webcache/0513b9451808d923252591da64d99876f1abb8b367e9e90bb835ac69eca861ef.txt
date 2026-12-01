@@ -1,0 +1,189 @@
+### 19 DMA and mmap
+
+Direct memory access is one of the areas where old folklore causes real damage. A driver must not assume that a CPU virtual address can be turned into a DMA address with `virt_to_phys()` and handed to hardware. The DMA API exists because IOMMUs, cache coherency rules, and device addressing limits vary by architecture and platform. If a device performs DMA, use the DMA mapping interfaces and establish the correct mask with helpers such as `dma_set_mask_and_coherent()`.
+
+The API splits broadly into coherent mappings and streaming mappings. Coherent allocations, typically created with `dma_alloc_coherent()`, are easy to reason about and are a good fit for descriptors or control rings. Streaming mappings, created with `dma_map_single()` or related helpers, are better for transient data buffers but require explicit unmapping and, on some systems, synchronization between CPU and device ownership. The core rule is that the buffer ownership protocol must be explicit: know when the CPU may touch the memory and when the device may touch it.
+
+#### 19.1 DMA Addressing and Ownership Rules
+
+The first step in a DMA-capable driver is telling the kernel what address width the device can actually drive. That is the purpose of `dma_set_mask_and_coherent()` or its split variants. If a device can only issue 32-bit DMA addresses on a system with memory above 4 GiB, the kernel needs to know that before any buffers are allocated or mapped. Getting the mask wrong can lead to failures that only show up on certain machines, which is one reason DMA bugs are so frustrating to debug.
+
+The second step is choosing the ownership model. For coherent allocations, the CPU and device see the same memory without explicit cache maintenance by the driver, so they are a natural fit for descriptor rings, producer-consumer indices, and other control structures. That does not mean no synchronization is needed. The driver still has to order accesses correctly with respect to doorbells, status bits, and descriptor visibility. Coherent memory solves cache-coherency problems, not higher-level protocol mistakes.
+
+Streaming mappings are more performance-oriented but stricter. The driver maps a CPU buffer for a specific transfer direction with interfaces such as `dma_map_single()`, `dma_map_page()`, or scatter-gather helpers, hands the DMA address to the device, and later unmaps or synchronizes it. The important invariant is that the CPU must not treat the buffer as ordinary memory while the device owns it. On non-coherent systems, ignoring that rule can lead to stale or silently corrupted data; on coherent systems, it can still violate the driver’s own protocol and create races.
+
+#### 19.2 Scatter-Gather and DMA API Patterns
+
+Once transfers grow beyond a single small buffer, drivers usually stop thinking in terms of one DMA address and start thinking in terms of scatter-gather lists. The Linux DMA API supports this through `struct scatterlist` and helpers such as `sg_init_table()`, `dma_map_sg()`, and `dma_unmap_sg()`. That allows a driver to hand the device a list of segments without first copying everything into one physically contiguous buffer.
+
+This matters for both throughput and allocation pressure. Large physically contiguous buffers are expensive and sometimes impossible to obtain on long-running systems. Scatter-gather lets the IOMMU or the device itself stitch the transfer together from ordinary pages, which is much closer to how high-performance storage and network devices actually operate.
+
+The streaming DMA direction also deserves care. Use the correct direction flag, such as `DMA_TO_DEVICE`, `DMA_FROM_DEVICE`, or `DMA_BIDIRECTIONAL`, because the architecture and IOMMU code use that information to apply the right synchronization rules. `DMA_BIDIRECTIONAL` is not a harmless default; it is a weaker statement of intent and can impose avoidable costs.
+
+#### 19.3 DMA Debugging and Common Mistakes
+
+When bringing up a DMA driver, enable the kernel’s DMA-API debugging facilities if the configuration supports them. They can catch double unmaps, direction mismatches, mapping leaks, and other lifetime errors early enough to be understandable. The most common beginner mistakes are all variations of the same theme: forgetting that the DMA address space is an abstraction.
+
+Do not mix CPU physical addresses with DMA addresses. Do not keep using a streaming-mapped buffer after unmapping it. Do not map memory that the device will never actually access. Do not assume that a successful mapping on one machine means the code is portable to systems with non-coherent caches, SWIOTLB bounce buffering, or an active IOMMU. If a driver stays disciplined about those rules, the DMA API becomes manageable rather than mysterious.
+
+The following sample creates a synthetic platform device so the module can walk through a realistic DMA setup path without depending on external hardware. It sets a DMA mask, allocates coherent memory, performs a streaming mapping, and logs the resulting DMA addresses during probe. The sample stays within interfaces available on Linux v5.10, so it also builds cleanly on newer 6.x kernels without needing 6.x-only driver callbacks:
+
+```
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * dma.c - Minimal DMA API demonstration using a synthetic platform device.
+ *
+ * This module does not drive real hardware. It exists to show the shape of a
+ * modern DMA-capable probe path: set the DMA mask, allocate coherent memory,
+ * create a streaming mapping, and tear it all down cleanly.
+ */
+
+#include <linux/dma-mapping.h>
+#include <linux/init.h>
+#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/platform_device.h>
+#include <linux/slab.h>
+#include <linux/version.h>
+
+static unsigned int coherent_size = PAGE_SIZE;
+module_param(coherent_size, uint, 0444);
+MODULE_PARM_DESC(coherent_size, "Size of the coherent DMA buffer");
+
+static unsigned int streaming_size = PAGE_SIZE;
+module_param(streaming_size, uint, 0444);
+MODULE_PARM_DESC(streaming_size, "Size of the streaming DMA buffer");
+
+static u64 dma_demo_mask = DMA_BIT_MASK(32);
+
+struct dma_demo_dev {
+    void *coherent_buf;
+    dma_addr_t coherent_handle;
+    void *streaming_buf;
+    dma_addr_t streaming_handle;
+    size_t coherent_len;
+    size_t streaming_len;
+};
+
+static int dma_demo_probe(struct platform_device *pdev)
+{
+    struct device *dev = &pdev->dev;
+    struct dma_demo_dev *demo;
+    int ret;
+
+    ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+    if (ret)
+        return dev_err_probe(dev, ret, "failed to set DMA mask\n");
+
+    demo = devm_kzalloc(dev, sizeof(*demo), GFP_KERNEL);
+    if (!demo)
+        return -ENOMEM;
+
+    demo->coherent_len = coherent_size;
+    demo->streaming_len = streaming_size;
+
+    demo->coherent_buf = dmam_alloc_coherent(
+        dev, demo->coherent_len, &demo->coherent_handle, GFP_KERNEL);
+    if (!demo->coherent_buf)
+        return dev_err_probe(dev, -ENOMEM,
+                             "failed to allocate coherent buffer\n");
+
+    demo->streaming_buf = devm_kzalloc(dev, demo->streaming_len, GFP_KERNEL);
+    if (!demo->streaming_buf)
+        return -ENOMEM;
+
+    memset(demo->streaming_buf, 0x5a, demo->streaming_len);
+
+    demo->streaming_handle = dma_map_single(dev, demo->streaming_buf,
+                                            demo->streaming_len, DMA_TO_DEVICE);
+    if (dma_mapping_error(dev, demo->streaming_handle))
+        return dev_err_probe(dev, -EIO, "failed to map streaming buffer\n");
+
+    dma_unmap_single(dev, demo->streaming_handle, demo->streaming_len,
+                     DMA_TO_DEVICE);
+
+    platform_set_drvdata(pdev, demo);
+
+    dev_info(dev, "coherent=%pad/%zu streaming=%zu DMA mask=0x%llx\n",
+             &demo->coherent_handle, demo->coherent_len, demo->streaming_len,
+             (unsigned long long)*dev->dma_mask);
+
+    return 0;
+}
+
+/*
+ * The .remove callback changed from int to void return in Linux 6.11.
+ * Between 5.18 and 6.10 the void variant was spelled .remove_new while
+ * .remove still returned int.  On 5.10-5.17 only .remove (int) exists.
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0)
+static void dma_demo_remove(struct platform_device *pdev)
+{
+    dev_info(&pdev->dev, "DMA demo removed\n");
+}
+#else
+static int dma_demo_remove(struct platform_device *pdev)
+{
+    dev_info(&pdev->dev, "DMA demo removed\n");
+
+    return 0;
+}
+#endif
+
+static struct platform_driver dma_demo_driver = {
+.probe = dma_demo_probe,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+.remove = dma_demo_remove,
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 18, 0)
+.remove_new = dma_demo_remove,
+#else
+.remove = dma_demo_remove,
+#endif
+.driver = {
+.name = "lkmpg_dma_demo",
+},
+};
+
+static struct platform_device *dma_demo_pdev;
+
+static int __init dma_demo_init(void)
+{
+    int ret;
+
+    dma_demo_pdev =
+        platform_device_alloc("lkmpg_dma_demo", PLATFORM_DEVID_NONE);
+    if (!dma_demo_pdev)
+        return -ENOMEM;
+
+    dma_demo_pdev->dev.dma_mask = &dma_demo_mask;
+    dma_demo_pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+
+    ret = platform_device_add(dma_demo_pdev);
+    if (ret) {
+        platform_device_put(dma_demo_pdev);
+        return ret;
+    }
+
+    ret = platform_driver_register(&dma_demo_driver);
+    if (ret) {
+        platform_device_unregister(dma_demo_pdev);
+        return ret;
+    }
+
+    return 0;
+}
+
+static void __exit dma_demo_exit(void)
+{
+    platform_driver_unregister(&dma_demo_driver);
+    platform_device_unregister(dma_demo_pdev);
+}
+
+module_init(dma_demo_init);
+module_exit(dma_demo_exit);
+
+MODULE_DESCRIPTION("LKMPG DMA API demo module");
+MODULE_LICENSE("GPL");
+```
+
+Some drivers also map buffers into userspace with `mmap`. That can provide zero-copy data paths, but it introduces its own lifetime and coherency problems. The `mmap` file operation is therefore not just a performance feature; it is an ABI commitment. If a driver exposes memory this way, it must define what happens across fork, device removal, short-lived mappings, and cache visibility boundaries. That is why many drivers begin with `read()` and `write()` interfaces and only add `mmap` when measurement shows the extra complexity is worth it.

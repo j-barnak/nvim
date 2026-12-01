@@ -7,7 +7,7 @@ project.
 
 To create a new Rust project,
 
-```sh
+```bash
 # A binary
 cargo new foo
 
@@ -20,7 +20,7 @@ a library, but all of the concepts are the same.
 
 After the above commands, you should see a file hierarchy like this:
 
-```txt
+```text
 .
 ├── bar
 │   ├── Cargo.toml

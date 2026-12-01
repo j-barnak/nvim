@@ -11,7 +11,7 @@ If your function is generic over a trait but you don't mind the specific type, y
 
 For example, consider the following code:
 
-```rust,editable
+```rust
 fn parse_csv_document<R: std::io::BufRead>(src: R) -> std::io::Result<Vec<Vec<String>>> {
     src.lines()
         .map(|line| {
@@ -30,7 +30,7 @@ fn parse_csv_document<R: std::io::BufRead>(src: R) -> std::io::Result<Vec<Vec<St
 `parse_csv_document` is generic, allowing it to take any type which implements BufRead, such as `BufReader<File>` or `[u8]`,
 but it's not important what type `R` is, and `R` is only used to declare the type of `src`, so the function can also be written as:
 
-```rust,editable
+```rust
 fn parse_csv_document(src: impl std::io::BufRead) -> std::io::Result<Vec<Vec<String>>> {
     src.lines()
         .map(|line| {
@@ -53,7 +53,7 @@ Note that using `impl Trait` as an argument type means that you cannot explicitl
 If your function returns a type that implements `MyTrait`, you can write its
 return type as `-> impl MyTrait`. This can help simplify your type signatures quite a lot!
 
-```rust,editable
+```rust
 use std::iter;
 use std::vec::IntoIter;
 
@@ -93,7 +93,7 @@ closure has its own unnamed concrete type. Before `impl Trait` syntax, you had
 to allocate on the heap in order to return a closure. But now you can do it all
 statically, like this:
 
-```rust,editable
+```rust
 // Returns a function that adds `y` to its input
 fn make_adder_function(y: i32) -> impl Fn(i32) -> i32 {
     let closure = move |x: i32| { x + y };
@@ -111,7 +111,7 @@ closures! This makes using `map` and `filter` easier. Because closure types don'
 have names, you can't write out an explicit return type if your function returns
 iterators with closures. But with `impl Trait` you can do this easily:
 
-```rust,editable
+```rust
 fn double_positives<'a>(numbers: &'a Vec<i32>) -> impl Iterator<Item = i32> + 'a {
     numbers
         .iter()

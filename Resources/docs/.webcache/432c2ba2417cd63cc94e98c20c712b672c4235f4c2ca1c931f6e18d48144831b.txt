@@ -1,0 +1,175 @@
+### 9 debugfs: Flexible debugging interfaces
+
+debugfs is a lightweight filesystem for exporting debugging information from the kernel to userspace. Unlike `sysfs`, it is not intended to provide a stable userspace ABI, and unlike `/proc` it does not try to model processes or broader kernel state. That makes it a good fit for ad hoc diagnostics, counters, and developer-oriented control points while a module is under active development.
+
+The canonical introduction is [Documentation/filesystems/debugfs.rst](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/Documentation/filesystems/debugfs.rst), which describes both the design goals and the helper APIs. On most systems, debugfs is mounted at `/sys/kernel/debug`:
+
+```
+mount | grep debugfs
+ls -l /sys/kernel/debug
+```
+
+To use the interface, include [include/linux/debugfs.h](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/include/linux/debugfs.h) and create a top-level directory for your module:
+
+```
+struct dentry *debugfs_create_dir(const char *name, struct dentry *parent);
+```
+
+Passing `NULL` as the parent places the new directory at the root of debugfs. When you unload the module, remove the whole subtree with `debugfs_remove_recursive()`. Note that `debugfs_create_dir()` and the other `debugfs_create_*()` helpers are designed to be used in a fire-and-forget fashion: their return values should not be checked. If debugfs is unavailable or an entry cannot be created, the helpers return an error pointer that is silently accepted by subsequent calls and by `debugfs_remove_recursive()`, so the module continues to work without its debug interface.
+
+For simple scalar values, debugfs provides typed helpers that map a kernel variable directly to a file. Common examples include `debugfs_create_u32()`, `debugfs_create_bool()`, and the hexadecimal variants such as `debugfs_create_x32()`. These helpers are convenient when the data already lives in a fixed-size variable and does not need custom formatting.
+
+The following example creates a debugfs directory and exports a writable integer plus a boolean flag:
+
+```
+/*
+ * hello-debugfs.c - Export simple values through debugfs.
+ */
+#include <linux/debugfs.h>
+#include <linux/init.h>
+#include <linux/module.h>
+#include <linux/moduleparam.h>
+#include <linux/printk.h>
+
+MODULE_DESCRIPTION("Export simple values through debugfs");
+MODULE_LICENSE("GPL");
+
+#define DEBUGFS_DIR "lkmpg_debugfs"
+
+static struct dentry *debugfs_dir;
+
+static u32 debug_value = 42;
+static bool debug_enabled = true;
+
+module_param(debug_value, uint, 0600);
+MODULE_PARM_DESC(debug_value, "Value exported through both sysfs and debugfs");
+
+module_param(debug_enabled, bool, 0600);
+MODULE_PARM_DESC(debug_enabled, "Enable or disable the example flag");
+
+static int __init hello_debugfs_init(void)
+{
+    debugfs_dir = debugfs_create_dir(DEBUGFS_DIR, NULL);
+
+    debugfs_create_u32("debug_value", 0600, debugfs_dir, &debug_value);
+    debugfs_create_bool("debug_enabled", 0600, debugfs_dir, &debug_enabled);
+
+    pr_info("debugfs interface registered under /sys/kernel/debug/%s\n",
+            DEBUGFS_DIR);
+    return 0;
+}
+
+static void __exit hello_debugfs_exit(void)
+{
+    debugfs_remove_recursive(debugfs_dir);
+    pr_info("debugfs example removed\n");
+}
+
+module_init(hello_debugfs_init);
+module_exit(hello_debugfs_exit);
+```
+
+If you need a custom text format or more control over reads and writes, create a file with your own `struct file_operations`:
+
+```
+struct dentry *debugfs_create_file(const char *name, umode_t mode,
+                                   struct dentry *parent, void *data,
+                                   const struct file_operations *fops);
+```
+
+debugfs also includes helpers for a few common read-only payloads. One of them is `debugfs_create_blob()`, which exposes an existing memory region as a file.
+
+The next example combines both approaches by creating a writable debugfs file and a read-only blob in the same directory:
+
+```
+/*
+ * hello-debugfs-file.c - Custom debugfs file and blob examples.
+ */
+#include <linux/debugfs.h>
+#include <linux/fs.h>
+#include <linux/init.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/printk.h>
+#include <linux/uaccess.h>
+
+MODULE_DESCRIPTION("Custom debugfs file and blob examples");
+MODULE_LICENSE("GPL");
+
+#define DEBUGFS_DIR "lkmpg_debugfs_file"
+#define MESSAGE_MAX_LEN 128
+
+static struct dentry *debugfs_dir;
+static DEFINE_MUTEX(message_lock);
+static char message[MESSAGE_MAX_LEN] = "debugfs says hello\n";
+static size_t message_len = sizeof("debugfs says hello\n") - 1;
+
+static const char blob_data[] =
+    "This blob is read-only and exported with debugfs_create_blob().\n";
+static struct debugfs_blob_wrapper debug_blob = {
+    .data = (void *)blob_data,
+    .size = sizeof(blob_data) - 1,
+};
+
+static ssize_t message_read(struct file *file, char __user *buffer, size_t len,
+                            loff_t *ppos)
+{
+    ssize_t ret;
+
+    mutex_lock(&message_lock);
+    ret = simple_read_from_buffer(buffer, len, ppos, message, message_len);
+    mutex_unlock(&message_lock);
+
+    return ret;
+}
+
+static ssize_t message_write(struct file *file, const char __user *buffer,
+                             size_t len, loff_t *ppos)
+{
+    ssize_t copied;
+
+    if (*ppos != 0)
+        return -EINVAL;
+
+    mutex_lock(&message_lock);
+    copied =
+        simple_write_to_buffer(message, sizeof(message) - 1, ppos, buffer, len);
+    if (copied > 0) {
+        message_len = *ppos;
+        message[message_len] = \0;
+    }
+    mutex_unlock(&message_lock);
+
+    return copied;
+}
+
+static const struct file_operations message_fops = {
+    .owner = THIS_MODULE,
+    .read = message_read,
+    .write = message_write,
+    .llseek = default_llseek,
+};
+
+static int __init hello_debugfs_file_init(void)
+{
+    debugfs_dir = debugfs_create_dir(DEBUGFS_DIR, NULL);
+
+    debugfs_create_file("message", 0600, debugfs_dir, NULL, &message_fops);
+    debugfs_create_blob("blob", 0400, debugfs_dir, &debug_blob);
+
+    pr_info("debugfs file example registered under /sys/kernel/debug/%s\n",
+            DEBUGFS_DIR);
+    return 0;
+}
+
+static void __exit hello_debugfs_file_exit(void)
+{
+    debugfs_remove_recursive(debugfs_dir);
+    pr_info("debugfs file example removed\n");
+}
+
+module_init(hello_debugfs_file_init);
+module_exit(hello_debugfs_file_exit);
+```
+
+Because debugfs is explicitly for debugging, its contents should be treated as implementation details rather than a supported external interface. If a setting must remain stable for tooling, scripts, or end users, prefer `sysfs` or another documented ABI instead.

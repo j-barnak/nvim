@@ -1,52 +1,44 @@
 # Initialize the .git directory
 
-*Difficulty: very_easy*
+*Difficulty: very easy*
 
 All the data for a Git repository — from its commit history to its configuration — lives inside a hidden folder called `.git`. It’s created when you initialize a new repository with `git init`. In this stage, you’ll implement that command yourself.
 
-<!--
+> [!NOTE]
+> The rest of this stage is commented out in the course source (the course site no longer shows it); it is kept here for reference.
 
-### The `git init` command
+## The `git init` command
 
-<details>
-  <summary>Click to expand/collapse</summary>
+`git init` initializes a Git repository by creating a `.git` directory with some files
+& directories inside it.
 
-  `git init` initializes a Git repository by creating a `.git` directory with some files
-  & directories inside it.
+You can learn more about what's inside the `.git` folder [here](https://blog.meain.io/2023/what-is-in-dot-git/). We've
+included a description of the files & directores we'll be dealing with in this stage below.
 
-  You can learn more about what's inside the `.git` folder [here](https://blog.meain.io/2023/what-is-in-dot-git/). We've
-  included a description of the files & directores we'll be dealing with in this stage below.
+## The `.git` directory
 
-</details>
+At a bare minimum, a `.git` directory should contain the following files & directories:
 
-### The `.git` directory
+```
+- .git/
+  - objects/
+  - refs/
+  - HEAD (should contain "ref: refs/heads/main\n" for a new repository)
+```
 
-<details>
-  <summary>Click to expand/collapse</summary>
+- `objects/`
+  - This directory contains [Git objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects).
+  - We'll learn more about what Git objects are in later stages.
+- `refs/`
+  - This directory contains [Git references](https://git-scm.com/book/en/v2/Git-Internals-Git-References).
+  - We'll deal with this in later stages too.
+- `HEAD`
+  - This file contains a reference to the currently checked out branch.
+  - For a new repository, it's contents will be `ref: refs/heads/main\n`.
 
-  At a bare minimum, a `.git` directory should contain the following files & directories:
+You can learn more about these in detail [here](https://blog.meain.io/2023/what-is-in-dot-git/).
 
-  ```
-  - .git/
-    - objects/
-    - refs/
-    - HEAD (should contain "ref: refs/heads/main\n" for a new repository)
-  ```
-
-  - `objects/`
-    - This directory contains [Git objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects).
-    - We'll learn more about what Git objects are in later stages.
-  - `refs/`
-    - This directory contains [Git references](https://git-scm.com/book/en/v2/Git-Internals-Git-References).
-    - We'll deal with this in later stages too.
-  - `HEAD`
-    - This file contains a reference to the currently checked out branch.
-    - For a new repository, it's contents will be `ref: refs/heads/main\n`.
-
-  You can learn more about these in detail [here](https://blog.meain.io/2023/what-is-in-dot-git/).
-</details>
-
-### Tests
+## Tests
 
 The tester will run your program in a new empty directory like this:
 
@@ -77,12 +69,10 @@ $ test -f .git/HEAD
 $ cat .git/HEAD
 ```
 
-### Notes
+## Notes
 
 - Git actually creates more files & directories than the ones mentioned above when you run `git init`. We've only included the ones
   that are absolutely necessary for Git to function properly.
 - The `.git/HEAD` file has a newline at the end.
 - The `.git/HEAD` file can contain either `ref: refs/heads/main\n` or `ref: refs/heads/master\n`, the tester will
   work with either of these.
-
--->

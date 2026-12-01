@@ -6,7 +6,7 @@ hit another node that's the head of another list *somewhere*, we won't
 recursively drop it. However it's still a thing we should care about, and
 how to deal with isn't as clear. Here's how we solved it before:
 
-```rust ,ignore
+```rust
 impl<T> Drop for List<T> {
     fn drop(&mut self) {
         let mut cur_link = self.head.take();
@@ -19,7 +19,7 @@ impl<T> Drop for List<T> {
 
 The problem is the body of the loop:
 
-```rust ,ignore
+```rust
 cur_link = boxed_node.next.take();
 ```
 
@@ -32,7 +32,7 @@ know when to stop: whenever we *can't* hoist out the Node.
 
 And look at that, Rc has a method that does exactly this: `try_unwrap`:
 
-```rust ,ignore
+```rust
 impl<T> Drop for List<T> {
     fn drop(&mut self) {
         let mut head = self.head.take();

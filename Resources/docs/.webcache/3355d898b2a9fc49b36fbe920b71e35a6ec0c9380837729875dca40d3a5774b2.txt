@@ -6,16 +6,18 @@
 
 On a NUMA system each physical CPU socket (a **node**) owns a bank of memory. The kernel represents each node as a `pg_data_t` (also called `pgdat`). Each `pgdat` contains one or more zones (`struct zone`), and each zone maintains its own watermark thresholds.
 
-    System with 2 NUMA nodes
-    ────────────────────────────────────────────────────────────
-      Node 0 (pgdat 0)                Node 1 (pgdat 1)
-      ┌────────────────────┐          ┌────────────────────┐
-      │ zone: ZONE_DMA     │          │ zone: ZONE_DMA     │
-      │ zone: ZONE_DMA32   │          │ zone: ZONE_DMA32   │
-      │ zone: ZONE_NORMAL  │          │ zone: ZONE_NORMAL  │
-      │                    │          │                    │
-      │  kswapd0 thread    │          │  kswapd1 thread    │
-      └────────────────────┘          └────────────────────┘
+```
+System with 2 NUMA nodes
+────────────────────────────────────────────────────────────
+  Node 0 (pgdat 0)                Node 1 (pgdat 1)
+  ┌────────────────────┐          ┌────────────────────┐
+  │ zone: ZONE_DMA     │          │ zone: ZONE_DMA     │
+  │ zone: ZONE_DMA32   │          │ zone: ZONE_DMA32   │
+  │ zone: ZONE_NORMAL  │          │ zone: ZONE_NORMAL  │
+  │                    │          │                    │
+  │  kswapd0 thread    │          │  kswapd1 thread    │
+  └────────────────────┘          └────────────────────┘
+```
 
 There is **one kswapd kernel thread per node**, not one for the whole system. Reclaim accounting, watermarks, and LRU lists are all per-node. This is the fundamental fact that drives everything else in this document.
 
@@ -25,41 +27,45 @@ There is **one kswapd kernel thread per node**, not one for the whole system. Re
 
 Every `struct zone` stores its own watermark array:
 
-    /* include/linux/mmzone.h */
-    enum zone_watermarks {
-        WMARK_MIN,
-        WMARK_LOW,
-        WMARK_HIGH,
-        WMARK_PROMO,        /* used when memory-tiering NUMA balancing is on */
-        NR_WMARK
-    };
+```
+/* include/linux/mmzone.h */
+enum zone_watermarks {
+    WMARK_MIN,
+    WMARK_LOW,
+    WMARK_HIGH,
+    WMARK_PROMO,        /* used when memory-tiering NUMA balancing is on */
+    NR_WMARK
+};
 
-    struct zone {
-        /* ... */
-        unsigned long _watermark[NR_WMARK];
-        unsigned long watermark_boost;   /* temporary boost after fragmentation events */
-        /* ... */
-    };
+struct zone {
+    /* ... */
+    unsigned long _watermark[NR_WMARK];
+    unsigned long watermark_boost;   /* temporary boost after fragmentation events */
+    /* ... */
+};
+```
 
 The accessor macros add `watermark_boost` to the stored value:
 
-    static inline unsigned long wmark_pages(const struct zone *z,
-                                             enum zone_watermarks w)
-    {
-        return z->_watermark[w] + z->watermark_boost;
-    }
+```
+static inline unsigned long wmark_pages(const struct zone *z,
+                                         enum zone_watermarks w)
+{
+    return z->_watermark[w] + z->watermark_boost;
+}
 
-    static inline unsigned long min_wmark_pages(const struct zone *z)  { ... }
-    static inline unsigned long low_wmark_pages(const struct zone *z)  { ... }
-    static inline unsigned long high_wmark_pages(const struct zone *z) { ... }
-    static inline unsigned long promo_wmark_pages(const struct zone *z){ ... }
+static inline unsigned long min_wmark_pages(const struct zone *z)  { ... }
+static inline unsigned long low_wmark_pages(const struct zone *z)  { ... }
+static inline unsigned long high_wmark_pages(const struct zone *z) { ... }
+static inline unsigned long promo_wmark_pages(const struct zone *z){ ... }
+```
 
 The watermarks control two different reclaim paths:
 
-| Condition                           | Action                                         |
-|-------------------------------------|------------------------------------------------|
-| free pages \< low_wmark_pages(zone) | wakeup_kswapd() — wake the node's kswapd       |
-| free pages \< min_wmark_pages(zone) | Direct reclaim — the allocating process blocks |
+| Condition                          | Action                                         |
+|------------------------------------|------------------------------------------------|
+| free pages < low_wmark_pages(zone) | wakeup_kswapd() — wake the node's kswapd       |
+| free pages < min_wmark_pages(zone) | Direct reclaim — the allocating process blocks |
 
 Because each zone on each node has its own watermarks, **Node 1 can be at `WMARK_MIN` while Node 0 sits comfortably above `WMARK_HIGH`**. The kernel does not average watermarks across nodes.
 
@@ -71,16 +77,18 @@ Because each zone on each node has its own watermarks, **Node 1 can be at `WMARK
 
 `kswapd_run()` creates one kernel thread per node at boot:
 
-    /* mm/vmscan.c */
-    void __meminit kswapd_run(int nid)
-    {
-        pg_data_t *pgdat = NODE_DATA(nid);
-        /* ... */
-        pgdat->kswapd = kthread_create_on_node(kswapd, pgdat, nid,
-                                                "kswapd%d", nid);
-        /* ... */
-        wake_up_process(pgdat->kswapd);
-    }
+```
+/* mm/vmscan.c */
+void __meminit kswapd_run(int nid)
+{
+    pg_data_t *pgdat = NODE_DATA(nid);
+    /* ... */
+    pgdat->kswapd = kthread_create_on_node(kswapd, pgdat, nid,
+                                            "kswapd%d", nid);
+    /* ... */
+    wake_up_process(pgdat->kswapd);
+}
+```
 
 Each thread is pinned to its node (`kthread_create_on_node`) so allocations made by kswapd itself come from the correct local pool. The `pgdat` pointer stored in `pg_data_t::kswapd` is that node's thread handle.
 
@@ -88,17 +96,19 @@ Each thread is pinned to its node (`kthread_create_on_node`) so allocations made
 
 `wakeup_kswapd()` is called from the page allocator (`mm/page_alloc.c`) whenever an allocation is attempted against a zone whose free pages are below `WMARK_LOW`:
 
-    /* mm/vmscan.c */
-    void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
-                       enum zone_type highest_zoneidx)
-    {
-        pg_data_t *pgdat = zone->zone_pgdat;   /* the zone's owning node */
-        /* ... */
-        if (READ_ONCE(pgdat->kswapd_order) < order)
-            WRITE_ONCE(pgdat->kswapd_order, order);
-        /* ... */
-        wake_up_interruptible(&pgdat->kswapd_wait);
-    }
+```
+/* mm/vmscan.c */
+void wakeup_kswapd(struct zone *zone, gfp_t gfp_flags, int order,
+                   enum zone_type highest_zoneidx)
+{
+    pg_data_t *pgdat = zone->zone_pgdat;   /* the zone's owning node */
+    /* ... */
+    if (READ_ONCE(pgdat->kswapd_order) < order)
+        WRITE_ONCE(pgdat->kswapd_order, order);
+    /* ... */
+    wake_up_interruptible(&pgdat->kswapd_wait);
+}
+```
 
 Only the **zone's owning node's kswapd** is woken. A shortage on Node 1 does not automatically wake kswapd on Node 0.
 
@@ -106,23 +116,27 @@ Only the **zone's owning node's kswapd** is woken. A shortage on Node 1 does not
 
 Once woken, the kswapd thread calls `balance_pgdat()`:
 
-    /* mm/vmscan.c */
-    static int balance_pgdat(pg_data_t *pgdat, int order, int highest_zoneidx)
+```
+/* mm/vmscan.c */
+static int balance_pgdat(pg_data_t *pgdat, int order, int highest_zoneidx)
+```
 
 `balance_pgdat()` loops over the node's zones in priority order, calling `shrink_node()` until all managed zones are balanced. "Balanced" is tested by `pgdat_balanced()`:
 
-    /* mm/vmscan.c */
-    static bool pgdat_balanced(pg_data_t *pgdat, int order, int highest_zoneidx)
-    {
-        /* ... */
-        for_each_managed_zone_pgdat(zone, pgdat, i, highest_zoneidx) {
-            if (sysctl_numa_balancing_mode & NUMA_BALANCING_MEMORY_TIERING)
-                mark = promo_wmark_pages(zone);
-            else
-                mark = high_wmark_pages(zone);
-            /* check free pages >= mark ... */
-        }
+```
+/* mm/vmscan.c */
+static bool pgdat_balanced(pg_data_t *pgdat, int order, int highest_zoneidx)
+{
+    /* ... */
+    for_each_managed_zone_pgdat(zone, pgdat, i, highest_zoneidx) {
+        if (sysctl_numa_balancing_mode & NUMA_BALANCING_MEMORY_TIERING)
+            mark = promo_wmark_pages(zone);
+        else
+            mark = high_wmark_pages(zone);
+        /* check free pages >= mark ... */
     }
+}
+```
 
 kswapd reclaims until every zone on **its own node** is above `WMARK_HIGH`. It has no obligation to reclaim from a remote node, and it does not look at the remote node's watermarks.
 
@@ -130,7 +144,7 @@ kswapd reclaims until every zone on **its own node** is above `WMARK_HIGH`. It h
 
 |                 | kswapd (background)     | Direct reclaim                               |
 |-----------------|-------------------------|----------------------------------------------|
-| Triggered by    | free pages \< WMARK_LOW | free pages \< WMARK_MIN                      |
+| Triggered by    | free pages < WMARK_LOW  | free pages < WMARK_MIN                       |
 | Who reclaims    | Dedicated kernel thread | The allocating process itself                |
 | Process latency | None (async)            | Process blocks                               |
 | Entry point     | `balance_pgdat()`       | try_to_free_pages() → do_try_to_free_pages() |
@@ -150,28 +164,30 @@ When `CONFIG_NUMA_BALANCING` is on, the kernel periodically scans a task's VMA w
 
 `do_numa_page()` calls `numa_migrate_check()` to decide whether the faulting page should move to the local node. If migration is warranted, it proceeds through `migrate_misplaced_folio_prepare()` and `migrate_misplaced_folio()`:
 
-    /* mm/memory.c */
-    static vm_fault_t do_numa_page(struct vm_fault *vmf)
-    {
-        /* ... */
-        target_nid = numa_migrate_check(folio, vmf, vmf->address, &flags,
-                                         writable, &last_cpupid);
-        if (target_nid == NUMA_NO_NODE)
-            goto out_map;               /* stay put */
+```
+/* mm/memory.c */
+static vm_fault_t do_numa_page(struct vm_fault *vmf)
+{
+    /* ... */
+    target_nid = numa_migrate_check(folio, vmf, vmf->address, &flags,
+                                     writable, &last_cpupid);
+    if (target_nid == NUMA_NO_NODE)
+        goto out_map;               /* stay put */
 
-        if (migrate_misplaced_folio_prepare(folio, vma, target_nid)) {
-            flags |= TNF_MIGRATE_FAIL;
-            goto out_map;
-        }
-        if (!migrate_misplaced_folio(folio, target_nid)) {
-            nid = target_nid;
-            flags |= TNF_MIGRATED;      /* moved to local node */
-            task_numa_fault(last_cpupid, nid, nr_pages, flags);
-            return 0;
-        }
+    if (migrate_misplaced_folio_prepare(folio, vma, target_nid)) {
         flags |= TNF_MIGRATE_FAIL;
-        /* ... */
+        goto out_map;
     }
+    if (!migrate_misplaced_folio(folio, target_nid)) {
+        nid = target_nid;
+        flags |= TNF_MIGRATED;      /* moved to local node */
+        task_numa_fault(last_cpupid, nid, nr_pages, flags);
+        return 0;
+    }
+    flags |= TNF_MIGRATE_FAIL;
+    /* ... */
+}
+```
 
 The same pattern applies to transparent huge pages, handled in `mm/huge_memory.c`.
 
@@ -179,23 +195,25 @@ The same pattern applies to transparent huge pages, handled in `mm/huge_memory.c
 
 When a remote page is accessed:
 
-    Remote page accessed on Node 0 by CPU on Node 0
-                   │
-                   ▼
-             NUMA hint fault fires
-             (do_numa_page called)
-                   │
-       ┌───────────┴───────────┐
-       │                       │
-       ▼                       ▼
-    Migration succeeds     Migration fails
-    (page moves to         (page stays on
-     Node 0 — promotion)    Node 1 — remote)
-                   │                   │
-                   ▼                   ▼
-         Page now on Node 0's    Page stays on Node 1's
-         LRU — ages normally      LRU — aged and potentially
-                                   reclaimed by kswapd1
+```
+Remote page accessed on Node 0 by CPU on Node 0
+               │
+               ▼
+         NUMA hint fault fires
+         (do_numa_page called)
+               │
+   ┌───────────┴───────────┐
+   │                       │
+   ▼                       ▼
+Migration succeeds     Migration fails
+(page moves to         (page stays on
+ Node 0 — promotion)    Node 1 — remote)
+               │                   │
+               ▼                   ▼
+     Page now on Node 0's    Page stays on Node 1's
+     LRU — ages normally      LRU — aged and potentially
+                               reclaimed by kswapd1
+```
 
 Pages that cannot be migrated (for example because Node 0 is low on memory itself, or the page is shared and migration is blocked) stay on Node 1's LRU. Node 1's kswapd will eventually reclaim them as cold pages, regardless of whether the faulting process is still actively using them on Node 0.
 
@@ -215,26 +233,32 @@ When `sysctl_numa_balancing_mode` has `NUMA_BALANCING_MEMORY_TIERING` set (used 
 
 The bits are defined in `include/uapi/linux/mempolicy.h`:
 
-    #define RECLAIM_ZONE    (1<<0)  /* enable zone/node reclaim */
-    #define RECLAIM_WRITE   (1<<1)  /* writeback dirty pages during reclaim */
-    #define RECLAIM_UNMAP   (1<<2)  /* unmap mapped pages during reclaim */
+```
+#define RECLAIM_ZONE    (1<<0)  /* enable zone/node reclaim */
+#define RECLAIM_WRITE   (1<<1)  /* writeback dirty pages during reclaim */
+#define RECLAIM_UNMAP   (1<<2)  /* unmap mapped pages during reclaim */
+```
 
 `node_reclaim_enabled()` returns true when any of these bits is set:
 
-    /* mm/internal.h */
-    static inline bool node_reclaim_enabled(void)
-    {
-        return node_reclaim_mode & (RECLAIM_ZONE|RECLAIM_WRITE|RECLAIM_UNMAP);
-    }
+```
+/* mm/internal.h */
+static inline bool node_reclaim_enabled(void)
+{
+    return node_reclaim_mode & (RECLAIM_ZONE|RECLAIM_WRITE|RECLAIM_UNMAP);
+}
+```
 
 When enabled and an allocation misses its preferred zone's watermark, `get_page_from_freelist()` in `mm/page_alloc.c` calls `node_reclaim()` on the local node before moving on to remote zones:
 
-    /* mm/page_alloc.c */
-    if (!node_reclaim_enabled() ||
-        !zone_allows_reclaim(zonelist_zone(ac->preferred_zoneref), zone))
-        continue;
+```
+/* mm/page_alloc.c */
+if (!node_reclaim_enabled() ||
+    !zone_allows_reclaim(zonelist_zone(ac->preferred_zoneref), zone))
+    continue;
 
-    ret = node_reclaim(zone->zone_pgdat, gfp_mask, order);
+ret = node_reclaim(zone->zone_pgdat, gfp_mask, order);
+```
 
 `zone_allows_reclaim()` enforces a NUMA distance gate: reclaim is only attempted if the target zone's node is within `node_reclaim_distance` of the preferred zone's node (default: `RECLAIM_DISTANCE = 30` in `include/linux/topology.h`). This prevents the allocator from doing expensive local reclaim to avoid a remote node that is actually close by.
 
@@ -266,8 +290,10 @@ Enabling `zone_reclaim_mode` on a shared-memory workload or a workload with a wo
 
 Consider a two-node system where Node 1's allocations are exhausting local memory:
 
-    Node 0: 20 GB free (comfortably above WMARK_HIGH)
-    Node 1:  1 GB free (below WMARK_LOW, kswapd1 running hard)
+```
+Node 0: 20 GB free (comfortably above WMARK_HIGH)
+Node 1:  1 GB free (below WMARK_LOW, kswapd1 running hard)
+```
 
 With `zone_reclaim_mode = 0` (the default), what happens to a process running on Node 1?
 
@@ -292,7 +318,9 @@ Processes on Node 1 **do not automatically migrate to Node 0** when Node 1 is un
 
 `/proc/vmstat` reports system-wide counters. The most relevant for reclaim:
 
-    grep -E 'pgsteal|pgscan|kswapd' /proc/vmstat
+```
+grep -E 'pgsteal|pgscan|kswapd' /proc/vmstat
+```
 
 Key fields (string names from `mm/vmstat.c`):
 
@@ -314,20 +342,24 @@ Key fields (string names from `mm/vmstat.c`):
 
 Each node exposes its own vmstat counters through sysfs:
 
-    # Per-node free pages
-    cat /sys/devices/system/node/node0/vmstat
-    cat /sys/devices/system/node/node1/vmstat
+```
+# Per-node free pages
+cat /sys/devices/system/node/node0/vmstat
+cat /sys/devices/system/node/node1/vmstat
 
-    # Example fields visible here:
-    # nr_inactive_anon, nr_active_anon, nr_inactive_file, nr_active_file
-    # pgsteal_kswapd, pgscan_kswapd, pgsteal_direct, pgscan_direct
+# Example fields visible here:
+# nr_inactive_anon, nr_active_anon, nr_inactive_file, nr_active_file
+# pgsteal_kswapd, pgscan_kswapd, pgsteal_direct, pgscan_direct
+```
 
 Comparing `pgsteal_kswapd` between nodes reveals which node is bearing the reclaim burden. A large asymmetry often indicates a memory placement problem.
 
 ### NUMA allocation counters
 
-    numastat          # per-node hit/miss counters (reads /sys/devices/system/node/nodeN/numastat)
-    numastat -p <pid> # per-process NUMA mapping
+```
+numastat          # per-node hit/miss counters (reads /sys/devices/system/node/nodeN/numastat)
+numastat -p <pid> # per-process NUMA mapping
+```
 
 The relevant per-node counters in `/sys/devices/system/node/nodeN/numastat`:
 
@@ -344,7 +376,9 @@ A rising `numa_miss` on Node 1 alongside active kswapd reclaim on Node 1 is the 
 
 ### NUMA balancing counters
 
-    grep numa /proc/vmstat
+```
+grep numa /proc/vmstat
+```
 
 | Counter                  | Meaning                                                     |
 |--------------------------|-------------------------------------------------------------|
@@ -362,14 +396,16 @@ A low `numa_pages_migrated` / `numa_hint_faults` ratio means most hint faults ar
 
 When a large shared-memory dataset (e.g., a database buffer pool, a shared queue) is allocated entirely on one node, any memory pressure on that node will evict parts of that dataset. Interleaving spreads the allocation — and the pressure — across all nodes:
 
-    /* Application code */
-    #include <numaif.h>
+```
+/* Application code */
+#include <numaif.h>
 
-    unsigned long nodemask = 0x3;  /* nodes 0 and 1 */
-    mbind(addr, length, MPOL_INTERLEAVE, &nodemask, 2, 0);
+unsigned long nodemask = 0x3;  /* nodes 0 and 1 */
+mbind(addr, length, MPOL_INTERLEAVE, &nodemask, 2, 0);
 
-    # At process start
-    numactl --interleave=all ./my_application
+# At process start
+numactl --interleave=all ./my_application
+```
 
 The tradeoff: individual accesses will sometimes be remote, increasing average latency. This is usually worthwhile when the dataset is too large to fit on one node or when multiple NUMA-local processes all need the same data.
 
@@ -399,7 +435,7 @@ The `node_reclaim_distance` variable in `mm/page_alloc.c` defaults to `RECLAIM_D
 | File                             | What it contains                                                                                                             |
 |----------------------------------|------------------------------------------------------------------------------------------------------------------------------|
 | `mm/vmscan.c`                    | kswapd() , kswapd_run() , balance_pgdat() , pgdat_balanced() , wakeup_kswapd() , node_reclaim() , node_reclaim_mode variable |
-| `mm/page_alloc.c`                | get_page_from_freelist() , zone_watermark_ok() , \_\_zone_watermark_ok() , zone_allows_reclaim() , node_reclaim_distance     |
+| `mm/page_alloc.c`                | get_page_from_freelist() , zone_watermark_ok() , __zone_watermark_ok() , zone_allows_reclaim() , node_reclaim_distance       |
 | `include/linux/mmzone.h`         | struct zone (watermark fields), struct pglist_data (kswapd fields), enum zone_watermarks , watermark accessor inlines        |
 | `mm/migrate.c`                   | migrate_misplaced_folio() , migrate_misplaced_folio_prepare() , migrate_pages()                                              |
 | `mm/memory.c`                    | do_numa_page() , numa_migrate_check()                                                                                        |

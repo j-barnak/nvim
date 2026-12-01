@@ -16,7 +16,7 @@ And we won't make *any* mistakes.
 
 Let's add a new file called `fifth.rs`:
 
-```rust ,ignore
+```rust
 // in lib.rs
 
 pub mod first;

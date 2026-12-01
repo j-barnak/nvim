@@ -18,8 +18,7 @@ The assembly code is now behind us, and we are back in C. The kernel is still fa
 
 But before we reach the initialization of the Interrupt Descriptor Table, the kernel has a few smaller tasks to finish. The first C code starts with build-time sanity checks:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L228-L236 -->
-```C
+```c
 	BUILD_BUG_ON(MODULES_VADDR < __START_KERNEL_map);
 	BUILD_BUG_ON(MODULES_VADDR - __START_KERNEL_map < KERNEL_IMAGE_SIZE);
 	BUILD_BUG_ON(MODULES_LEN + KERNEL_IMAGE_SIZE > 2*PUD_SIZE);
@@ -35,8 +34,7 @@ The `BUILD_BUG_ON` macro validates its condition at compile time. If the conditi
 
 The next step after these sanity checks is quite interesting. Did you know that accessing a CPU register can be more expensive than accessing memory? If you have not spent much time with system programming or reading Intel manuals from cover to cover, this statement may sound surprising. The next function after the sanity checks is a good example of such a case:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L238-L238 -->
-```C
+```c
 	cr4_init_shadow();
 ```
 
@@ -48,10 +46,14 @@ We have already met the [`cr4` control register](https://en.wikipedia.org/wiki/C
 The kernel preserves the value of this register because it is used quite often. We will see many examples later. Reading and writing this register is an expensive operation. [Intel® 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) says:
 
 > MOV CR* instructions, except for MOV CR8, are serializing instructions
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 2B, "MOV—Move to/from Control Registers"
 
 And:
 
 > The Intel 64 and IA-32 architectures define several serializing instructions. These instructions force the processor to complete all modifications to flags, registers, and memory by previous instructions and to drain all buffered writes to memory before the next instruction is fetched and executed
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 3A, section 11.3, "Serializing Instructions"
 
 To avoid paying extra CPU cycles, the Linux kernel saves the value of the `cr4` control register in memory. From this point, the kernel changes bits of the `cr4` register only using special helpers like `cr4_set_bits` and `cr4_clear_bits`, which update the shadow copy and write the new value to the actual register only if it differs from the stored one.
 
@@ -74,12 +76,11 @@ One of the previous kernel steps was to set up new page tables. At this point, t
 
 Since the kernel has switched to running from its high virtual addresses, this identity mapping is no longer needed. At this stage, the top-level page table is referenced by the `early_top_pgt` symbol. The entries of this page table look like this:
 
-![early_top_pgt entries](media/82a1af0670e73d9aeb0a73ef1da96ffa0fd78e52.svg)
+![early_top_pgt entries](media/fc475cdb48d5f334f86c2ccb2f7215162934a608.svg)
 
 The top-level page table contains `PTRS_PER_PGD` entries, which is `512` on `x86_64`. Only the last entry points to the next page table that maps the kernel image. All other entries are either empty or belong to the identity-mapped range. The `reset_early_page_tables` function wipes all of these first `511` entries:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L71-L76 -->
-```C
+```c
 static void __init reset_early_page_tables(void)
 {
 	memset(early_top_pgt, 0, sizeof(pgd_t)*(PTRS_PER_PGD-1));
@@ -98,8 +99,7 @@ Starting from this point on, only the kernel high mapping is left in `early_top_
 
 The next thing to clear is the kernel's [BSS](https://en.wikipedia.org/wiki/.bss) section. As the name of this function suggests, the `clear_bss` function zeroes it:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L177-L183 -->
-```C
+```c
 void __init clear_bss(void)
 {
 	memset(__bss_start, 0,
@@ -140,8 +140,7 @@ Both of these regions are reserved in the kernel's [linker script](https://githu
 
 The next structure that has to be cleared is the final top-level page table that the Linux kernel will switch to for normal operation:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L251-L255 -->
-```C
+```c
 	/*
 	 * This needs to happen *before* kasan_early_init() because latter maps stuff
 	 * into that page.
@@ -167,11 +166,12 @@ This identity mapping was needed during the switch to long mode and to the high 
 > MOV to CR3. The behavior of the instruction depends on the value of CR4.PCIDE:
 >
 > If CR4.PCIDE = 0, the instruction invalidates all TLB entries associated with PCID 000H except those for global pages. It also invalidates all entries in all paging-structure caches associated with PCID 000H.
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 3A, section 5.10.4.1, "Operations that Invalidate TLBs and Paging-Structure Caches"
 
 So even after the identity mapping is gone from the page tables, stale translations for it might still be cached. To get rid of them, the kernel forces a flush of the global entries with the `__native_tlb_flush_global` function:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L274-L274 -->
-```C
+```c
 	__native_tlb_flush_global(this_cpu_read(cpu_tlbstate.cr4));
 ```
 
@@ -195,33 +195,33 @@ When an interrupt or exception is triggered, the CPU stops the current execution
 
 Every interrupt and exception has assigned a unique number called a `vector number`. A vector number can be any value from `0` to `255`. The first `32` (starting from zero) numbers are reserved for CPU exceptions, like divide error, page fault and so on:
 
-| Vector | Mnemonic | Description                    | Type  | Error Code | Source                         |
-|--------|----------|--------------------------------|-------|------------|--------------------------------|
-| 0      | #DE      | Divide Error                   | Fault | NO         | DIV and IDIV                   |
-| 1      | #DB      | Debug                          | F/T   | NO         | Debug conditions               |
-| 2      | ---      | Non-maskable Interrupt         | INT   | NO         | External NMI                   |
-| 3      | #BP      | Breakpoint                     | Trap  | NO         | INT3                           |
-| 4      | #OF      | Overflow                       | Trap  | NO         | INTO instruction               |
-| 5      | #BR      | Bound Range Exceeded           | Fault | NO         | BOUND instruction              |
-| 6      | #UD      | Invalid Opcode                 | Fault | NO         | UD2 or invalid instruction     |
-| 7      | #NM      | Device Not Available           | Fault | NO         | Floating point or [F]WAIT      |
-| 8      | #DF      | Double Fault                   | Abort | YES        | Exception while handling fault |
-| 9      | ---      | Reserved                       |       | NO         |                                |
-| 10     | #TS      | Invalid TSS                    | Fault | YES        | TSS access                     |
-| 11     | #NP      | Segment Not Present            | Fault | YES        | Segment load or access         |
-| 12     | #SS      | Stack-Segment Fault            | Fault | YES        | Stack operations               |
-| 13     | #GP      | General Protection             | Fault | YES        | Protection violation           |
-| 14     | #PF      | Page Fault                     | Fault | YES        | Memory reference               |
-| 15     | ---      | Reserved                       |       | NO         |                                |
-| 16     | #MF      | x87 FPU Floating-Point Error   | Fault | NO         | x87 floating-point operation   |
-| 17     | #AC      | Alignment Check                | Fault | YES        | Unaligned data reference       |
-| 18     | #MC      | Machine Check                  | Abort | NO         | Hardware error                 |
-| 19     | #XM/#XF  | SIMD Floating-Point Exception  | Fault | NO         | SSE/SIMD operation             |
-| 20     | #VE      | Virtualization Exception       | Fault | NO         | EPT violation                  |
-| 21     | #CP      | Control Protection Exception   | Fault | YES        | CET protection violation       |
-| 22-28  | ---      | Reserved                       |       | NO         |                                |
-| 29     | #VC      | VMM Communication Exception    | Fault | YES        | SEV-ES                         |
-| 30-31  | ---      | Reserved                       |       | NO         |                                |
+| Vector | Mnemonic | Description                   | Type  | Error Code | Source                         |
+|--------|----------|-------------------------------|-------|------------|--------------------------------|
+| 0      | #DE      | Divide Error                  | Fault | NO         | DIV and IDIV                   |
+| 1      | #DB      | Debug                         | F/T   | NO         | Debug conditions               |
+| 2      | ---      | Non-maskable Interrupt        | INT   | NO         | External NMI                   |
+| 3      | #BP      | Breakpoint                    | Trap  | NO         | INT3                           |
+| 4      | #OF      | Overflow                      | Trap  | NO         | INTO instruction               |
+| 5      | #BR      | Bound Range Exceeded          | Fault | NO         | BOUND instruction              |
+| 6      | #UD      | Invalid Opcode                | Fault | NO         | UD2 or invalid instruction     |
+| 7      | #NM      | Device Not Available          | Fault | NO         | Floating point or [F]WAIT      |
+| 8      | #DF      | Double Fault                  | Abort | YES        | Exception while handling fault |
+| 9      | ---      | Reserved                      |       | NO         |                                |
+| 10     | #TS      | Invalid TSS                   | Fault | YES        | TSS access                     |
+| 11     | #NP      | Segment Not Present           | Fault | YES        | Segment load or access         |
+| 12     | #SS      | Stack-Segment Fault           | Fault | YES        | Stack operations               |
+| 13     | #GP      | General Protection            | Fault | YES        | Protection violation           |
+| 14     | #PF      | Page Fault                    | Fault | YES        | Memory reference               |
+| 15     | ---      | Reserved                      |       | NO         |                                |
+| 16     | #MF      | x87 FPU Floating-Point Error  | Fault | NO         | x87 floating-point operation   |
+| 17     | #AC      | Alignment Check               | Fault | YES        | Unaligned data reference       |
+| 18     | #MC      | Machine Check                 | Abort | NO         | Hardware error                 |
+| 19     | #XM/#XF  | SIMD Floating-Point Exception | Fault | NO         | SSE/SIMD operation             |
+| 20     | #VE      | Virtualization Exception      | Fault | NO         | EPT violation                  |
+| 21     | #CP      | Control Protection Exception  | Fault | YES        | CET protection violation       |
+| 22-28  | ---      | Reserved                      |       | NO         |                                |
+| 29     | #VC      | VMM Communication Exception   | Fault | YES        | SEV-ES                         |
+| 30-31  | ---      | Reserved                      |       | NO         |                                |
 
 > [!NOTE]
 > Some vectors in this range are vendor-specific. For example, Linux defines vector `29` as `#VC`, which is AMD-specific and used by [SEV-ES](https://www.amd.com/en/developer/sev.html) guests.
@@ -232,7 +232,7 @@ When an interrupt or exception occurs, the CPU uses the vector number as an inde
 
 The structure of the Interrupt Descriptor Table on x86_64 is:
 
-![IDT gate descriptor](media/6465b22b581bf533dae58bc8dea664290d11a38e.svg)
+![IDT gate descriptor](media/c34e6ddd6595650be1d5df1795012f5187907224.svg)
 
 Here:
 
@@ -249,7 +249,7 @@ The remaining bits, including the topmost `Reserved` part, must be zero.
 
 The structure of the descriptor pointing to the Interrupt Descriptor Table is:
 
-![IDT descriptor](media/5dea74bb92bbe047385b2e14052b2770efe0ad71.svg)
+![IDT descriptor](media/9b8aad4b6a6a529e917177403dcdb3a0e7836929.svg)
 
 The processor uses this descriptor to find the `IDT` in memory. The `Limit` field holds the size of the table in bytes minus one, and the `Base Address` field holds the virtual address of the first entry of the table. This is exactly the descriptor that the `LIDT` instruction loads into the `IDTR` register.
 
@@ -267,7 +267,7 @@ When an interrupt or exception occurs, the processor takes the vector number and
 
 The interrupt frame consists of the following registers, from higher to lower addresses:
 
-![Interrupt stack frame](media/3f75ffa4bf197fb5884caa91c3177c3c51d86a34.svg)
+![Interrupt stack frame](media/b3643d1f16a7784a98dab4f6336b5c7224eb0ecb.svg)
 
 After the state is saved, the processor loads the handler's code segment selector and offset from the gate into the `cs` and `rip` registers and switches to the execution of the handler.
 
@@ -277,15 +277,13 @@ When the handler finishes its job, it returns with the special `iretq` instructi
 
 With the theory behind us, let's return to the kernel code. We stopped in the `x86_64_start_kernel` function, right before the call of:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L276-L276 -->
-```C
+```c
 	idt_setup_early_handler();
 ```
 
 At this early stage the kernel does not need a complete `IDT` yet. Interrupts are still disabled, so no hardware interrupt is going to arrive. Exceptions can still happen though. A page fault is the most important example for this part. So the kernel needs at least a minimal `IDT` that can catch processor exceptions. This is exactly what the `idt_setup_early_handler` function does. It is defined in [arch/x86/kernel/idt.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/idt.c) and looks like this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/idt.c#L330-L341 -->
-```C
+```c
 void __init idt_setup_early_handler(void)
 {
 	int i;
@@ -302,8 +300,7 @@ void __init idt_setup_early_handler(void)
 
 The number of exception vectors specified by `NUM_EXCEPTION_VECTORS` is `32`. The kernel iterates over these vectors and calls the `set_intr_gate` function, which initializes the given gate descriptor with the vector number, handler address and flags:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/idt.c#L209-L216 -->
-```C
+```c
 static __init void set_intr_gate(unsigned int n, const void *addr)
 {
 	struct idt_data data;
@@ -316,8 +313,7 @@ static __init void set_intr_gate(unsigned int n, const void *addr)
 
 The `idt_data` structure is defined in [arch/x86/include/asm/desc_defs.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/desc_defs.h) and contains the following fields:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L127-L132 -->
-```C
+```c
 struct idt_data {
 	unsigned int	vector;
 	unsigned int	segment;
@@ -328,8 +324,7 @@ struct idt_data {
 
 The Interrupt Descriptor Table itself is represented as an array of the following structures, defined in the same [arch/x86/include/asm/desc_defs.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/desc_defs.h):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L134-L143 -->
-```C
+```c
 struct gate_struct {
 	u16		offset_low;
 	u16		segment;
@@ -348,8 +343,7 @@ After all the entries are initialized and copied to the Interrupt Descriptor Tab
 
 Starting from this point, the `IDT` is initialized and loaded, so the kernel can handle the early exceptions it cares about. But which handlers does it actually have now? The answer is in `early_idt_handler_array`. This array is defined in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L488-L505 -->
-```assembly
+```asm
 SYM_CODE_START(early_idt_handler_array)
 	i = 0
 	.rept NUM_EXCEPTION_VECTORS
@@ -377,7 +371,7 @@ The `early_idt_handler_array` macro generates a contiguous block of executable c
 > [!NOTE]
 > There is one interesting detail about this padding. `0xcc` is the opcode for the [INT3](https://en.wikipedia.org/wiki/INT_(x86_instruction)#INT3) instruction, so if the padding is accidentally executed, it will cause a breakpoint exception rather than running random bytes.
 
-If we inspect the kernel image with [`objdump`](https://man7.org/linux/man-pages/man1/objdump.1.html), we can see these generated instructions:
+If we inspect the kernel image with [`objdump`](https://man.archlinux.org/man/objdump.1), we can see these generated instructions:
 
 ```bash
 objdump -d vmlinux | grep '<early_idt_handler_array>:' -A 24
@@ -415,12 +409,11 @@ ffffffff83d3fd59:	e9 52 01 00 00       	jmp    ffffffff83d3feb0 <early_idt_handl
 
 All of these stubs jump to the common `early_idt_handler_common` routine. Before doing anything else, it saves all general purpose registers on the stack so they can be restored when the kernel returns from the exception. After all the registers are saved, the stack looks like this:
 
-![Stack frame after saving general purpose registers](media/c9a298490d3360991f801e76c807f7321a98665f.svg)
+![Stack frame after saving general purpose registers](media/d82a06efd7d7d01d4caafb81afc6b26c2d1c2ec8.svg)
 
 With this stack frame prepared, the kernel calls the `do_early_exception` function. This function first handles a few special early exceptions by vector number, and then falls back to the Linux kernel exception table:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L159-L173 -->
-```C
+```c
 void __init do_early_exception(struct pt_regs *regs, int trapnr)
 {
 	if (trapnr == X86_TRAP_PF &&
@@ -451,8 +444,7 @@ A page fault is an exception that the processor raises whenever a program, or in
 
 During this early boot phase, the Linux kernel does not install the full page fault handler that will be used later during normal kernel execution. The IDT entry for page faults points to one of the generic early stubs, and the real work happens in `do_early_exception`. This function checks whether the exception is a page fault and, if yes, calls `early_make_pgtable`, passing the faulting address from the `cr2` register. The `early_make_pgtable` function translates the faulting virtual address to a physical address and computes the PMD entry for it:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L149-L157 -->
-```C
+```c
 static bool __init early_make_pgtable(unsigned long address)
 {
 	unsigned long physaddr = address - __PAGE_OFFSET;
@@ -466,14 +458,13 @@ static bool __init early_make_pgtable(unsigned long address)
 
 For the 4-level x86_64 layout shown in the [kernel documentation](https://github.com/torvalds/linux/blob/master/Documentation/arch/x86/x86_64/mm.rst), the `__PAGE_OFFSET` macro expands to the `0xffff888000000000` address. This is the virtual base address Linux uses to access physical memory through the direct mapping.
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/Documentation/arch/x86/x86_64/mm.rst#L57-L57 -->
 ```
    ffff888000000000 | -119.5  TB | ffffc87fffffffff |   64 TB | direct mapping of all physical memory (page_offset_base)
 ```
 
 Since `0xffff888000000000` maps to physical address `0` in this layout, subtracting it from the faulting virtual address gives us the corresponding physical address.
 
-![Direct mapping of physical memory in the virtual address space](media/5c06c36e081423c5cc646f68fbe0c0a70fc510ef.svg)
+![Direct mapping of physical memory in the virtual address space](media/5f9e102e4c124e1e4a7241d520a99ffe8b4b736f.svg)
 
 If the faulting address belongs to the valid direct-mapping range, the kernel can build the missing mapping. This work is done by the `__early_make_pgtable` function. The process itself is very similar to what we have already seen a couple of times while mapping new pages. It looks like this:
 
@@ -493,8 +484,7 @@ As we already saw, the `do_early_exception` function selects a handler for some 
 
 The table itself is built during the kernel build and consists of a contiguous set of the following structures:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/extable.h#L23-L25 -->
-```C
+```c
 struct exception_table_entry {
 	int insn, fixup, data;
 };
@@ -508,8 +498,7 @@ Where:
 
 The table is populated with entries using `_ASM_EXTABLE_TYPE` and similar macros from the same family:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/asm.h#L138-L144 -->
-```C
+```c
 # define _ASM_EXTABLE_TYPE(from, to, type)				\
 	.pushsection "__ex_table", "aM", @progbits, EXTABLE_SIZE ;	\
 	.balign 4 ;							\
@@ -521,8 +510,7 @@ The table is populated with entries using `_ASM_EXTABLE_TYPE` and similar macros
 
 For example, one of the next steps during kernel initialization is loading CPU microcode in the `load_ucode_bsp` function. This function uses the `rdmsr` instruction to check the AMD patch level:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/msr.h#L66-L76 -->
-```C
+```c
 static __always_inline u64 __rdmsr(u32 msr)
 {
 	EAX_EDX_DECLARE_ARGS(val, low, high);
@@ -548,8 +536,7 @@ Now we know how the Linux kernel can recover from selected exceptions without ch
 
 We have finished the main goal of this chapter, setting up the Interrupt Descriptor Table. Only a few architecture-specific steps remain before we reach the generic kernel entry point from [init/main.c](https://github.com/torvalds/linux/blob/master/init/main.c):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/init/main.c#L981-L982 -->
-```C
+```c
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
 ```
@@ -580,4 +567,4 @@ Here is the list of the links that you may find useful when reading this chapter
 - [Page Fault](https://en.wikipedia.org/wiki/Page_fault)
 - [Model specific register](https://en.wikipedia.org/wiki/Model-specific_register)
 - [Microcode](https://en.wikipedia.org/wiki/Microcode)
-- [Previous part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-1)
+- [Previous part](009%20Initialization%20-%20First%20steps%20in%20the%20kernel.md)

@@ -31,46 +31,54 @@ When one process traces another, the kernel needs to remember *how privileged th
 
 Linux stores that answer in a single field on the *tracee*, added to `struct task_struct` in 2016 by [`64b875f7ac8a`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=64b875f7ac8a5d60a4e191479299e931ee949b67) ("ptrace: Capture the ptracer's creds not PT_PTRACE_CAP"):
 
-    /* include/linux/sched.h */
-    const struct cred __rcu *ptracer_cred; /* Tracer's credentials at attach */
+```
+/* include/linux/sched.h */
+const struct cred __rcu *ptracer_cred; /* Tracer's credentials at attach */
+```
 
 That commit replaced an older single bit, `PT_PTRACE_CAP`, whose problem was that it recorded only *whether* the tracer was capable, not *in which user namespace* — Eric Biederman's commit message notes that "this has already allowed one mistake through insufficient granularity," and that the `PTRACE_TRACEME` path had been "overlooked" when the bit was first introduced. Storing a full `struct cred` pointer fixed both, and a new helper answered the question on demand:
 
-    /* kernel/capability.c */
-    bool ptracer_capable(struct task_struct *tsk, struct user_namespace *ns)
-    {
-        int ret = 0;  /* An absent tracer adds no restrictions */
-        const struct cred *cred;
-        rcu_read_lock();
-        cred = rcu_dereference(tsk->ptracer_cred);
-        if (cred)
-            ret = security_capable_noaudit(cred, ns, CAP_SYS_PTRACE);
-        rcu_read_unlock();
-        return (ret == 0);
-    }
+```
+/* kernel/capability.c */
+bool ptracer_capable(struct task_struct *tsk, struct user_namespace *ns)
+{
+    int ret = 0;  /* An absent tracer adds no restrictions */
+    const struct cred *cred;
+    rcu_read_lock();
+    cred = rcu_dereference(tsk->ptracer_cred);
+    if (cred)
+        ret = security_capable_noaudit(cred, ns, CAP_SYS_PTRACE);
+    rcu_read_unlock();
+    return (ret == 0);
+}
+```
 
 By the 5.2 development cycle, the code that populated that field looked like this (`kernel/ptrace.c`):
 
-    void __ptrace_link(struct task_struct *child, struct task_struct *new_parent,
-               const struct cred *ptracer_cred)
-    {
-        BUG_ON(!list_empty(&child->ptrace_entry));
-        list_add(&child->ptrace_entry, &new_parent->ptraced);
-        child->parent = new_parent;
-        child->ptracer_cred = get_cred(ptracer_cred);
-    }
+```
+void __ptrace_link(struct task_struct *child, struct task_struct *new_parent,
+           const struct cred *ptracer_cred)
+{
+    BUG_ON(!list_empty(&child->ptrace_entry));
+    list_add(&child->ptrace_entry, &new_parent->ptraced);
+    child->parent = new_parent;
+    child->ptracer_cred = get_cred(ptracer_cred);
+}
 
-    static void ptrace_link(struct task_struct *child, struct task_struct *new_parent)
-    {
-        rcu_read_lock();
-        __ptrace_link(child, new_parent, __task_cred(new_parent));
-        rcu_read_unlock();
-    }
+static void ptrace_link(struct task_struct *child, struct task_struct *new_parent)
+{
+    rcu_read_lock();
+    __ptrace_link(child, new_parent, __task_cred(new_parent));
+    rcu_read_unlock();
+}
+```
 
 The `ptrace_link()` wrapper had exactly two callers, and the whole bug lives in the difference between them:
 
-    ptrace_link(task, current);                    /* ptrace_attach()  */
-    ptrace_link(current, current->real_parent);    /* ptrace_traceme() */
+```
+ptrace_link(task, current);                    /* ptrace_attach()  */
+ptrace_link(current, current->real_parent);    /* ptrace_traceme() */
+```
 
 For `PTRACE_ATTACH`, `new_parent` *is* `current` — the process asking for the relationship — so `__task_cred(new_parent)` names the right process. For `PTRACE_TRACEME`, `new_parent` is `current->real_parent`, and the process asking for the relationship is the child. The wrapper recorded `new_parent`'s credentials in both cases, because it derived the credentials from the *tracer* argument rather than from the *requester*.
 
@@ -80,17 +88,19 @@ For background on `struct cred`, its copy-on-write discipline, and what happens 
 
 `PTRACE_TRACEME` is unusual among ptrace requests: it is issued by the *tracee*, and it does not name a tracer. The kernel picks one for you — your real parent — and the only permission check is an LSM hook, `security_ptrace_traceme(current->parent)`, which asks whether the *parent* may trace the child — never whether the child should be allowed to draft it:
 
-    /* kernel/ptrace.c, ptrace_traceme() */
-    write_lock_irq(&tasklist_lock);
-    /* Are we already being traced? */
-    if (!current->ptrace) {
-        ret = security_ptrace_traceme(current->parent);
-        if (!ret && !(current->real_parent->flags & PF_EXITING)) {
-            current->ptrace = PT_PTRACED;
-            ptrace_link(current, current->real_parent);
-        }
+```
+/* kernel/ptrace.c, ptrace_traceme() */
+write_lock_irq(&tasklist_lock);
+/* Are we already being traced? */
+if (!current->ptrace) {
+    ret = security_ptrace_traceme(current->parent);
+    if (!ret && !(current->real_parent->flags & PF_EXITING)) {
+        current->ptrace = PT_PTRACED;
+        ptrace_link(current, current->real_parent);
     }
-    write_unlock_irq(&tasklist_lock);
+}
+write_unlock_irq(&tasklist_lock);
+```
 
 So an unprivileged process can unilaterally cause `ptracer_cred` to be set to a *snapshot of whatever credentials its parent happens to hold at that instant*. It does not need permission to trace the parent; it does not need the parent's cooperation; the parent is not even notified.
 
@@ -112,12 +122,14 @@ The 2016 patch was [publicly reviewed](https://lore.kernel.org/lkml/87oa1eavfx.f
 
 ## Resolution
 
-[`6994eefb0053`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6994eefb0053799d2e07cd140df6c2ea106c41ee) ("ptrace: Fix -\>ptracer_cred handling for PTRACE_TRACEME"), authored by Jann Horn on July 4, 2019, collapses `ptrace_link()` to a single line:
+[`6994eefb0053`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6994eefb0053799d2e07cd140df6c2ea106c41ee) ("ptrace: Fix ->ptracer_cred handling for PTRACE_TRACEME"), authored by Jann Horn on July 4, 2019, collapses `ptrace_link()` to a single line:
 
-    static void ptrace_link(struct task_struct *child, struct task_struct *new_parent)
-    {
-        __ptrace_link(child, new_parent, current_cred());
-    }
+```
+static void ptrace_link(struct task_struct *child, struct task_struct *new_parent)
+{
+    __ptrace_link(child, new_parent, current_cred());
+}
+```
 
 `current_cred()` — the credentials of whichever process is actually executing the syscall that requests the ptrace relationship — replaces `__task_cred(new_parent)` unconditionally. For `PTRACE_ATTACH` this is a no-op, since `current` and `new_parent` were already the same process. For `PTRACE_TRACEME` it's the actual fix: the recorded credentials now belong to the child making the request, not the parent it's asking to be traced by, so a later privilege change in the parent can no longer retroactively upgrade a ptrace relationship the child itself established while unprivileged. It also sidesteps the RCU/`get_cred()` lifetime issue, since `current_cred()` needs no RCU dereference at all.
 
@@ -125,11 +137,13 @@ The commit carries `Fixes: 64b875f7ac8a` and `Acked-by: Oleg Nesterov <oleg@redh
 
 The fix landed in mainline for 5.2 and was backported within a week to 5.1.17, 4.19.58, 4.14.133, 4.9.185, 4.4.185, and later 3.16.71 — a wide stable-tree spread reflecting how long-lived the bug was (present in mainline since 4.10, but `64b875f7ac8a` carried `Cc: stable`, so the vulnerable code reached the 4.4, 4.9 and 3.16 stable trees too).
 
-    # Interim mitigation while unpatched: only scope 3 blocks PTRACE_TRACEME unconditionally
-    sysctl -w kernel.yama.ptrace_scope=3    # 0/1 do not stop this bug (1 = Ubuntu/Debian default,
-                                            # restricts PTRACE_ATTACH only); 2 rejects TRACEME only
-                                            # when the parent lacks CAP_SYS_PTRACE. Setting 3 is irreversible
-                                            # until reboot; lower values can still be changed either way.
+```
+# Interim mitigation while unpatched: only scope 3 blocks PTRACE_TRACEME unconditionally
+sysctl -w kernel.yama.ptrace_scope=3    # 0/1 do not stop this bug (1 = Ubuntu/Debian default,
+                                        # restricts PTRACE_ATTACH only); 2 rejects TRACEME only
+                                        # when the parent lacks CAP_SYS_PTRACE. Setting 3 is irreversible
+                                        # until reboot; lower values can still be changed either way.
+```
 
 ## What it taught us
 
@@ -154,7 +168,7 @@ Any kernel object that snapshots "how privileged was the *other* party in this r
 ## External references
 
 - [NVD: CVE-2019-13272](https://nvd.nist.gov/vuln/detail/CVE-2019-13272) — CVSS 3.1 7.8 HIGH, published July 17, 2019
-- [git.kernel.org: 6994eefb0053](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6994eefb0053799d2e07cd140df6c2ea106c41ee) — "ptrace: Fix -\>ptracer_cred handling for PTRACE_TRACEME"
+- [git.kernel.org: 6994eefb0053](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=6994eefb0053799d2e07cd140df6c2ea106c41ee) — "ptrace: Fix ->ptracer_cred handling for PTRACE_TRACEME"
 - [git.kernel.org: 64b875f7ac8a](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=64b875f7ac8a5d60a4e191479299e931ee949b67) — "ptrace: Capture the ptracer's creds not PT_PTRACE_CAP" (2016), the commit whose `PTRACE_TRACEME` handling this bug's fix corrected
 - [lore.kernel.org: Fixing ptrace vs exec vs userns interactions](https://lore.kernel.org/lkml/87oa1eavfx.fsf_-_@xmission.com/) — the 2016 review thread, including Andy Lutomirski's TOCTOU question and Eric Biederman's answer
 - [Google Project Zero: Issue 1903](https://project-zero.issues.chromium.org/issues/42450993) — Jann Horn's original report, including the polkit `pkexec` exploitation path (formerly `bugs.chromium.org/p/project-zero/issues/detail?id=1903`)

@@ -3,7 +3,7 @@
 `pop_front` should be the same basic logic as `push_front`, but backwards. Let's
 try:
 
-```rust ,ignore
+```rust
 pub fn pop_front(&mut self) -> Option<T> {
     // need to take the old head, ensuring it's -2
     self.head.take().map(|old_head| {                         // -1 old
@@ -37,7 +37,7 @@ error[E0609]: no field `elem` on type `std::rc::Rc<std::cell::RefCell<fourth::No
 
 ACK. *RefCells*. Gotta `borrow_mut` again I guess...
 
-```rust ,ignore
+```rust
 pub fn pop_front(&mut self) -> Option<T> {
     self.head.take().map(|old_head| {
         match old_head.borrow_mut().next.take() {
@@ -80,7 +80,7 @@ We need something that takes a `RefCell<T>` and gives us a `T`. Let's check
 
 That looks promising!
 
-```rust ,ignore
+```rust
 old_head.into_inner().elem
 ```
 
@@ -103,7 +103,7 @@ This was a problem for us when we wanted to implement Drop for our reference
 counted list, and the solution is the same: `Rc::try_unwrap`, which moves out
 the contents of an Rc if its refcount is 1.
 
-```rust ,ignore
+```rust
 Rc::try_unwrap(old_head).unwrap().into_inner().elem
 ```
 
@@ -135,7 +135,7 @@ UGH. `unwrap` on Result requires that you can debug-print the error case.
 Rather than doing that, let's just work around it by converting the Result to
 an Option with `ok`:
 
-```rust ,ignore
+```rust
 Rc::try_unwrap(old_head).ok().unwrap().into_inner().elem
 ```
 
@@ -157,7 +157,7 @@ We implemented `push` and `pop`.
 Let's test by stealing the old `stack` basic test (because that's all that
 we've implemented so far):
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::List;
@@ -230,7 +230,7 @@ if it contains multiple elements. Maybe that's just me.
 As we saw, removing elements was a bit painful. So the easiest thing for us to
 do is just `pop` until we get None:
 
-```rust ,ignore
+```rust
 impl<T> Drop for List<T> {
     fn drop(&mut self) {
         while self.pop_front().is_some() {}
@@ -249,7 +249,6 @@ people who understand things!)
 We could look at implementing the `_back` versions of `push` and `pop`, but
 they're just copy-paste jobs which we'll defer to later in the chapter. For now
 let's look at more interesting things!
-
 
 [refcell]: https://doc.rust-lang.org/std/cell/struct.RefCell.html
 [multirust]: https://github.com/brson/multirust

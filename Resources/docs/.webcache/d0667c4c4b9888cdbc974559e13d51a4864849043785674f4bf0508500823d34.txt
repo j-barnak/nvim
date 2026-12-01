@@ -1,3 +1,913 @@
-## 6. Solver Implementations
+# 6. Solver Implementations
 
 There are five main solvers embedded in Z3. The SMT Solver is a general purpose solver that covers a wide range of supported theories. It is supplemented with specialized solvers for SAT formulas, polynomial arithmetic, Horn clauses and quantified formulas over theories that admit quantifier-elimination.
+
+## 6.1. SMT Core
+
+The SMT Solver is a general purpose solver that covers a wide range of supported theories. It is built around a CDCL(T) architecture where theory solvers interact with a SAT + EUF blackboard. Theory solvers, on the right in Figure [11](#fig-z3core), communicate with a core that exchanges equalities between variables and assignments to atomic predicates. The core is responsible for case splitting, which is handled by a CDCL SAT solver, and for letting each theory learn constraints and equalities that are relevant in the current branch.
+
+``` latex
+\begin{picture}(270,210)(0,-10)
+
+\multiput(75,40)(0,77){3}{\oval(20,20)[tr]}
+\multiput(75,0)(0,77){3}{\oval(20,20)[br]}
+\multiput(10,40)(0,77){3}{\oval(20,20)[tl]}
+\multiput(0,0)(0,77){3}{\line(0,1){40}}
+\multiput(85,0)(0,77){3}{\line(0,1){40}}
+\multiput(10,50)(0,77){3}{\line(1,0){65}}
+\multiput(10,-10)(0,77){3}{\line(1,0){65}}
+\multiput(10,0)(0,77){3}{\oval(20,20)[bl]}
+
+\put(16,155){\shortstack{E-matching\\ based \\ Quantifier\\ Instantiation}}
+\put(16, 92){\shortstack{EUF + SAT}}
+\put(16,0){\shortstack{Model\\ based \\ Quantifier\\ Instantiation}}
+
+\put(267,195){\oval(20,20)[tr]}
+\put(267,0){\oval(20,20)[br]}
+\put(149,195){\oval(20,20)[tl]}
+\put(149,0){\oval(20,20)[bl]}
+\put(149,-10){\line(1,0){120}}
+\put(149,205){\line(1,0){120}}
+\put(139,0){\line(0,1){195}}
+\put(277,0){\line(0,1){195}}
+
+
+\multiput(255,20)(0,37){5}{\oval(20,20)[tr]}
+\multiput(255,10)(0,37){5}{\oval(20,20)[br]}
+\multiput(165,10)(0,37){5}{\oval(20,20)[bl]}
+\multiput(165,20)(0,37){5}{\oval(20,20)[tl]}
+\multiput(155,10)(0,37){5}{\line(0,1){10}}
+\multiput(265,10)(0,37){5}{\line(0,1){10}}
+\multiput(165,30)(0,37){5}{\line(1,0){90}}
+\multiput(165,0)(0,37){5}{\line(1,0){90}}
+\put(170,12){Strings/Sequences}
+\put(185,50){Datatypes}
+\put(185,86){Bit-vectors}
+\put(195,122){Arrays}
+\put(185,158){Arithmetic}
+\put(190,190){Theories}
+
+\put(42,50){\vector(0,1){17}}
+\put(42,67){\vector(0,-1){17}}
+\put(42,127){\vector(0,1){17}}
+\put(42,144){\vector(0,-1){17}}
+
+\put(85,95){\vector(1,0){54}}
+\put(139,95){\vector(-1,0){54}}
+
+\end{picture}
+```
+
+**Figure 11.** Architecture of Z3's SMT Core solver.
+
+To force using the SMT solver a user can create a *simple solver* using the function `SimpleSolver`.
+
+The SMT solver integrates two strategies for quantifier instantiation. By default, both strategies are enabled. To disable them, one has to disable automatic configuration mode and then disable the instantiation strategy:
+
+``` python
+s.set("smt.auto_config", False)   # disable automatic SMT core
+                                  # configuration 
+s.set("smt.mbqi", False)          # disable model based 
+                                  # quantifier instantiation
+s.set("smt.ematching", False)     # disable ematching based 
+                                  # quantifier instantiation
+```
+
+### 6.1.1. CDCL(T): SAT + Theories
+
+The architecture of mainstream SMT solvers, including Z3's SMT core, uses a SAT solver to enumerate combinations of truth assignments to atoms. The truth assignments satisfy a propositional abstraction of the formula. Theory solvers are used to check if assignment admit a model modulo the theories. The resulting architecture is known as DPLL(T) [[54](#dpllt)], but we refer to this as CDCL(T) because it really relies on SAT solvers that incorporate *Conflict Driven Clause Learning* [[58](#silvas99)], which goes beyond the algorithm associated with DPLL [[19](#dpll)]. Importantly, CDCL supplies facilities for learning new clauses during search. The learned clauses block future case splits from exploring the same failed branches. Take the following example
+
+``` python
+s.add(x >= 0, y == x + 1, Or(y > 2, y < 1))
+```
+
+by introducing the names:
+
+``` python
+p1, p2, p3, p4 = Bools('p1 p2 p3 p4')
+#              = x >= 0, y == x + 1, y > 2, y < 1
+```
+
+we obtain a propositional formula
+
+``` python
+And(p1, p2, Or(p3, p4))
+```
+
+It is satisfiable and a possible truth assignment is
+
+``` python
+p1, p2, p3, p4 = True, True, False, True
+```
+
+It requires satisfiability of the following conjunction:
+
+``` python
+x >= 0, y == x + 1, Not(y > 2), y < 1
+```
+
+It is already the case that
+
+``` python
+x >= 0, y == x + 1, y < 1
+```
+
+is `unsat`. To avoid this assignment we require also satisfying the blocking clause
+
+``` python
+Or(Not(p1), Not(p2), Not(p4))
+```
+
+The new truth assignment
+
+``` python
+p1, p2, p3, p4 = True, True, True, False
+```
+
+produces
+
+``` python
+x >= 0, y == x + 1, y > 2, Not(y < 1)
+```
+
+which is satisfiable. The example illustrates the steps used in a CDCL(T) integration where the Theory Solver processes the final result of a SAT Solver. We can simulate this procedure using Z3's API. Figure [12](#simple-cdclt) shows a CDCL(T) solver that leverages a propositional solver `prop` to check a propositional abstraction and a theory solver `theory` whose role is to check conjunctions of literals produced by `prop`. Figure [13](#cdclt-aux) lists auxiliary routines required to create the abstraction.
+
+``` python
+def simple_cdclT(clauses):
+    prop   = Solver()
+    theory = Solver()
+    abs = {}
+    prop.add(abstract_clauses(abs, clauses))
+    theory.add([p == abs[p] for p in abs])
+    while True:
+        is_sat = prop.check()
+        if sat == is_sat:
+            m = prop.model()
+            lits = [mk_lit(m, abs[p]) for p in abs]
+            if unsat == theory.check(lits):
+                prop.add(Not(And(theory.unsat_core())))
+            else:
+                print(theory.model())
+                return
+        else:
+            print(is_sat)
+            return
+```
+
+**Figure 12.** Simple [CDCL(T)](https://github.com/Z3Prover/doc/blob/master/programmingz3/code/cdclT.py)
+
+``` python
+index = 0
+def abstract_atom(abs, atom):
+    global index
+    if atom in abs:
+        return abs[atom]
+    p = Bool("p%d" % index)
+    index += 1
+    abs[atom] = p
+    return p
+
+def abstract_lit(abs, lit):
+    if is_not(lit):
+        return Not(abstract_atom(abs, lit.arg(0)))
+    return abstract_atom(abs, lit)
+
+def abstract_clause(abs, clause):
+    return Or([abstract_lit(abs, lit) for lit in clause])
+
+def abstract_clauses(abs, clauses):
+    return [abstract_clause(abs, clause) for clause in clauses]
+
+def mk_lit(m, p):
+    if is_true(m.eval(p)):
+        return p
+    else:
+        return Not(p)
+```
+
+**Figure 13.** Auxiliary routines for lazy CDCL(T)
+
+We call it a *simple* CDCL(T) solver as it does not expose important features to drive performance. Importantly, efficient CDCL(T) solvers integrate *theory propagation* that let theories interact with the SAT solver to propagate assignments to atoms. Instead of adding blocking clauses by the time the SAT solver is done the theory solver interacts tightly with the SAT solver during back-jumping.
+
+**Exercise 6a:**  
+**Dual propagation and implicants**: The propositional assignment produced by `prop` is not necessarily minimal. It may assign truth assignments to literals that are irrelevant to truth of the set of clauses. To extract a smaller assignment, one trick is to encode the *negation* of the clauses in a separate *dual* solver. A truth assignment for the *primal* solver is an unsatisfiable core for the *dual* solver. The exercise is to augment `simple_cdclT` with a dual solver to reduce assignments sent to the theory solver.
+
+### 6.1.2. Theories + Theories
+
+In practice we need to solve a combination of theories. The formulas we used in the initial example
+
+``` python
+  x + 2 == y, f(Store(A, x, 3)[y - 2]) != f(y - x + 1)
+```
+
+integrate several theory solvers. For modularity, it is desirable to maintain separate solvers per theory. To achieve this objective the main questions that an integration needs to address are:
+
+- Determine when the union of two theories $\Th_1 \cup \Th_2$ is consistent.
+- Given solvers for $\Th_1$ and $\Th_2$, how can we build a solver for $\Th_1 \cup \Th_2$.
+
+We can address this objective when there is an *effective* theory $\Th_0$ over the shared signature of $\Th_1, \Th_2$, that when embedable into $\Th_1, \Th_2$ implies $\Th_1 \cup \Th_2$ is consistent. Sufficient conditions for this setting were identified by Nelson and Oppen [[52](#nelsono79)]:
+
+**Theorem 1.**  
+The union of two consistent, disjoint, stably infinite theories is consistent.
+
+Let us define the ingredients of this theorem.
+
+#### Disjoint Theories
+
+Two theories are disjoint if they do not share function/constant and predicate symbols. $=$ is the only exception. For example,
+
+- The theories of arithmetic and arrays are disjoint.
+  - Arithmetic symbols: `0, -1, 1, -2, 2, +, -, *, >, <, ==, >=`.
+  - Array symbols: `Select, Store`
+
+The process of *purification* can be used as a formal tool to bring formulas into signature-disjoint form. It introduces fresh symbols for shared sub-terms. A purified version of our running example is:
+
+``` python
+Functions:  f(v1) != f(v2)
+Arrays:     v1 == v3[v4], v3 == Store(x, y, v5)
+Arithmetic: x + 2 == y, v2 == y - x + 1, v4 == y - 2, v5 == 2
+```
+
+In reality, purification is a no-op: the fresh variables correspond directly to nodes in the abstract syntax trees for expressions.
+
+#### Stably Infinite Theories
+
+A theory is stably infinite if every satisfiable quantifier-free formula is satisfiable in an infinite model.
+
+- EUF and arithmetic are stably infinite.
+
+- Bit-vectors are not.
+
+#### Nelson-Oppen combination.
+
+Let $\Th_1$ and $\Th_2$ be consistent, stably infinite theories over disjoint (countable) signatures. Assume satisfiability of conjunction of literals can be decided in $O(\Th_1(n))$ and $O(\Th_2(n))$ time respectively. Then
+
+1.  The combined theory $\Th$ is consistent and stably infinite.
+
+2.  Satisfiability of quantifier free conjunction of literals can be decided in $O(2^{n^2} \times (\Th_1(n) + \Th_2(n)))$.
+
+3.  If $\Th_1$ and $\Th_2$ are *convex*, then so is $\Th$ and satisfiability in $\Th$ can be decided in $O(n^3 \times (\Th_1(n) + \Th_2(n)))$.
+
+#### Convexity.
+
+A theory $\Th$ is *convex* if for every finite sets $S$ of literals, and every disjunction $a_1 = b_1 \vee \ldots \vee a_n = b_n$:
+
+$$
+S \models a_1 = b_1 \vee \ldots \vee a_n = b_n iff S \models a_i = b_i for some 1 \leq i \leq n.
+$$
+
+Many theories are convex and therefore admit efficient theory combinations
+
+- Linear Real Arithmetic is convex.
+
+- Horn equational theories are convex.
+
+  - Horn equations are formulas of the form $a_1 \neq b_1 \vee \ldots a_n \neq b_n \vee a = b$.
+
+Finally note that every convex theory with non trivial models is stably infinite.
+
+But, far from every theory is convex. Notably,
+
+- Integer arithmetic
+
+  - $1 \leq a \leq 2, b = 1, c = 2$ implies $a = b \vee a = c$.
+
+- Real non-linear arithmetic
+
+  - $a^2 = 1, b = 1, c = -1$ implies $a = b \vee a = c$.
+
+- The theory of arrays
+
+  - `Store(a, i, v)[j] == v` implies `i == j` or `a[j] == v`.
+
+#### A Reduction Approach to Theory Combination [[21](#mourab09), [43](#kapurzarbareduction)].
+
+Theory Combination in Z3 is essentially by reduction to a set of core theories comprising of Arithmetic, EUF and SAT. Bit-vectors and finite domains translate to propositional SAT. Other theories are *reduced* to core theories. We provided an example of this reduction in Section [3.3](https://theory.stanford.edu/~nikolaj/programmingz3.html#sec-arrays).
+
+### 6.1.3. E-matching based quantifier instantiation
+
+E-matching [[24](#mourab07)] based quantifier instantiation uses ground terms to find candidate instantiations of quantifiers. Take the example
+
+``` python
+a, b, c, x = Ints('a b c x')
+f = Function('f', Z, Z)
+g = Function('g', Z, Z, Z)
+prove(Implies(And(ForAll(x, f(g(x, c)) == a), b == c, g(c, b) == c),
+              f(b) == a))
+```
+
+The smallest sub-term that properly contains `x` is `g(x, c)`. This *pattern* contains all the bound variables of the universal quantifier. Under the ground equality `b == c` and instantiation of `x` by `c`, it equals `g(c, b)`. This triggers an instantiation by the following tautology
+
+``` python
+Implies(ForAll(x, f(g(x, c)) == a), f(g(c, c)) == a))
+```
+
+Chasing the equalities `f(g(c, c)) == a, g(c, b) == c, b == c` we derive `f(b) == a`, which proves the implication.
+
+The example illustrated that E-matching takes as starting point a *pattern* term $p$, that captures the variables bound by a quantifier. It derives an substitution $\theta$, such that $p\theta$ equals some *useful* term $t$, modulo some *useful* equalities. A useful source of *useful* terms are the current ground terms $\mathcal{T}$ maintained during search, and the current asserted equalities during search may be used as the *useful* equalities. The *congruence closure* structure *cc* introduced in Section [3.1.1](https://theory.stanford.edu/~nikolaj/programmingz3.html#sec-cc) contains relevant information to track ground equalities. For each ground term it represents an equivalence class of terms that are congruent in the current context. Now, given a pattern $p$ we can compute a set of substitutions modulo the current congruence closure by invoking
+
+$$
+\bigcup_{t \in \mathcal{T}} match(p, t, \emptyset)
+$$
+
+where E-matching is defined by recursion on the pattern $p$:
+
+$$
+\begin{array}{lll}
+match(x, t, S) & = & \{ \theta[x \mapsto t] \;\mid\; \theta \in S, x \not\in \theta \} \\
+& & \cup \{ \theta \;\mid\; \theta \in S, x \in \theta, \theta(x) \in cc(t) \}\\
+match(c, t, S) & = & \emptyset\ \mathsf{if} c \not\in cc(t)\\
+match(c, t, S) & = & S \mathsf{if} c \in cc(t)\\
+match(f(\vec{p}), t, S) & = & \bigcup_{f(\vec{t}) \in cc(t)} match(\vec{p}_n, \vec{t}_n, \ldots, match(\vec{p}_1, \vec{t}_1, S))
+\end{array}
+$$
+
+It is not always possible to capture all quantified variables in a single pattern. For this purpose E-matching is applied to a sequence of patterns, known as a *multi-pattern*, that collectively contains all bound variables.
+
+The secret sauce to efficiency is to find instantiations
+
+- with as little overhead as possible,
+- across large sets of terms, and
+- incrementally.
+
+Z3 uses code-trees [[56](#ramakrishnansv01)] to address scale bottlenecks for search involving thousands of patterns and terms.
+
+### 6.1.4. Model-Based Quantifier Instantiation
+
+E-matching provides a highly syntactic restriction on instantiations. An alternative to E-matching is based on using a current model of the quantifier-free part of the search state. It is used to evaluate the universal quantifiers that have to be satisfied in order for the current model to extend to a full model of the conjunction of all asserted constraints. We call this method *Model-Based Quantifier Instantiation* [[9](#bonacinalm11), [25](#mourab10), [29](#gem09), [61](#wintersteigerhm13)]. Take the following example:
+
+``` python
+from z3 import *
+Z = IntSort()
+f = Function('f', Z, Z)
+g = Function('g', Z, Z)
+a, n, x = Ints('a n x')
+solve(ForAll(x, Implies(And(0 <= x, x <= n), f(x + a) == g(x))),
+      a > 10, f(a) >= 2, g(3) <= -10)
+```
+
+It may produce a model of the form
+
+``` python
+[a = 11,
+ n = 0,
+ f = [else -> 2],
+ g = [3 -> -10, else -> f(Var(0) + 11)]]
+```
+
+The interpretation of `g` maps 3 to -10, and all other values $x$ are mapped to however $f(11 + x)$ is interpreted (which happens to be the constant 2).
+
+The method that allowed finding this satisfying assignment is based on a model evaluation loop. At a high level it can be described as the following procedure, which checks satisfiability of
+
+$$
+\psi \land \forall x \ . \ \varphi[{x}]
+$$
+
+where $\psi$ is quantifier free and for sake of illustration we have a single quantified formula with quantifier free body $\varphi$. The Model-Based Quantifier Instantiation, MBQI, procedure is described in Figure [14](#fig-mbqi):
+
+``` python
+s.add($\psi$)
+while True:
+   if unsat == s.check():
+      return unsat
+   M = s.model()
+   checker = Solver()
+   checker.add($\neg \varphi^M[{x}]$)
+   if unsat == checker.check():
+      return sat
+   M = checker.model()
+   find $t$, such that $x \not\in t, t^M = x^M$.
+   s.add($\varphi[t]$)
+```
+
+**Figure 14.** Model-Based Quantifier Instantiation algorithm. Notice that this proto-algorithm code is not directly executable.
+
+We use the notation $t^M$ to say that $t$ is partially evaluated using interpretation $M$, for example:
+
+- Let $M := [y \mapsto 3, f(x) \mapsto \mathit{if}\ x = 1\ \mathit{then}\ 3\ \mathit{else} \ 5]$, and
+
+- $t := y + f(y) + f(z)$, then
+
+- $t^M = 3 + 5 + \mathit{if}\ z = 1\ \mathit{then}\ 3\ \mathit{else} \ 5$
+
+For our example formula assume we have a model of the quantifier-free constraints as follows
+
+``` python
+[a = 11, n = 0, f = [else -> 2], g = [else -> -10]]
+```
+
+The negated body of the quantifier, instantiated to the model is
+
+``` python
+And(0 <= x, x <= 0, [else -> 2](x + 11) != [else -> -10](x))
+```
+
+It is satisfied with the instantiation `x = 0`, which is congruent to `n` under the current model. We therefore instantiate the quantifier with `x = n` and add the constraint
+
+``` python
+Implies(And(0 <= n, n <= n), f(n + a) == g(n))
+```
+
+But notice a syntactic property of the quantifier body. It can be read as a definition for the graph of `g` over the range `0 <= x, x <= n`. This format is an instance of *guarded definitions* [[35](#ihlemannjs08)]. Hence, we record this reading when creating the next model for `g`. In the next round, `a`, `n`, and `f` are instantiated as before, and `g(3)` evaluates to -10 as before, but elsewhere follows the graph of `f(x + a)`, and thus the model for `g` is given by `[3 -> -10, else -> f(11 + Var(0))]`.
+
+Model-Based Quantifier Instantiation is quite powerful when search space for instantiation terms is finite. It covers many decidable logical fragments, including EPR (Effectively Propositional Reasoning), UFBV (uninterpreted functions and bit-vectors), the Array property fragment [[11](#bradleyms06)] and extensions [[29](#gem09)]. We will here only give a taste with an example from UFBV [[61](#wintersteigerhm13)]:
+
+``` python
+Char = BitVecSort(8)
+f  = Function('f', Char, Char)
+f1 = Function('f1', Char, Char)
+a, x = Consts('a x', Char)
+solve(UGE(a, 0), f1 (a + 1) == 0, 
+      ForAll(x, Or(x == a + 1, f1(x) == f(x))))
+```
+
+The following model is a possible solution:
+
+``` python
+[a = 0, f = [else -> 1], f1 = [1 -> 0, else -> f(Var(0))]]
+```
+
+`UFBV` is the quantified logic of uninterpreted functions of bit-vectors. All sorts and variables have to be over bit-vectors, and standard bit-vector operations are allowed. It follows that the problem is finite domain and therefore decidable. It isn't easy, however. The quantifier-free fragment is not only NP hard, it is NEXPTIME hard; it can be encoded into EPR [[57](#seidllb12)]. The quantified fragment is another complexity jump. Related to `UFBV`, decision procedures for quantified bit-vector formulas were developed by John and Chakraborty in [[38](#johnc11)–[40](#johnc16)], and by Niemetz et al in [[53](#niemetzprbt18)].
+
+Recall taht EPR is a fragment of first-order logic where formulas have the quantifier prefix $\exists \vec{x} \forall \vec{y}$, thus a block of existential quantified variables followed by a block of universally quantified variables. The formula inside the quantifier prefix is a Boolean combination of equalities, disequalities between bound variables and free constants as well as predicate symbols applied to bound variables or free constants. Noteworthy, EPR formulas do not contain functions. It is easy to see that EPR is decidable by first replacing the existentially quantified variables by fresh constants and then instantiate the universally quantified variables by all combinations of the free constant. If the resulting ground formula is satisfiable, we obtain a finite model of the quantified formula by bounding the size of the universe by the free constants. The formula $\exists x \forall y . (p(x, y) \lor q(a, y) \lor y = a)$, where $a$ is a free constant, is in EPR.
+
+## 6.2. SAT Core
+
+The SAT Core is an optimized self-contained SAT solver that solves propositional formulas. It takes advantage of the fact that it operates over propositional theories and performs advanced in-processing steps. The SAT solver also acts as a blackboard for select Boolean predicates that express cardinality and arithmetical (pseudo-Boolean) constraints over literals.
+
+Generally, theories that are finite domain, are solved using the SAT solver. Z3 identifies quantifier-free finite domain theories using a designated logic `QF_FD`. It supports propositional logic, bit-vector theories, pseudo-Boolean constraints, and enumeration data-types. For example, the following scenario introduces an enumeration type for color, and bit-vectors `u`, `v`. It requires that at least 2 out of three predicates `u + v <= 3, v <= 20, u <= 10` are satisfied.
+
+``` python
+from z3 import *
+s = SolverFor("QF_FD")
+Color, (red, green, blue) = EnumSort('Color', ['red','green','blue'])
+clr = Const('clr', Color)
+u, v = BitVecs('u v', 32)
+s.add(u >= v,
+      If(v > u + 1, clr != red, clr != green),
+      clr == green,
+      AtLeast(u + v <= 3, v <= 20, u <= 10, 2))
+print(s.check())
+print(s.model())
+```
+
+is satisfiable, and a possible model is:
+
+``` python
+[v = 4, u = 2147483647, clr = green]
+```
+
+Figure [15](#fig-satcore) shows the overall architecture of Z3's SAT solver.
+
+``` latex
+\begin{picture}(330,210)(0,-10)
+
+\multiput(95,170)(240,0){2}{\oval(20,20)[tr]}
+\multiput(95,0)(240,0){2}{\oval(20,20)[br]}
+\multiput(10,170)(240,0){2}{\oval(20,20)[tl]}
+\multiput(0,0)(240,0){2}{\line(0,1){170}}
+\multiput(105,0)(240,0){2}{\line(0,1){170}}
+\multiput(10,180)(240,0){2}{\line(1,0){85}}
+\multiput(10,-10)(240,0){2}{\line(1,0){85}}
+\multiput(10,0)(240,0){2}{\oval(20,20)[bl]}
+
+% Middle bottom
+\put(215,100){\oval(20,20)[tr]}
+\put(215,0){\oval(20,20)[br]}
+\put(130,100){\oval(20,20)[tl]}
+\put(130,0){\oval(20,20)[bl]}
+\put(120,0){\line(0,1){100}}
+\put(225,0){\line(0,1){100}}
+\put(130,110){\line(1,0){85}}
+\put(130,-10){\line(1,0){85}}
+
+% Middle top
+\put(215,170){\oval(20,20)[tr]}
+\put(215,140){\oval(20,20)[br]}
+\put(130,170){\oval(20,20)[tl]}
+\put(130,140){\oval(20,20)[bl]}
+\put(120,140){\line(0,1){30}}
+\put(225,140){\line(0,1){30}}
+\put(130,180){\line(1,0){85}}
+\put(130,130){\line(1,0){85}}
+
+% Left box
+\multiput(85,20)(0,50){3}{\oval(20,20)[tr]}
+\multiput(85,10)(0,50){3}{\oval(20,20)[br]}
+\multiput(20,20)(0,50){3}{\oval(20,20)[tl]}
+\multiput(10,10)(0,50){3}{\line(0,1){10}}
+\multiput(95,10)(0,50){3}{\line(0,1){10}}
+\multiput(20,30)(0,50){3}{\line(1,0){65}}
+\multiput(20,0)(0,50){3}{\line(1,0){65}}
+\multiput(20,10)(0,50){3}{\oval(20,20)[bl]}
+
+% Right box
+\multiput(325,20)(0,50){3}{\oval(20,20)[tr]}
+\multiput(325,10)(0,50){3}{\oval(20,20)[br]}
+\multiput(260,20)(0,50){3}{\oval(20,20)[tl]}
+\multiput(260,10)(0,50){3}{\oval(20,20)[bl]}
+\multiput(250,10)(0,50){3}{\line(0,1){10}}
+\multiput(335,10)(0,50){3}{\line(0,1){10}}
+\multiput(260,30)(0,50){3}{\line(1,0){65}}
+\multiput(260,0)(0,50){3}{\line(1,0){65}}
+
+% Middle box
+\multiput(205,10)(0,30){3}{\oval(20,20)[r]}
+\multiput(140,10)(0,30){3}{\oval(20,20)[l]}
+\multiput(130,10)(0,30){3}{\line(0,1){1}}
+\multiput(215,10)(0,30){3}{\line(0,1){1}}
+\multiput(140,20)(0,30){3}{\line(1,0){65}}
+\multiput(140,0)(0,30){3}{\line(1,0){65}}
+
+\put(30,10){Lookahead}
+\put(30,60){Unit Walk}
+\put(30,110){Walk SAT}
+
+\put(265,10){Xor Resolver}
+\put(255,60){Pseudo-Booleans}
+\put(265,110){Cardinalities}
+
+\put(20,150){Co-processors}
+\put(255,150){Boolean Theories}
+\put(135,150){CDCL SAT Core}
+
+\put(140,8){Subsumption, ...}
+\put(134,38){Variable Removal}
+\put(138,66){Blocked Clauses}
+\put(140,90){In-processing}
+
+\put(170,110){\vector(0,1){20}}
+\put(170,130){\vector(0,-1){20}}
+\put(105,155){\vector(1,0){15}}
+\put(120,155){\vector(-1,0){15}}
+\put(225,155){\vector(1,0){15}}
+\put(240,155){\vector(-1,0){15}}
+
+\end{picture}
+```
+
+**Figure 15.** Architecture of Z3's SAT Solver
+
+There are four main components. Central to the SAT solver is an engine that performs case splits, lemma learning and backtracking search. It is the main CDCL engine and is structured similar to mainstream CDCL solvers. It can draw on auxiliary functionality.
+
+### 6.2.1. In-processing
+
+In-processing provides a means for the SAT solver to simplify the current set of clauses using *global* inferences. In-processing is performed on a periodic basis. It integrates several of the techniques that have been developed in the SAT solving literature in the past decade, known as Blocked Clause Elimination, Asymmetric Literal Addition, Asymmetric Covered Clause Elimination, Subsumption, Asymmetric Branching [[32](#heulejlsb15)].
+
+### 6.2.2. Co-processing
+
+A set of co-processors are available to support alternative means of search. The SAT Core solver can also be a co-processor of itself.
+
+- `s.set("sat.local_search_threads", 3)` spawns 3 concurrent threads that use walk-sat to find a satisfying assignment while the main CDCL solver attempts to find either a satisfying assignment or produce an empty clause.
+- `s.set("sat.threads", 3)` spawns 2 concurrent threads, in additional to the main thread, to find a proof of the empty clause or a satisfying assignment. The threads share learned unit literals and learned clauses.
+- `s.set("sat.unit_walk_threads", 1)` spawns 1 concurrent thread that uses a local search heuristic that integrates unit propagation.
+- `s.set("sat.lookahead_simplify", True)` enables the lookahead solver as a simplifier during in-processing. It enables slightly more powerful techniques for learning new units and binary clauses.
+
+The lookahead solver is used to find case splits through the Cube features, described in Section [4.6.7](https://theory.stanford.edu/~nikolaj/programmingz3.html#sec-cubes).
+
+### 6.2.3. Boolean Theories
+
+Three classes of Boolean functions are supported using specialized Boolean theory handlers. They are optional, as many problems can already be solved using the SAT core where the functions have been clausified. The cardinality and Pseudo-Boolean theory handlers are suitable for constraints where the encoding into clauses causes a significant overhead. The Xor solver is unlikely to be worth using, but is available for evaluation.
+
+#### Cardinality Constraints
+
+Cardinality constraints are linear inequalities of the form
+
+$$
+\sum_{i=1}^n F_i \geq k, \ \sum_{i=1}^n F_i \leq k
+$$
+
+where $F_i$ are formulas and $k$ is a constant between 1 and $n$. They say that at least $k$ of the $F_i$;s have to hold, and at most $k$ of the $F_i$'s hold, respectively. Cardinality constraints do not have to appear at top-level in formulas. They can be nested in arbitrary sub-formulas and they can contain arbitrary formulas. For instance,
+
+``` python
+p, q, r, u = Bools('p q r u')
+solve(AtMost(p, q, r, 1), u, 
+      Implies(u, AtLeast(And(p, r), Or(p, q), r, 2)))
+```
+
+has no solution.
+
+The cardinality solver is enabled by setting the parameter
+
+- `s.set("sat.cardinality.solver", True)`
+
+If the parameter is false, cardinality constraints are compiled to clauses. A few alternative encoding methods are made available, and they can be controlled using the parameter `sat.cardinality.encoding`.
+
+#### Pseudo-Boolean Constraints
+
+Pseudo-Boolean constraints generalize cardinality constraints by allowing coefficients in the linear inequalities. They are of the form
+
+$$
+\sum_{i=1}^n a_iF_i \geq k, \ \sum_{i=1}^n a_iF_i \leq k
+$$
+
+where $a_i$ are positive natural numbers. A value of $a_i$ above $k$ is legal, but can be safely truncated to $k$ without changing the meaning of the formulas.
+
+The constraints
+
+$$
+p + 2q + 2r \leq 2 \land p + 2u + 3r \geq 4 \land u
+$$
+
+can be written as
+
+``` python
+solve(PbLe([(p,1),(q,2),(r,2)], 3), 
+      PbGe([(p,1),(u,2),(r,3)], 4),
+      u)
+```
+
+and have a solution
+
+``` python
+[q = False, u = True, r = True]
+```
+
+The pseudo-Boolean solver is enabled by setting the parameter
+
+- `s.set("sat.pb.solver", "solver")`
+
+Other available options for compiling Pseudo-Boolean constraints are `circuit`, `sorting`, and `totalizer`. They compile Pseudo-Booleans into clauses.
+
+## 6.3. Horn Clause Solver
+
+The Horn Solver contains specialized solvers for *Constrained Horn Clauses* [[8](#bjornergmr15), [30](#rybal12), [33](#hoderb12), [34](#hodermb11), [47](#mcmillan14)]. As a default it uses the SPACER Horn clause solver by Arie Gurfinkel to solve Horn clauses over arithmetic [[44](#komuravelligc14)]. A Constrained Horn Clause is a disjunction of literals over a set of uninterpreted predicates and interpreted functions and interpreted predicates (such as arithmetical operations `+` and relations `<=`). The uninterpreted predicates, may occur negatively without restrictions, but only occur positively in at most one place.
+
+The solver also contains a Datalog engine that can be used to solve Datalog queries (with stratified negation) over finite domains and “header spaces” that are large finite domains, but can be encoded succinctly using ternary bit-vectors. The `Fixedpoint` context contains facilities for building Horn clauses, and generally a set of stratified Datalog rules, and for querying the resulting set of rules and facts.
+
+We provide a very simple illustration of Horn clause usage here. McCarthy's 91 function illustrates nested recursion in a couple of lines, but otherwise makes no sense: It computes a function that can be described directly as
+
+``` python
+    If(x > 101, 91, x - 10).
+```
+
+We will pretend this is a partial and interesting specification and prove this automatically using Horn clauses.
+
+``` python
+def mc(x):
+    if x > 100:
+       return x - 10
+    else:
+       return mc(mc(x + 11))
+
+def contract(x):
+    assert(x > 101 or mc(x) == 91)
+    assert(x < 101 or mc(x) == x - 10)
+```
+
+Rewriting the functional program into logical form can be achieved by introducing a binary relation between the input and output of `mc`, and then representing the functional program as a logic program, that is, a set of Horn clauses. The assertions are also Constrained Horn Clauses: they contain the uninterpreted predicate `mc` negatively, but have no positive occurrences of `mc`.
+
+``` python
+s = SolverFor("HORN")
+mc = Function('mc', Z, Z, B)
+x, y, z = Ints('x y z')
+s.add(ForAll(x, Implies(x > 100, mc(x, x - 10))))
+s.add(ForAll([x, y, z], 
+             Implies(And(x <= 100, mc(x + 11, y), mc(y, z)), 
+                     mc(x, z))))
+s.add(ForAll([x, y], Implies(And(x <= 101, mc(x, y)), y == 91)))
+s.add(ForAll([x, y], Implies(And(x >= 101, mc(x, y)), x == y + 10)))
+print(s.check())
+```
+
+Z3 finds a solution for `mc` that is a sufficient invariant to establish the assertions.
+
+We get a better view of the invariant for `mc` by evaluating it on symbolic inputs `x` and `y`.
+
+``` python
+print(s.model().eval(mc(x, y)))
+```
+
+produces the invariant
+
+``` python
+And(Or(Not(y >= 92), Not(x + -1*y <= 9)),
+    Not(x + -1*y >= 11),
+    Not(y <= 90))
+```
+
+## 6.4. QSAT
+
+The QSAT Solver is a decision procedure for satisfiability of select theories that admit quantifier elimination. It can be used to check satisfiability of quantified formulas over Linear Integer (Figure [16](#fig-qsat-lia)), Linear Real (Figure [17](#fig-qsat-lra)), Non-linear (polynomial) Real arithmetic (Figure [18](#fig-qsat-nra)), Booleans, and Algebraic Data-types (Figure [19](#fig-qsat-dt)). It is described in [[6](#bjornerj15)]. It is invoked whenever a solver is created for one of the supported quantified logics, or a solver is created from the `qsat` tactic.
+
+``` python
+s = SolverFor("LIA") # Quantified Linear Integer Arithmetic
+x, y, u, v = Ints('x y u v')
+a = 5
+b = 7
+s.add(ForAll(u, Implies(u >= v, 
+                        Exists([x, y], And(x >= 0, y >= 0, u == a*x + b*y)))))
+print(s.check())
+print(s.model())
+```
+
+**Figure 16.** Given a supply of 5 and 7 cent stamps. Is there a lower bound, after which all denominations of stamps can be produced? Thus, find `v`, such that every `u` larger or equal to `v` can be written as a non-negative combination of 5 and 7.
+
+``` python
+s = SolverFor("LRA") # Quantified Linear Real Arithmetic
+x, y, z = Reals('x y z')
+s.add(x < y, ForAll(z, Or(z <= x, y <= z)))
+print(s.check())
+```
+
+**Figure 17.** The set of reals is dense
+
+``` python
+s = SolverFor("NRA") # Quantified Non-linear Real Arithmetic
+x, y, z = Reals('x y z')
+s.add(x < y)
+s.add(y * y < x)
+s.add(ForAll(z, z * x != y))
+print(s.check())
+```
+
+**Figure 18.** Quantified non-linear real polynomial arithmetic
+
+``` python
+from z3 import *
+s = Tactic('qsat').solver()
+Nat = Datatype('Nat')
+Nat.declare('Z')
+Nat.declare('S', ('pred', Nat))
+Nat = Nat.create()
+Z = Nat.Z
+S = Nat.S
+def move(x, y):
+    return Or(x == S(y), x == S(S(y)))
+def win(x, n):
+    if n == 0:
+        return False
+    y = FreshConst(Nat)
+    return Exists(y, And(move(x, y), Not(win(y, n - 1))))
+
+s.add(win(S(S(S(S(Z)))), 4))
+print(s.check())
+```
+
+**Figure 19.** Checking for winning positions in a game of successors
+
+Figure [19](#fig-qsat-dt) encodes a simple game introduced in [[17](#colmerauerd00)]. There is no SMT-LIB2 logic for quantified algebraic data-types so we directly instantiate the solver that performs QSAT through a tactic. Section [7](https://theory.stanford.edu/~nikolaj/programmingz3.html#sec-tactics) provides a brief introduction to tactics in Z3.
+
+The solver builds on an abstraction refinement loop, originally developed for quantifier elimination in [[49](#monniaux08)]. The goal of the procedure is, given a quantifier-free $f$, find a quantifier free $G$, such that $G \equiv \exists \vec{v} \;.\; F$. It assumes a tool, *project*, that eliminates $\vec{v}$ from a conjunction $M$ into a satisfiable strengthening. That is, project($\vec{v}, M$) $\Rightarrow \ \exists\vec{v}\; .\; M$. The procedure, uses the steps:
+
+- **Initialize**: $G \leftarrow \bot$
+
+- **Repeatedly**: find conjunctions $M$ that imply $F \wedge \neg G$
+
+- **Update**: $G \leftarrow G \vee \mbox{project}(\vec{v}, M)$.
+
+An algorithm that realizes this approach is formulated in Figure [20](#fig-monniaux).
+
+``` python
+def qe($\exists \vec{v} \ . \ F$):                   
+    e, a = Solver(), Solver()
+    e.add($F$)                        
+    a.add($\neg F$)
+    $G$ = False
+    while sat == e.check():
+       $M_0$ = e.model()
+       $M_1$ = [ lit for lit in literals(F) if is_true($M_0$.eval(lit)) ]
+       # assume $F$ is in negation normal form
+       assert unsat == a.check($M_1$) 
+       $M_2$ = a.unsat_core()
+       $\pi$ = project($M_2$, $\vec{v}$)
+       $G$ = $G \vee \pi$
+       e.add($\neg\pi$)
+    return $G$
+```
+
+**Figure 20.** Quantifier elimination by core extraction and projection. Notice that this proto-algorithm code is not directly executable
+
+QESTO [[36](#janotam15)] generalizes this procedure to nested QBF (Quantified Boolean Formulas), and the implementation in Z3 generalizes QESTO to SMT. The approach is based on playing a quantifier game. Let us illustrate the game for Boolean formulas. Assume we are given:
+
+$$
+G = \forall u_1, u_2 \exists e_1, e_2 \ . \ F \\\\
+F = (u_1 \land u_2 \rightarrow e_1) \land (u_1 \land \neg u_2 \rightarrow e_2) \land(e_1 \land e_2 \rightarrow \neg u_1)
+$$
+
+Then the game proceeds as follows:
+
+- $\forall$: starts. $u_1, u_2, \overline{e}_1, \overline{e}_2 \models \neg F$.
+- $\exists$: strikes back. ${\color{blue}{u_1, u_2}}, e_1, \overline{e}_2 \models F$.
+- $\forall$: has to backtrack. It doesn't matter what $u_1$ is assigned to. It is already the case that $u_2, e_1, \overline{e}_2 \models F$.
+- $\forall$: learns $\neg u_2$.
+- $\forall$: ${\color{red}{\overline{u}_2}}, u_1, \overline{e}_1, \overline{e}_2 \models \neg F$.
+- $\exists$: counters - ${\color{red}{\overline{u}_2}}, {\color{blue}{u_1}}, \overline{e}_1, e_2 \models F$.
+- $\forall$: has lost!. It is already the case that ${\color{red}{\overline{u}_2}}, \overline{e}_1, e_2 \models F$.
+
+To summarize the approach:
+
+- There are two players
+
+  - $\forall$ - tries to satisfy $\neg F$
+  - $\exists$ - tries to satisfy $F$
+
+- Players control their variables. For example, take $\exists x_1 \forall x_2 \exists x_3 \forall x_4 \ldots F$ at round $2$:
+
+  - value of $x_1$ is already fixed,
+  - $\forall$ fixes value of $x_2$,
+  - $\forall$ fixes value of $x_4$, but can change again at round $4$,
+  - $\forall$ can guess values of $x_3$ to satisfy $\neg F$.
+
+- Some player loses at round $i + 2$:
+
+  - Create succinct *no-good* to strengthen $F$ resp. $\neg F$ depending on who lost.
+  - Backjump to round $i$ (or below).
+
+The main ingredients to the approach is thus *projection* and *strategies*.
+
+- Projections are added to *learn* from mistakes. Thus, a player avoids repeating same losing moves.
+
+- Strategies *prune* moves from the opponent.
+
+We will here just illustrate an example of projection. Z3 uses *model based projection* [[22](#mouraj13), [44](#komuravelligc14)] to find a satisfiable quantifier-free formula that implies the existentially quantified formula that encodes the losing state.
+
+**Example 4.**  
+Suppose we would want to compute a quantifier-free formula that implies $\exists x \ . \ (2y \leq x \wedge y - z \leq x \wedge x \leq z)$. Note that the formula is equivalent to a quantifier free formula:
+
+$\exists x \ . \ (2y \leq x \wedge y - z \leq x \wedge x \leq z) \equiv(y - z \leq 2y \leq z) \vee (2y \leq y - z \leq z)$
+
+but the size of the equivalent formula is quadratic in the size of the original formula. Suppose we have a satisfying assignment for the formula inside of the existential quantifier. Say $M = [x \mapsto 3, y \mapsto 1, z \mapsto 6]$. Then $2y^M = 2$ and $(y-z)^M = -5$, and therefore $2y > y - z$ under $M$. The greatest lower bound for $x$ is therefore $2y$ and we can select this branch as our choice for elimination of $x$. The result of projection is then $y - z \leq 2y \leq z.$
+
+## 6.5. NLSat
+
+The solver created when invoking `SolverFor('QF_NRA')` relies on a self-contained engine that is specialized for solving non-linear arithmetic formulas [[42](#jovanovicm12)]. It is a decision procedure for quantifier-free formulas over the reals using polynomial arithmetic.
+
+``` python
+s = SolverFor("QF_NRA")
+x, y = Reals('x y')
+s.add(x**3 + x*y + 1 == 0, x*y > 1, x**2 < 1.1)
+print(s.check())
+```
+
+The NLSat solver is automatically configured if the formula is syntactically in the `QF_NRA` fragment. So one can directly use it without specifying the specialized solver:
+
+``` python
+set_option(precision=30)
+print "Solving, and displaying result with 30 decimal places"
+solve(x**2 + y**2 == 3, x**3 == 2)
+```
+
+**References**
+
+[6] Nikolaj Bjørner and Mikolás Janota. Playing with alternating quantifier satisfaction.
+
+[8] Nikolaj Bjørner, Arie Gurfinkel, Kenneth L. McMillan, and Andrey Rybalchenko. Horn clause solvers for program verification. In Fields of Logic and Computation II - Essays Dedicated to Yuri Gurevich on the Occasion of His 75th Birthday, pages 24–51, 2015. doi:10.1007/978-3-319-23534-9_2. URL http://dx.doi.org/10.1007/978-3-319-23534-9_2.
+
+[9] Maria Paola Bonacina, Christopher Lynch, and Leonardo Mendonça de Moura. On deciding satisfiability by theorem proving with speculative inferences. J. Autom. Reasoning, 47 (2): 161–189, 2011.
+
+[11] Aaron R. Bradley, Zohar Manna, and Henny B. Sipma. What's decidable about arrays?
+
+[17] Alain Colmerauer and Thi-Bich-Hanh Dao. Expressiveness of full first order constraints in the algebra of finite or infinite trees. In Rina Dechter, editor, Principles and Practice of Constraint Programming - CP 2000, 6th International Conference, Singapore, September 18-21, 2000, Proceedings, volume 1894 of Lecture Notes in Computer Science, pages 172–186. Springer, 2000. ISBN 3-540-41053-8. doi:10.1007/3-540-45349-0_14. URL https://doi.org/10.1007/3-540-45349-0_14.
+
+[19] M. Davis, G. Logemann, and D. Loveland. A machine program for theorem proving.
+
+[21] Leonardo Mendonça de Moura and Nikolaj Bjørner. Generalized, efficient array decision procedures.
+
+[22] Leonardo Mendonça de Moura and Dejan Jovanovic. A model-constructing satisfiability calculus.
+
+[24] Leonardo Mendonça de Moura and Nikolaj Bjørner. Efficient e-matching for smt solvers.
+
+[25] Leonardo Mendonça de Moura and Nikolaj Bjørner. Bugs, moles and skeletons: Symbolic reasoning for software development. In IJCAR, pages 400–411, 2010.
+
+[29] Yeting Ge and Leonardo Mendonça de Moura. Complete instantiation for quantified formulas in satisfiabiliby modulo theories. In CAV, pages 306–320, 2009.
+
+[30] Sergey Grebenshchikov, Nuno P. Lopes, Corneliu Popeea, and Andrey Rybalchenko. Synthesizing software verifiers from proof rules.
+
+[32] Marijn Heule, Matti Järvisalo, Florian Lonsing, Martina Seidl, and Armin Biere. Clause elimination for SAT and QSAT. J. Artif. Intell. Res., 53: 127–168, 2015. doi:10.1613/jair.4694. URL https://doi.org/10.1613/jair.4694.
+
+[33] Krystof Hoder and Nikolaj Bjørner. Generalized property directed reachability.
+
+[34] Krystof Hoder, Nikolaj Bjørner, and Leonardo Mendonça de Moura. μZ- an efficient engine for fixed points with constraints.
+
+[35] Carsten Ihlemann, Swen Jacobs, and Viorica Sofronie-Stokkermans. On local reasoning in verification.
+
+[36] Mikolás Janota and Joao Marques-Silva. Solving QBF by clause selection.
+
+[38] Ajith K. John and Supratik Chakraborty. A quantifier elimination algorithm for linear modular equations and disequations. In Computer Aided Verification - 23rd International Conference, CAV 2011, Snowbird, UT, USA, July 14-20, 2011. Proceedings, pages 486–503, 2011. doi:10.1007/978-3-642-22110-1_39. URL https://doi.org/10.1007/978-3-642-22110-1_39.
+
+[40] Ajith K. John and Supratik Chakraborty. A layered algorithm for quantifier elimination from linear modular constraints. Formal Methods in System Design, 49 (3): 272–323, 2016. doi:10.1007/s10703-016-0260-9. URL https://doi.org/10.1007/s10703-016-0260-9.
+
+[42] Dejan Jovanovic and Leonardo Mendonça de Moura. Solving non-linear arithmetic.
+
+[43] Deepak Kapur and Calogero Zarba. A reduction approach to decision procedures.
+
+[44] Anvesh Komuravelli, Arie Gurfinkel, and Sagar Chaki. Smt-based model checking for recursive programs.
+
+[47] Kenneth L. McMillan. Lazy annotation revisited.
+
+[49] David Monniaux. A quantifier elimination algorithm for linear real arithmetic.
+
+[52] Greg Nelson and Derek C. Oppen. Simplification by cooperating decision procedures.
+
+[53] Aina Niemetz, Mathias Preiner, Andrew Reynolds, Clark Barrett, and Cesare Tinelli. Solving quantified bit-vectors using invertibility conditions. In Hana Chockler and Georg Weissenbacher, editors, Computer Aided Verification - 30th International Conference, CAV 2018, Held as Part of the Federated Logic Conference, FloC 2018, Oxford, UK, July 14-17, 2018, Proceedings, Part II, volume 10982 of Lecture Notes in Computer Science, pages 236–255. Springer, 2018. doi:10.1007/978-3-319-96142-2_16. URL https://doi.org/10.1007/978-3-319-96142-2_16.
+
+[54] R. Nieuwenhuis, A. Oliveras, and C. Tinelli. Solving SAT and SAT Modulo Theories: From an abstract Davis–Putnam–Logemann–Loveland procedure to DPLL(T). J. ACM, 53 (6), 2006.
+
+[56] I. V. Ramakrishnan, R. C. Sekar, and Andrei Voronkov. Term indexing.
+
+[57] Martina Seidl, Florian Lonsing, and Armin Biere. qbf2epr: A tool for generating EPR formulas from QBF.
+
+[58] João P. Marques Silva and Karem A. Sakallah. GRASP: A Search Algorithm for Propositional Satisfiability.
+
+[61] Christoph M. Wintersteiger, Youssef Hamadi, and Leonardo Mendonça de Moura. Efficiently solving quantified bit-vector formulas.

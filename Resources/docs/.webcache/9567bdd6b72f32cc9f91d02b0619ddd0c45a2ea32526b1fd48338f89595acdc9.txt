@@ -38,30 +38,36 @@ So the kernel has always had a "can this buffer be merged into?" check. What cha
 
 - **2.6.17 (2006)** — [`5274f052e7b3`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=5274f052e7b3dbd81935772eb551dfd0325dfa9d) introduced `splice()` along with `page_cache_pipe_buf_ops`, the first `struct pipe_buf_operations` with `can_merge = 0`. The answer lived in the **ops vector**.
 
-- **5.1 (2019)** — [`01e7187b4119`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=01e7187b41191376cee8bea8de9f907b001e87b4) ("pipe: stop using -\>can_merge", Jann Horn, at Al Viro's suggestion) dropped the flag and replaced it with a pointer comparison, since only one ops vector had ever set it. This traces back to a real bug Horn found and [reported in October 2018](https://lore.kernel.org/linux-fsdevel/CAG48ez1wN=oC_uWkHHhboDvfVt8p9O98ZMFZyh=AK6D=eHU7MA@mail.gmail.com/): `tee()`'ing from a pipe with a partial-page buffer could let two independent pipes end up sharing — and corrupting — the same page. His [first fix attempt](https://lore.kernel.org/linux-fsdevel/20181015150420.2096-1-jannh@google.com/) went through a round of review from Eric Biggers before a [revised v2](https://lore.kernel.org/linux-fsdevel/20190123141918.238286-2-jannh@google.com/) landed three months later. The answer still came from the **ops pointer**:
+- **5.1 (2019)** — [`01e7187b4119`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=01e7187b41191376cee8bea8de9f907b001e87b4) ("pipe: stop using ->can_merge", Jann Horn, at Al Viro's suggestion) dropped the flag and replaced it with a pointer comparison, since only one ops vector had ever set it. This traces back to a real bug Horn found and [reported in October 2018](https://lore.kernel.org/linux-fsdevel/CAG48ez1wN=oC_uWkHHhboDvfVt8p9O98ZMFZyh=AK6D=eHU7MA@mail.gmail.com/): `tee()`'ing from a pipe with a partial-page buffer could let two independent pipes end up sharing — and corrupting — the same page. His [first fix attempt](https://lore.kernel.org/linux-fsdevel/20181015150420.2096-1-jannh@google.com/) went through a round of review from Eric Biggers before a [revised v2](https://lore.kernel.org/linux-fsdevel/20190123141918.238286-2-jannh@google.com/) landed three months later. The answer still came from the **ops pointer**:
 
-      static bool pipe_buf_can_merge(struct pipe_buffer *buf)
-      {
-          return buf->ops == &anon_pipe_buf_ops;
-      }
+  ```
+  static bool pipe_buf_can_merge(struct pipe_buffer *buf)
+  {
+      return buf->ops == &anon_pipe_buf_ops;
+  }
+  ```
 
-- **5.8 (2020)** — [`f6dd975583bd`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f6dd975583bd8ce088400648fd9819e4691c8958) ("pipe: merge anon_pipe_buf*\_ops", Christoph Hellwig) noticed that `anon_pipe_buf_ops`, `anon_pipe_buf_nomerge_ops`, and `packet_pipe_buf_ops` had byte-identical function tables and existed only to encode behavior. It deleted two of the three and moved the answer into a* *per-buffer flag*\*:
+- **5.8 (2020)** — [`f6dd975583bd`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f6dd975583bd8ce088400648fd9819e4691c8958) ("pipe: merge anon_pipe_buf*_ops", Christoph Hellwig) noticed that `anon_pipe_buf_ops`, `anon_pipe_buf_nomerge_ops`, and `packet_pipe_buf_ops` had byte-identical function tables and existed only to encode behavior. It deleted two of the three and moved the answer into a* *per-buffer flag**:
 
-      #define PIPE_BUF_FLAG_CAN_MERGE 0x10    /* can merge buffers */
+  ```
+  #define PIPE_BUF_FLAG_CAN_MERGE 0x10    /* can merge buffers */
 
-      /* fs/pipe.c, pipe_write() after f6dd975583bd */
-      if ((buf->flags & PIPE_BUF_FLAG_CAN_MERGE) &&
-          offset + chars <= PAGE_SIZE) {
+  /* fs/pipe.c, pipe_write() after f6dd975583bd */
+  if ((buf->flags & PIPE_BUF_FLAG_CAN_MERGE) &&
+      offset + chars <= PAGE_SIZE) {
+  ```
 
 Hellwig's commit message called out that inverting the sense of the old `nomerge` special case "actually allows for much nicer code," and it did — the diff removes 48 lines and adds 11. It also had no per-patch public review at all: it reached mainline as one of seven patches in [Al Viro's "assorted splice cleanups" pull request](https://lore.kernel.org/lkml/20200603192615.GY23230@ZenIV.linux.org.uk/), whose only reply is an automated merge-tracker acknowledgment.
 
 Meanwhile, in an entirely different file, [`241699cd72a8`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=241699cd72a8489c9446ae3910ddd243e9b9061b) ("new iov_iter flavour: pipe-backed", Al Viro, 4.9, 2016) had added two functions in `lib/iov_iter.c` that allocate a fresh `pipe_buffer` from the ring and populate it by hand:
 
-    /* copy_page_to_iter_pipe(), lib/iov_iter.c, pre-fix */
-    buf->ops = &page_cache_pipe_buf_ops;
-    get_page(page);
-    buf->page = page;
-    buf->offset = offset;
+```
+/* copy_page_to_iter_pipe(), lib/iov_iter.c, pre-fix */
+buf->ops = &page_cache_pipe_buf_ops;
+get_page(page);
+buf->page = page;
+buf->offset = offset;
+```
 
 `ops`, `page`, `offset`, `len` — all set. `flags` — never touched, so it retained whatever the *previous* occupant of that ring slot had left behind.
 
@@ -93,8 +99,10 @@ CM4all's hosting platform compresses daily web access logs with zlib and serves 
 
 The corruption had a signature. Every affected file ended with the same eight wrong bytes:
 
-    000005f0  81 d6 94 39 8a 05 b0 ed  e9 c0 fd 07 00 00 ff ff
-    00000600  03 00 50 4b 01 02 1e 03  14 00
+```
+000005f0  81 d6 94 39 8a 05 b0 ed  e9 c0 fd 07 00 00 ff ff
+00000600  03 00 50 4b 01 02 1e 03  14 00
+```
 
 `50 4b` is `PK`. `01 02` is a ZIP central directory file header. The bytes overwriting the log files were the ZIP header that the *web service* wrote to its pipe after splicing all the daily files — a process running as a different user, with no write permission on those files, which never opened them for writing at all.
 
@@ -110,7 +118,7 @@ Exploitation in the wild followed quickly and is well documented:
 
 - **CISA** added CVE-2022-0847 to the Known Exploited Vulnerabilities catalog on **April 25, 2022**, confirmed via [NVD](https://nvd.nist.gov/vuln/detail/CVE-2022-0847), seven weeks after disclosure, with a federal remediation deadline of May 16, 2022.
 - **Google's [Android Security Bulletin for May 2022](https://source.android.com/docs/security/bulletin/2022-05-01)** lists CVE-2022-0847 (component: `pipes`, EoP, High, bug A-220741611) and flags it under "There are indications that the following may be under limited, targeted exploitation." Kellermann had reproduced the bug on a Google Pixel 6 the day after reporting it.
-- **Exploit-DB** carries entry [50808](https://www.exploit-db.com/exploits/50808), "Linux Kernel 5.8 \< 5.16.11 - Local Privilege Escalation (DirtyPipe)," published March 8, 2022 — the day after public disclosure. NVD's reference list additionally tags three Packet Storm entries as `Exploit`, one of them a SUID-binary hijack variant and the other two generic local-privilege-escalation writeups of the same bug.
+- **Exploit-DB** carries entry [50808](https://www.exploit-db.com/exploits/50808), "Linux Kernel 5.8 < 5.16.11 - Local Privilege Escalation (DirtyPipe)," published March 8, 2022 — the day after public disclosure. NVD's reference list additionally tags three Packet Storm entries as `Exploit`, one of them a SUID-binary hijack variant and the other two generic local-privilege-escalation writeups of the same bug.
 
 The rough analogy is CVE-2016-5195, Dirty COW, which Kellermann invokes in the name — but he is explicit that this one "is easier to exploit," and it is: Dirty COW needed a race window, this needs four syscalls in a fixed order.
 
@@ -130,14 +138,16 @@ The proximate cause is two missing initializers. The interesting cause is *why n
 
 The fix, [`9d2231c5d74e`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9d2231c5d74e13b2a0546fee6737ee4446017903) ("lib/iov_iter: initialize \\flags\\ in new pipe_buffer", Max Kellermann), is two lines:
 
-    @@ -414,6 +414,7 @@ static size_t copy_page_to_iter_pipe(struct page *page, size_t offset, size_t by
-        buf->ops = &page_cache_pipe_buf_ops;
-    +   buf->flags = 0;
-        get_page(page);
-    @@ -577,6 +578,7 @@ static size_t push_pipe(struct iov_iter *i, size_t size,
-            buf->ops = &default_pipe_buf_ops;
-    +       buf->flags = 0;
-            buf->page = page;
+```
+@@ -414,6 +414,7 @@ static size_t copy_page_to_iter_pipe(struct page *page, size_t offset, size_t by
+    buf->ops = &page_cache_pipe_buf_ops;
++   buf->flags = 0;
+    get_page(page);
+@@ -577,6 +578,7 @@ static size_t push_pipe(struct iov_iter *i, size_t size,
+        buf->ops = &default_pipe_buf_ops;
++       buf->flags = 0;
+        buf->page = page;
+```
 
 The commit carries `Fixes: 241699cd72a8 ("new iov_iter flavour: pipe-backed")` and `Cc: stable@vger.kernel.org`, correctly attributing the omission to the 2016 commit rather than to the 5.8 refactor that weaponized it.
 
@@ -165,10 +175,12 @@ Three days from private report to shipped stable kernels; fifteen days to public
 
 There is no meaningful runtime mitigation. `splice()` and `pipe()` are unprivileged core syscalls used by ordinary software, and the bug needs neither capabilities nor namespaces; blocking the syscalls via [seccomp BPF](https://kernel-internals.org/security/seccomp/) protects only sandboxed processes that opt in. Patching was the only real answer, which is exactly why CISA attached a three-week federal deadline to it.
 
-    # Vulnerable range is 5.8 through 5.16.10 / 5.15.24 / 5.10.101.
-    # Distro kernels backport, so the upstream version alone is not conclusive —
-    # check the vendor's changelog for the CVE ID.
-    uname -r
+```
+# Vulnerable range is 5.8 through 5.16.10 / 5.15.24 / 5.10.101.
+# Distro kernels backport, so the upstream version alone is not conclusive —
+# check the vendor's changelog for the CVE ID.
+uname -r
+```
 
 ## What it taught us
 
@@ -202,14 +214,14 @@ Audit any code that builds a kernel struct by assigning members one at a time ou
 - [lore.kernel.org: the LKML patch thread](https://lore.kernel.org/lkml/20220221100313.1504449-1-max.kellermann@ionos.com/) — the entire public discussion: Kellermann's patch and Al Viro's "Applied, will push to Linus..."
 - [git.kernel.org: 241699cd72a8](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=241699cd72a8489c9446ae3910ddd243e9b9061b) — "new iov_iter flavour: pipe-backed" (4.9, 2016), the commit the fix's `Fixes:` tag names as the origin
 - [lore.kernel.org: new iov_iter flavour: pipe-backed](https://lore.kernel.org/linux-fsdevel/20160924040117.GP2356@ZenIV.linux.org.uk/) — the 2016 review thread, including Miklos Szeredi's inline review of the two functions that turned out to be missing the initializer
-- [git.kernel.org: f6dd975583bd](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f6dd975583bd8ce088400648fd9819e4691c8958) — "pipe: merge anon_pipe_buf\*\_ops" (5.8, 2020), which moved the merge check onto `flags` and made the dormant bug exploitable
+- [git.kernel.org: f6dd975583bd](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f6dd975583bd8ce088400648fd9819e4691c8958) — "pipe: merge anon_pipe_buf*_ops" (5.8, 2020), which moved the merge check onto `flags` and made the dormant bug exploitable
 - [lore.kernel.org: Al Viro's "assorted splice cleanups" pull request](https://lore.kernel.org/lkml/20200603192615.GY23230@ZenIV.linux.org.uk/) — `f6dd975583bd`'s only public appearance; no per-patch review preceded it
-- [git.kernel.org: 01e7187b4119](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=01e7187b41191376cee8bea8de9f907b001e87b4) — "pipe: stop using -\>can_merge" (5.1, 2019), the intermediate refactor that replaced the ops flag with a pointer comparison
+- [git.kernel.org: 01e7187b4119](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=01e7187b41191376cee8bea8de9f907b001e87b4) — "pipe: stop using ->can_merge" (5.1, 2019), the intermediate refactor that replaced the ops flag with a pointer comparison
 - [lore.kernel.org: sys_tee() bug report](https://lore.kernel.org/linux-fsdevel/CAG48ez1wN=oC_uWkHHhboDvfVt8p9O98ZMFZyh=AK6D=eHU7MA@mail.gmail.com/) and [the v2 fix](https://lore.kernel.org/linux-fsdevel/20190123141918.238286-2-jannh@google.com/) — Jann Horn's original bug report and the patch it produced
 - [git.kernel.org: 84588a93d097](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=84588a93d097bace24b9233930f82511d4f34210) — "fuse: fix uninitialized flags in pipe_buffer" (2017), the same bug class found and fixed in a sibling caller five years earlier
 - [lore.kernel.org: vfs: fix uninitialized flags in splice_to_pipe()](https://lore.kernel.org/linux-fsdevel/20170216164902.GC30656@veci.piliscsaba.szeredi.hu/) — the second, near-identical fix Szeredi posted five minutes after the pull request carrying the fuse one
 - [Android Security Bulletin, May 2022](https://source.android.com/docs/security/bulletin/2022-05-01) — lists CVE-2022-0847 (`pipes`, EoP, High) and notes indications of "limited, targeted exploitation"
-- [Exploit-DB 50808](https://www.exploit-db.com/exploits/50808) — "Linux Kernel 5.8 \< 5.16.11 - Local Privilege Escalation (DirtyPipe)", published March 8, 2022
+- [Exploit-DB 50808](https://www.exploit-db.com/exploits/50808) — "Linux Kernel 5.8 < 5.16.11 - Local Privilege Escalation (DirtyPipe)", published March 8, 2022
 - [lore.kernel.org: Linux 5.16.11](https://lore.kernel.org/stable/1645618039140207@kroah.com/) and [Linux 5.15.25](https://lore.kernel.org/stable/164561803311588@kroah.com/) — Greg Kroah-Hartman's stable release announcements carrying the fix, February 23, 2022
 - [Red Hat Bugzilla 2060795](https://bugzilla.redhat.com/show_bug.cgi?id=2060795) — the CNA's tracking bug and impact analysis
 - [kernel.org: Security bugs](https://docs.kernel.org/process/security-bugs.html) — the `security@kernel.org` process that kept the exploitability discussion off the public list until fixes shipped

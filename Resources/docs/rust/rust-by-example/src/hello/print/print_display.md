@@ -43,7 +43,7 @@ generic cases.
 This is not a problem though because for any new *container* type which is
 *not* generic, `fmt::Display` can be implemented.
 
-```rust,editable
+```rust
 use std::fmt; // Import `fmt`
 
 // A structure holding two numbers. `Debug` will be derived so the results can
@@ -105,13 +105,13 @@ So, `fmt::Display` has been implemented but `fmt::Binary` has not, and therefore
 cannot be used. `std::fmt` has many such [`traits`][traits] and each requires
 its own implementation. This is detailed further in [`std::fmt`][fmt].
 
-### Activity
+## Activity
 
 After checking the output of the above example, use the `Point2D` struct as a
 guide to add a `Complex` struct to the example. When printed in the same
 way, the output should be:
 
-```txt
+```text
 Display: 3.3 +7.2i
 Debug: Complex { real: 3.3, imag: 7.2 }
 
@@ -126,7 +126,7 @@ Hints in case you get stuck:
 - Check the documentation for [`Sign/#/0`][fmt_sign0] in `std::fmt`.
 - Bonus: Check [`if`-`else`][if_else] branching and the [`abs`][f64_abs] function.
 
-### See also:
+## See also:
 
 [`derive`][derive], [`std::fmt`][fmt], [`macros`][macros], [`struct`][structs],
 [`trait`][traits], and [`use`][use]

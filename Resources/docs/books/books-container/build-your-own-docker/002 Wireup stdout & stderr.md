@@ -5,7 +5,7 @@
 You'll now pipe the program's stdout and stderr to the
 parent process.
 
-### Tests
+## Tests
 
 The tester will run your program like this:
 

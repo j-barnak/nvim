@@ -20,7 +20,7 @@ let my_string = String::from(my_str);
 
 We can do something similar for defining a conversion for our own type.
 
-```rust,editable
+```rust
 use std::convert::From;
 
 #[derive(Debug)]
@@ -47,7 +47,7 @@ defines how to convert a type into another type.
 
 Calling `into()` typically requires us to specify the result type as the compiler is unable to determine this most of the time.
 
-```rust,editable
+```rust
 use std::convert::Into;
 
 #[derive(Debug)]
@@ -76,7 +76,7 @@ We do not need to provide an implementation for both traits.
 If you have implemented the `From` trait for your type, `Into` will call it
 when necessary. Note, however, that the converse is not true: implementing `Into` for your type will not automatically provide it with an implementation of `From`.
 
-```rust,editable
+```rust
 use std::convert::From;
 
 #[derive(Debug)]

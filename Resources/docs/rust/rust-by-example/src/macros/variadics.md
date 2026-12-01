@@ -6,7 +6,7 @@ format string.
 
 We can extend our `calculate!` macro from the previous section to be variadic:
 
-```rust,editable
+```rust
 macro_rules! calculate {
     // The pattern for a single `eval`
     (eval $e:expr) => {
@@ -34,7 +34,7 @@ fn main() {
 
 Output:
 
-```txt
+```text
 1 + 2 = 3
 3 + 4 = 7
 (2 * 3) + 1 = 7

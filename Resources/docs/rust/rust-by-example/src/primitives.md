@@ -2,7 +2,7 @@
 
 Rust provides access to a wide variety of `primitives`. A sample includes:
 
-### Scalar Types
+## Scalar Types
 
 * Signed integers: `i8`, `i16`, `i32`, `i64`, `i128` and `isize` (pointer size)
 * Unsigned integers: `u8`, `u16`, `u32`, `u64`, `u128` and `usize` (pointer
@@ -15,7 +15,7 @@ Rust provides access to a wide variety of `primitives`. A sample includes:
 Despite the value of a unit type being a tuple, it is not considered a compound
 type because it does not contain multiple values.
 
-### Compound Types
+## Compound Types
 
 * Arrays like `[1, 2, 3]`
 * Tuples like `(1, true)`
@@ -24,7 +24,7 @@ Variables can always be *type annotated*. Numbers may additionally be annotated
 via a *suffix* or *by default*. Integers default to `i32` and floats to `f64`.
 Note that Rust can also infer types from context.
 
-```rust,editable,ignore,mdbook-runnable
+```rust
 fn main() {
     // Variables can be type annotated.
     let logical: bool = true;
@@ -61,7 +61,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [the `std` library][std], [`mut`][mut], [`inference`][inference], and
 [`shadowing`][shadowing]

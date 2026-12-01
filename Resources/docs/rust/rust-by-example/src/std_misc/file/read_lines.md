@@ -5,7 +5,7 @@
 This might be a reasonable first attempt for a beginner's first
 implementation for reading lines from a file.
 
-```rust,no_run
+```rust
 use std::fs::read_to_string;
 
 fn read_lines(filename: &str) -> Vec<String> {
@@ -23,7 +23,7 @@ Since the method `lines()` returns an iterator over the lines in the file,
 we can also perform a map inline and collect the results, yielding a more
 concise and fluent expression.
 
-```rust,no_run
+```rust
 use std::fs::read_to_string;
 
 fn read_lines(filename: &str) -> Vec<String> {
@@ -47,7 +47,7 @@ buffer to reduce intermediate allocations.
 We also update `read_lines` to return an iterator instead of allocating new
 `String` objects in memory for each line.
 
-```rust,no_run
+```rust
 use std::fs::File;
 use std::io::{self, BufRead};
 use std::path::Path;
@@ -73,7 +73,7 @@ where P: AsRef<Path>, {
 
 Running this program simply prints the lines individually.
 
-```shell
+```bash
 $ echo -e "127.0.0.1\n192.168.0.1\n" > hosts.txt
 $ rustc read_lines.rs && ./read_lines
 127.0.0.1

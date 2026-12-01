@@ -5,8 +5,10 @@ The Linux kernel is a really huge piece of code. As a modern operating system ke
 As Linus Torvalds once [wrote](https://lore.kernel.org/git/Pine.LNX.4.64.0607270936200.4168@g5.osdl.org/):
 
 > Good programmers  worry about data structures and their relationships.
+>
+> -- Linus Torvalds, *git* mailing list, 27 July 2006
 
-The kernel needs to keep track of processes, memory pages, files, timers, devices, network connections, and countless other objects. Some of them need to be searched quickly, some must always remain ordered, some are frequently traversed, and some need to be inserted or removed with as little overhead as possible. Choosing an appropriate representation for this data may have a direct impact on the performance and memory usage. 
+The kernel needs to keep track of processes, memory pages, files, timers, devices, network connections, and countless other objects. Some of them need to be searched quickly, some must always remain ordered, some are frequently traversed, and some need to be inserted or removed with as little overhead as possible. Choosing an appropriate representation for this data may have a direct impact on the performance and memory usage.
 
 This is especially important for software such as an operating system kernel. Ideally, it should remain almost invisible to the user while introducing as little overhead as possible.
 
@@ -32,10 +34,12 @@ One of the main purposes of this data structure is to organize different kinds o
 According to [wikipedia](https://en.wikipedia.org/wiki/Linked_list):
 
 > In computer science, a linked list is a linear collection of data elements whose order is not given by their physical placement in memory. Instead, each element points to the next. It is a data structure consisting of a collection of nodes which together represent a sequence. In its most basic form, each node contains data, and a reference (in other words, a link) to the next node in the sequence.
+>
+> -- Wikipedia, "Linked list"
 
 In other words, unlike an [array](https://en.wikipedia.org/wiki/Array_(data_structure)), the elements of a linked list do not have to occupy contiguous locations in memory. The relationship between them is represented explicitly by links. In the simplest case, every node contains a single link to the next node. The process can be illustrated as follows:
 
-![singly linked list](media/dd70e1155af0bd07d6c026a79922763ee2e983db.svg)
+![singly linked list](media/0b758a96b7dfc3ba6fb4bdc121becfa82975e254.svg)
 
 Such a list is called a **singly linked list**, and it can be walked only in one direction. We start from the `head` and follow the `next` pointer of each node until we reach the end. The definition of this data structure and implementation of its basic operations are pretty simple. If you have read, for example, [Algorithms](https://www.amazon.com/Algorithms-4th-Robert-Sedgewick/dp/032157351X) by Robert Sedgewick and Kevin Wayne, you know the classical representation of the linked list:
 
@@ -53,7 +57,7 @@ Adding a new element does not require moving the existing elements in memory. We
 
 Very often, this is not enough. For some operations, we may need to move backwards through the list. In such cases, every node gets a second link that points to the previous node. Such a structure is called a **doubly linked list**. Schematically, this structure can be represented like this:
 
-![doubly linked list](media/bf77ee8221dd27ac62be646d710421a7d0c6aa39.svg)
+![doubly linked list](media/76b8e8e8a27ea6d29f50275edbe7ce0a4e0cacb6.svg)
 
 > [!NOTE]
 > I will not provide examples of linked-list implementations here. If you have never implemented one yourself, it can be a good exercise for self-training.
@@ -66,14 +70,13 @@ Before I saw the implementation of linked lists in the Linux kernel, I expected 
 
 The kernel implements so-called **intrusive linked lists**. In such lists, there is no pointer to the data. Instead, a list's node contains only two pointers. One pointer that points to the next element and one pointer that points to the previous element. Such a node is embedded into the structure that we want to keep in the list. The links connect these embedded nodes:
 
-![intrusive linked list](media/a503376d1fd8549a6549e950035f9830a68cb914.svg)
+![intrusive linked list](media/c18757082182a848f495c663ff1c6985eb6b4ac3.svg)
 
 Yes, this may look very unusual at first. How can such a structure represent a list of processes, devices, files, or any other kernel objects if it does not contain the objects themselves? As described above, the answer is one of the characteristic ideas behind the Linux implementation of linked lists. Instead of storing an object inside a list node, the list node is stored inside the object.
 
 The implementation of the Linux kernel linked lists can be found in [include/linux/list.h](https://github.com/torvalds/linux/blob/master/include/linux/list.h). If we take a look at the structure itself, we will see the idea we described above:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/types.h#L206-L208 -->
-```C
+```c
 struct list_head {
 	struct list_head *next, *prev;
 };
@@ -81,7 +84,7 @@ struct list_head {
 
 The `list_head` structure contains only two pointers to the next and previous nodes. So how can we use it? The answer is to embed a `list_head` directly into the structure whose objects we want to keep in a list. For example, if we take a look at the structure that defines a process, we can see that, among other fields, it has:
 
-```C
+```c
 struct task_struct { 
     ...
     struct list_head tasks;
@@ -91,7 +94,7 @@ struct task_struct {
 
 The `tasks` field is used to link `task_struct` objects together. So, instead of allocating a separate list node that contains a pointer to a `task_struct`, every `task_struct` contains its own list node. What's interesting, the `next` and `prev` pointers do not point directly to another `task_struct`. Instead, they point to the tasks member embedded inside the neighboring `task_struct` objects. Schematically, it looks like this:
 
-![list of task_struct objects](media/f3668e637dc02fd0db37e943b9b938f3403768cb.svg)
+![list of task_struct objects](media/dc77c14742a5d0157e641ded4652fd28234180f6.svg)
 
 This approach gives us a linked list without requiring a separate allocation for every list node and without requiring `list_head` to know anything about the structures it links.
 
@@ -103,8 +106,7 @@ This is exactly what allows the linked list implementation to stay generic. `lis
 
 Now that we understand the basic idea, let's take a look at the implementation of `container_of`. You can find the definition of this macro in [include/linux/container_of.h](https://github.com/torvalds/linux/blob/master/include/linux/container_of.h):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/container_of.h#L10-L23 -->
-```C
+```c
 /**
  * container_of - cast a member of a structure out to the containing structure
  * @ptr:	the pointer to the member.
@@ -121,7 +123,7 @@ Now that we understand the basic idea, let's take a look at the implementation o
 	(type *)((void *)(ptr) - offsetof(type, member)); })
 ```
 
-As we can see, this macro accepts three arguments: 
+As we can see, this macro accepts three arguments:
 
 - the pointer to the list node
 - the type of the structure that contains the list node
@@ -137,12 +139,11 @@ The first line of the macro's body is not strictly related to the address calcul
 
 The second line of the macro does the actual job. Using the [offsetof](https://en.cppreference.com/c/types/offsetof) macro, it calculates the offset from the beginning of the structure to the field that defines the list node. Knowing this offset, we can subtract it from the address of the list node and get the address of the structure that contains this node.
 
-![container_of](media/d47b07a600eb552cd2bfd08d64b9afb8bd8ad175.svg)
+![container_of](media/b201b1d612c4a721ee38717315dc1d5b1c1a596d.svg)
 
 And that is basically it! Abstractly, the `container_of` macro allows us to get the address of a structure when we know the address of one of its fields. Putting this logic into the context of linked lists, this is nothing more than obtaining the actual list entry from a pointer to its embedded list node:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/list.h#L641-L648 -->
-```C
+```c
 /**
  * list_entry - get the struct for this entry
  * @ptr:	the &struct list_head pointer.
@@ -165,8 +166,7 @@ Each character device is identified by a pair of numbers: a major and a minor nu
 
 The kernel provides a special API that allows a driver to register a character device without assigning it a separate major number. All such devices share the same major number, while each registered device gets its own minor number. Such a major number is:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/uapi/linux/major.h#L26-L26 -->
-```C
+```c
 #define MISC_MAJOR		10
 ```
 
@@ -202,8 +202,7 @@ So, from the userspace point of view, miscellaneous devices look like regular ch
 
 Every miscellaneous device is represented by a `miscdevice` structure defined in [include/linux/miscdevice.h](https://github.com/torvalds/linux/blob/master/include/linux/miscdevice.h). Among other fields, this structure contains a field called `list`, which allows the device to become part of the linked list maintained by the misc subsystem:
 
-<!-- https://github.com/torvalds/linux/raw/refs/heads/master/include/linux/miscdevice.h#L84-L94 -->
-```C
+```c
 struct miscdevice {
 	int minor;
 	const char *name;
@@ -219,14 +218,13 @@ struct miscdevice {
 
 We already know how the kernel is going to use the `list` field. Each registered device contains its own list node and all of them linked to the single list, so the kernel can keep track of them. Good, at this point it should be clear how the list nodes are handled and linked. But how do we access the list itself? The answer for that question is that we need a reference to the head of the list:
 
-<!-- https://github.com/torvalds/linux/raw/refs/heads/master/drivers/char/misc.c#L57-L57 -->
-```C
+```c
 static LIST_HEAD(misc_list);
 ```
 
 Following the definitions of the `LIST_HEAD` and `LIST_HEAD_INIT` macros in [include/linux/list.h](https://github.com/torvalds/linux/blob/master/include/linux/list.h), this expands to a regular C structure initialization:
 
-```C
+```c
 struct list_head misc_list = { &(misc_list), &(misc_list) }
 ```
 
@@ -234,15 +232,13 @@ The two values inside the initializer are the `prev` and `next` fields of the `l
 
 When the kernel registers a device, it initializes the corresponding `miscdevice` structure and adds it to the list with:
 
-<!-- https://github.com/torvalds/linux/raw/refs/heads/master/drivers/char/misc.c#L269-L269 -->
-```C
+```c
 	list_add(&misc->list, &misc_list);
 ```
 
 This function is defined in [include/linux/list.h](https://github.com/torvalds/linux/blob/master/include/linux/list.h) and looks like this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/list.h#L189-L193 -->
-```C
+```c
 static __always_inline void list_add(struct list_head *new,
 				     struct list_head *head)
 {
@@ -252,8 +248,7 @@ static __always_inline void list_add(struct list_head *new,
 
 This function simply delegates the actual work to the internal `__list_add` helper, which is implemented like this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/list.h#L165-L176 -->
-```C
+```c
 static __always_inline void __list_add(struct list_head *new,
 				       struct list_head *prev,
 				       struct list_head *next)
@@ -270,7 +265,7 @@ static __always_inline void __list_add(struct list_head *new,
 
 This should already be familiar to you if you have ever tried to implement a linked list by yourself. To insert a new node between two existing nodes, the kernel updates four links:
 
-![list_add](media/6b5e0f4b0be4c43be4bc580eceda04f38f4a9f47.svg)
+![list_add](media/226684028a395e694c42b4deeb2476a9a8813b94.svg)
 
 At this point, I think we already know enough to understand the basic idea behind the linked list API in the kernel. We have seen how list nodes are embedded into other structures, how to get the containing structure back with `list_entry`, and how a new node is inserted into a list with `list_add`.
 

@@ -9,7 +9,7 @@ element, we want to proceed to the current node's `next` node.
 
 Alright, let's try that:
 
-```rust ,ignore
+```rust
 pub struct Iter<T> {
     next: Option<&Node<T>>,
 }
@@ -77,7 +77,7 @@ That uh... that didn't really clarify much (these docs assume we understand
 Rust better than we currently do). But it looks like we should add
 those `'a` things to our struct? Let's try that.
 
-```rust ,ignore
+```rust
 pub struct Iter<'a, T> {
     next: Option<&'a Node<T>>,
 }
@@ -104,7 +104,7 @@ error: aborting due to 2 previous errors
 Alright I'm starting to see a pattern here... let's just add these little guys
 to everything we can:
 
-```rust ,ignore
+```rust
 pub struct Iter<'a, T> {
     next: Option<&'a Node<T>>,
 }
@@ -173,7 +173,7 @@ a totally transparent way.
 
 So what's a lifetime?
 
-Quite simply, a lifetime is the name of a region (\~block/scope) of code somewhere in a program.
+Quite simply, a lifetime is the name of a region (~block/scope) of code somewhere in a program.
 That's it. When a reference is tagged with a lifetime, we're saying that it
 has to be valid for that *entire* region. Different things place requirements on
 how long a reference must and can be valid for. The entire lifetime system is in
@@ -201,7 +201,7 @@ automatically pick the lifetimes for you. This is *lifetime elision*.
 
 In particular:
 
-```rust ,ignore
+```rust
 // Only one reference in input, so the output must be derived from that input
 fn foo(&A) -> &B; // sugar for:
 fn foo<'a>(&'a A) -> &'a B;
@@ -229,7 +229,7 @@ Alright. So. Iter.
 
 Let's roll back to the no lifetimes state:
 
-```rust ,ignore
+```rust
 pub struct Iter<T> {
     next: Option<&Node<T>>,
 }
@@ -253,7 +253,7 @@ impl<T> Iterator for Iter<T> {
 
 We need to add lifetimes only in function and type signatures:
 
-```rust ,ignore
+```rust
 // Iter is generic over *some* lifetime, it doesn't care
 pub struct Iter<'a, T> {
     next: Option<&'a Node<T>>,
@@ -316,7 +316,7 @@ OK. SO. We fixed our lifetime errors but now we're getting some new type errors.
 We want to be storing `&Node`'s, but we're getting `&Box<Node>`s. Ok, that's easy
 enough, we just need to dereference the Box before we take our reference:
 
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn iter<'a>(&'a self) -> Iter<'a, T> {
         Iter { next: self.head.map(|node| &*node) }
@@ -362,12 +362,12 @@ error[E0507]: cannot move out of borrowed content
    |                         ^^^^^^^^^ cannot move out of borrowed content
 ```
 
-(ﾉಥ益ಥ）ﾉ﻿ ┻━┻
+(ﾉಥ益ಥ）ﾉ ┻━┻
 
 We forgot `as_ref`, so we're moving the box into `map`, which means it would
 be dropped, which means our references would be dangling:
 
-```rust ,ignore
+```rust
 pub struct Iter<'a, T> {
     next: Option<&'a Node<T>>,
 }
@@ -417,8 +417,7 @@ error[E0308]: mismatched types
 
 `as_ref` added another layer of indirection we need to remove:
 
-
-```rust ,ignore
+```rust
 pub struct Iter<'a, T> {
     next: Option<&'a Node<T>>,
 }
@@ -453,7 +452,7 @@ would need to do `map(|node| &**node)` and `map(|node| &mut**node)`.
 You may be thinking "wow that `&**` thing is really janky", and you're not wrong,
 but like a fine wine Rust gets better over time and we no longer need to do such.
 Normally Rust is very good at doing this kind of conversion implicitly, through
-a process called *deref coercion*, where basically it can insert \*'s
+a process called *deref coercion*, where basically it can insert *'s
 throughout your code to make it type-check. It can do this because we have the
 borrow checker to ensure we never mess up pointers!
 
@@ -463,13 +462,13 @@ out, so we need to help it by being explicit. Thankfully this is pretty rare, in
 
 Just for completeness' sake, we *could* give it a *different* hint with the *turbofish*:
 
-```rust ,ignore
+```rust
     self.next = node.next.as_ref().map::<&Node<T>, _>(|node| &node);
 ```
 
 See, map is a generic function:
 
-```rust ,ignore
+```rust
 pub fn map<U, F>(self, f: F) -> Option<U>
 ```
 
@@ -478,14 +477,14 @@ generics should be. In this case `::<&Node<T>, _>` says "it should return a
 `&Node<T>`, and I don't know/care about that other type".
 
 This in turn lets the compiler know that `&node` should have deref coercion
-applied to it, so we don't need to manually apply all those \*'s!
+applied to it, so we don't need to manually apply all those *'s!
 
 But in this case I don't think it's really an improvement, this was just a
 thinly veiled excuse to show off deref coercion and the sometimes-useful turbofish. 😅
 
 Let's write a test to be sure we didn't no-op it or anything:
 
-```rust ,ignore
+```rust
 #[test]
 fn iter() {
     let mut list = List::new();
@@ -518,7 +517,7 @@ Heck yeah.
 
 Finally, it should be noted that we *can* actually apply lifetime elision here:
 
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn iter<'a>(&'a self) -> Iter<'a, T> {
         Iter { next: self.head.as_deref() }
@@ -528,7 +527,7 @@ impl<T> List<T> {
 
 is equivalent to:
 
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn iter(&self) -> Iter<T> {
         Iter { next: self.head.as_deref() }
@@ -541,7 +540,7 @@ Yay fewer lifetimes!
 Or, if you're not comfortable "hiding" that a struct contains a lifetime,
 you can use the Rust 2018 "explicitly elided lifetime" syntax,  `'_`:
 
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn iter(&self) -> Iter<'_, T> {
         Iter { next: self.head.as_deref() }

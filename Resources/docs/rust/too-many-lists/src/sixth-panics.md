@@ -8,13 +8,13 @@ So hey, did you notice this comment:
 // run if we mess up... right? :) Riiiight? :)))
 ```
 
-Is it right? 
+Is it right?
 
 Sorry did you forget the book you're reading? Of course it's wrong! (Sort Of.)
 
 Let's look at the inner body of pop_front again:
 
-```rust ,ignore
+```rust
 // Bring the Box back to life so we can move out its value and
 // Drop it (Box continues to magically understand this for us).
 let boxed_node = Box::from_raw(node.as_ptr());
@@ -38,7 +38,7 @@ result
 
 Do you see the bug? Horrifyingly, it's actually this line:
 
-```rust ,ignore
+```rust
 debug_assert!(self.len == 1);
 ```
 
@@ -56,7 +56,7 @@ We have our boxed_node on the stack, and we've extracted the element from it. If
 
 Interestingly, this line has similar problems, but it's much safer:
 
-```rust ,ignore
+```rust
 self.len -= 1;
 ```
 
@@ -175,4 +175,3 @@ What can panic here? Well, knowing that honestly requires you to be a bit of a R
 The only places I can see in this code that *possibly* can panic (barring some absolute fuckery where someone recompiles the stdlib with debug_asserts enabled, but this is not something you should ever do) are `Box::new` (for out-of-memory conditions) and the len arithmetic. All of that stuff is at the very end or very start of our methods, so yep, we're being nice and safe!
 
 ...were you surprised by `Box::new` being able to panic? Panics will get you like that! Try to preserve those invariants so you don't need to worry about it!
-

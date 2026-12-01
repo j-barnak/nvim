@@ -6,34 +6,38 @@
 
 The naive way to serve a file over a network socket is:
 
-    /* Classic read+write loop — two copies, four context switches */
-    char buf[65536];
-    ssize_t n;
-    while ((n = read(file_fd, buf, sizeof buf)) > 0)
-        write(sock_fd, buf, n);
+```
+/* Classic read+write loop — two copies, four context switches */
+char buf[65536];
+ssize_t n;
+while ((n = read(file_fd, buf, sizeof buf)) > 0)
+    write(sock_fd, buf, n);
+```
 
 Every iteration pays a full round trip through userspace. To understand why that hurts, trace what the kernel actually does:
 
-    ┌─────────────────────────────────────────────────────────────────┐
-    │  Traditional read() + write() data path                         │
-    │                                                                  │
-    │  1. read(file_fd, buf, n)                                        │
-    │     ┌──────┐  DMA   ┌───────────────┐  CPU copy  ┌──────────┐   │
-    │     │ Disk │──────► │ Kernel page   │──────────► │ Userspace│   │
-    │     └──────┘        │ cache         │            │ buffer   │   │
-    │                     └───────────────┘            └──────────┘   │
-    │                                                                  │
-    │  2. write(sock_fd, buf, n)                                       │
-    │     ┌──────────┐  CPU copy  ┌───────────────┐  DMA   ┌─────┐   │
-    │     │ Userspace│──────────► │ Socket send   │──────► │ NIC │   │
-    │     │ buffer   │            │ buffer (sk_buff│        └─────┘   │
-    │     └──────────┘            └───────────────┘                   │
-    │                                                                  │
-    │  Copies: 4 (disk→pagecache, pagecache→user, user→skbuff,        │
-    │             skbuff→NIC)                                          │
-    │  Context switches: 4 (user→kernel read, kernel→user,            │
-    │                        user→kernel write, kernel→user)           │
-    └─────────────────────────────────────────────────────────────────┘
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Traditional read() + write() data path                         │
+│                                                                  │
+│  1. read(file_fd, buf, n)                                        │
+│     ┌──────┐  DMA   ┌───────────────┐  CPU copy  ┌──────────┐   │
+│     │ Disk │──────► │ Kernel page   │──────────► │ Userspace│   │
+│     └──────┘        │ cache         │            │ buffer   │   │
+│                     └───────────────┘            └──────────┘   │
+│                                                                  │
+│  2. write(sock_fd, buf, n)                                       │
+│     ┌──────────┐  CPU copy  ┌───────────────┐  DMA   ┌─────┐   │
+│     │ Userspace│──────────► │ Socket send   │──────► │ NIC │   │
+│     │ buffer   │            │ buffer (sk_buff│        └─────┘   │
+│     └──────────┘            └───────────────┘                   │
+│                                                                  │
+│  Copies: 4 (disk→pagecache, pagecache→user, user→skbuff,        │
+│             skbuff→NIC)                                          │
+│  Context switches: 4 (user→kernel read, kernel→user,            │
+│                        user→kernel write, kernel→user)           │
+└─────────────────────────────────────────────────────────────────┘
+```
 
 For a static file web server pushing hundreds of megabytes per second, those CPU copies add up. The kernel page cache already holds the file data; the network stack needs a reference to it. The copies through userspace are pure overhead.
 
@@ -63,11 +67,13 @@ The zero-copy path passes a **page reference** (a pointer and length) rather tha
 
 `sendfile` was added in Linux 2.2 and is the simplest zero-copy interface. It transfers data from a file directly to a socket inside the kernel.
 
-    #include <sys/sendfile.h>
+```
+#include <sys/sendfile.h>
 
-    ssize_t sendfile(int out_fd, int in_fd, off_t *offset, size_t count);
+ssize_t sendfile(int out_fd, int in_fd, off_t *offset, size_t count);
+```
 
-- `out_fd` — must be a socket (or a pipe on kernels \>= 2.6.33)
+- `out_fd` — must be a socket (or a pipe on kernels >= 2.6.33)
 - `in_fd` — must be a regular file or block device; supports `mmap`-style access
 - `offset` — if non-NULL, read starts here and is updated on return; the file's position is unchanged
 - `count` — bytes to transfer; kernel loops internally until `count` bytes sent or error
@@ -82,22 +88,24 @@ The zero-copy path passes a **page reference** (a pointer and length) rather tha
         int file_fd = open(path, O_RDONLY);
         if (file_fd < 0) { /* handle error */ return; }
 
-        struct stat st;
-        fstat(file_fd, &st);
+  ```
+    struct stat st;
+    fstat(file_fd, &st);
 
-        off_t offset = 0;
-        ssize_t remaining = st.st_size;
+    off_t offset = 0;
+    ssize_t remaining = st.st_size;
 
-        while (remaining > 0) {
-            ssize_t sent = sendfile(sock_fd, file_fd, &offset, remaining);
-            if (sent < 0) {
-                if (errno == EAGAIN || errno == EINTR) continue;
-                break;  /* real error */
-            }
-            remaining -= sent;
+    while (remaining > 0) {
+        ssize_t sent = sendfile(sock_fd, file_fd, &offset, remaining);
+        if (sent < 0) {
+            if (errno == EAGAIN || errno == EINTR) continue;
+            break;  /* real error */
         }
+        remaining -= sent;
+    }
 
-        close(file_fd);
+    close(file_fd);
+  ```
     }
 
 ### What sendfile does in the kernel
@@ -114,24 +122,28 @@ Without NIC scatter-gather support, the kernel falls back to a single copy from 
 
 Linux's `sendfile(2)` takes no flags argument. To get non-blocking behavior, set `O_NONBLOCK` on the output socket. When the socket buffer is full, `sendfile` returns `EAGAIN`.
 
-    /* Set output socket non-blocking for async sendfile */
-    fcntl(sock_fd, F_SETFL, O_NONBLOCK);
-    /* sendfile returns EAGAIN if socket buffer full */
-    ret = sendfile(sock_fd, file_fd, &offset, len);
-    if (ret == -1 && errno == EAGAIN) {
-        /* wait for socket writability with poll/epoll */
-    }
+```
+/* Set output socket non-blocking for async sendfile */
+fcntl(sock_fd, F_SETFL, O_NONBLOCK);
+/* sendfile returns EAGAIN if socket buffer full */
+ret = sendfile(sock_fd, file_fd, &offset, len);
+if (ret == -1 && errno == EAGAIN) {
+    /* wait for socket writability with poll/epoll */
+}
+```
 
 ### nginx and sendfile
 
 nginx enables `sendfile` by default:
 
-    http {
-        sendfile        on;
-        tcp_nopush      on;   # TCP_CORK: batch small headers with first data chunk
-        tcp_nodelay     on;   # flush after cork releases
-        sendfile_max_chunk 512k;   # limit per-call to avoid starving other connections
-    }
+```
+http {
+    sendfile        on;
+    tcp_nopush      on;   # TCP_CORK: batch small headers with first data chunk
+    tcp_nodelay     on;   # flush after cork releases
+    sendfile_max_chunk 512k;   # limit per-call to avoid starving other connections
+}
+```
 
 `tcp_nopush` sets `TCP_CORK` before `sendfile` so the HTTP headers and the start of the file body go out in one TCP segment, then the cork is released.
 
@@ -148,12 +160,14 @@ nginx enables `sendfile` by default:
 
 `splice` was introduced in Linux 2.6.17 by Jens Axboe, generalising the file-to-socket case. It transfers data between any two file descriptors where **at least one is a pipe**.
 
-    #define _GNU_SOURCE
-    #include <fcntl.h>
+```
+#define _GNU_SOURCE
+#include <fcntl.h>
 
-    ssize_t splice(int fd_in,  loff_t *off_in,
-                   int fd_out, loff_t *off_out,
-                   size_t len, unsigned int flags);
+ssize_t splice(int fd_in,  loff_t *off_in,
+               int fd_out, loff_t *off_out,
+               size_t len, unsigned int flags);
+```
 
 - `fd_in` / `fd_out` — source and destination; one must be a pipe
 - `off_in` / `off_out` — file offsets (updated on return); must be NULL for pipes
@@ -173,41 +187,45 @@ nginx enables `sendfile` by default:
 
 `sendfile` can be emulated with two `splice` calls through a pipe:
 
-    /* splice-based file-to-socket (generalises sendfile) */
-    int pfd[2];
-    pipe(pfd);
+```
+/* splice-based file-to-socket (generalises sendfile) */
+int pfd[2];
+pipe(pfd);
 
-    off_t offset = 0;
-    ssize_t remaining = file_size;
+off_t offset = 0;
+ssize_t remaining = file_size;
 
-    while (remaining > 0) {
-        /* Step 1: file → pipe read-end  (adds page refs to pipe buffer) */
-        ssize_t n = splice(file_fd, &offset, pfd[1], NULL,
-                           remaining, SPLICE_F_MOVE | SPLICE_F_MORE);
-        if (n <= 0) break;
+while (remaining > 0) {
+    /* Step 1: file → pipe read-end  (adds page refs to pipe buffer) */
+    ssize_t n = splice(file_fd, &offset, pfd[1], NULL,
+                       remaining, SPLICE_F_MOVE | SPLICE_F_MORE);
+    if (n <= 0) break;
 
-        /* Step 2: pipe write-end → socket  (sends page refs as skb frags) */
-        ssize_t sent = 0;
-        while (sent < n) {
-            ssize_t r = splice(pfd[0], NULL, sock_fd, NULL,
-                               n - sent, SPLICE_F_MOVE | SPLICE_F_MORE);
-            if (r <= 0) goto done;
-            sent += r;
-        }
-        remaining -= n;
+    /* Step 2: pipe write-end → socket  (sends page refs as skb frags) */
+    ssize_t sent = 0;
+    while (sent < n) {
+        ssize_t r = splice(pfd[0], NULL, sock_fd, NULL,
+                           n - sent, SPLICE_F_MOVE | SPLICE_F_MORE);
+        if (r <= 0) goto done;
+        sent += r;
     }
-    done:
-    close(pfd[0]);
-    close(pfd[1]);
+    remaining -= n;
+}
+done:
+close(pfd[0]);
+close(pfd[1]);
+```
 
 ### Valid splice combinations
 
-    file  → pipe  ✓   (adds page refs from page cache into pipe)
-    pipe  → file  ✓   (writes pipe buffer pages into a file)
-    pipe  → socket ✓  (passes pipe buffer pages as socket frags)
-    pipe  → pipe  ✓   (moves pipe_buffer references between pipes)
-    file  → file  ✗   (EINVAL — neither fd is a pipe)
-    socket → pipe ✓   (drains socket receive buffer into pipe)
+```
+file  → pipe  ✓   (adds page refs from page cache into pipe)
+pipe  → file  ✓   (writes pipe buffer pages into a file)
+pipe  → socket ✓  (passes pipe buffer pages as socket frags)
+pipe  → pipe  ✓   (moves pipe_buffer references between pipes)
+file  → file  ✗   (EINVAL — neither fd is a pipe)
+socket → pipe ✓   (drains socket receive buffer into pipe)
+```
 
 ------------------------------------------------------------------------
 
@@ -215,40 +233,44 @@ nginx enables `sendfile` by default:
 
 `tee` copies data between two pipe file descriptors without removing it from the source. Pages are shared by reference; no bytes are copied.
 
-    ssize_t tee(int fd_in, int fd_out, size_t len, unsigned int flags);
+```
+ssize_t tee(int fd_in, int fd_out, size_t len, unsigned int flags);
+```
 
 Both `fd_in` and `fd_out` must be pipes. After `tee`, the data remains readable from `fd_in` and is also available in `fd_out`.
 
 ### Log-and-forward pattern
 
-    /*
-     * Read from a source, log every byte to disk,
-     * and simultaneously forward to a downstream socket.
-     */
-    int src_pipe[2];    /* data arrives here */
-    int log_pipe[2];    /* copy for logging */
+```
+/*
+ * Read from a source, log every byte to disk,
+ * and simultaneously forward to a downstream socket.
+ */
+int src_pipe[2];    /* data arrives here */
+int log_pipe[2];    /* copy for logging */
 
-    pipe(src_pipe);
-    pipe(log_pipe);
+pipe(src_pipe);
+pipe(log_pipe);
 
-    /* Producer fills src_pipe[1] */
+/* Producer fills src_pipe[1] */
 
-    /* --- Consumer loop --- */
-    while (1) {
-        /* 1. Duplicate src_pipe → log_pipe (pages shared, not consumed) */
-        ssize_t n = tee(src_pipe[0], log_pipe[1], 65536, SPLICE_F_NONBLOCK);
-        if (n < 0 && errno == EAGAIN) {
-            /* nothing to tee yet */
-            poll_on(src_pipe[0]);
-            continue;
-        }
-
-        /* 2. Flush log_pipe to disk (consumes log_pipe side) */
-        splice(log_pipe[0], NULL, log_fd, &log_offset, n, SPLICE_F_MOVE);
-
-        /* 3. Consume from src_pipe → downstream socket */
-        splice(src_pipe[0], NULL, downstream_fd, NULL, n, SPLICE_F_MOVE);
+/* --- Consumer loop --- */
+while (1) {
+    /* 1. Duplicate src_pipe → log_pipe (pages shared, not consumed) */
+    ssize_t n = tee(src_pipe[0], log_pipe[1], 65536, SPLICE_F_NONBLOCK);
+    if (n < 0 && errno == EAGAIN) {
+        /* nothing to tee yet */
+        poll_on(src_pipe[0]);
+        continue;
     }
+
+    /* 2. Flush log_pipe to disk (consumes log_pipe side) */
+    splice(log_pipe[0], NULL, log_fd, &log_offset, n, SPLICE_F_MOVE);
+
+    /* 3. Consume from src_pipe → downstream socket */
+    splice(src_pipe[0], NULL, downstream_fd, NULL, n, SPLICE_F_MOVE);
+}
+```
 
 This is the basis of `tee(1)` in GNU coreutils — it uses `tee(2)` internally when both source and destination are pipes.
 
@@ -260,38 +282,40 @@ This is the basis of `tee(1)` in GNU coreutils — it uses `tee(2)` internally w
 
 The central data structure is `struct pipe_inode_info` (`include/linux/pipe_fs_i.h`), which contains a ring of `struct pipe_buffer` entries:
 
-    /* include/linux/pipe_fs_i.h */
-    struct pipe_buffer {
-        struct page             *page;    /* the actual page */
-        unsigned int             offset;  /* byte offset within the page */
-        unsigned int             len;     /* byte count */
-        const struct pipe_buf_operations *ops;
-        unsigned int             flags;
-        unsigned long            private;
-    };
+```
+/* include/linux/pipe_fs_i.h */
+struct pipe_buffer {
+    struct page             *page;    /* the actual page */
+    unsigned int             offset;  /* byte offset within the page */
+    unsigned int             len;     /* byte count */
+    const struct pipe_buf_operations *ops;
+    unsigned int             flags;
+    unsigned long            private;
+};
 
-    struct pipe_inode_info {
-        struct mutex             mutex;
-        wait_queue_head_t        rd_wait, wr_wait;
-        unsigned int             head;    /* index of next slot to write */
-        unsigned int             tail;    /* index of next slot to read */
-        unsigned int             ring_size;
-        unsigned int             nr_accounted;
-        unsigned int             readers;
-        unsigned int             writers;
-        unsigned int             files;
-        unsigned int             r_counter;
-        unsigned int             w_counter;
-        unsigned int             poll_usage;
-        struct page             *tmp_page;
-        struct fasync_struct    *fasync_readers;
-        struct fasync_struct    *fasync_writers;
-        struct pipe_buffer      *bufs;   /* ring buffer of pipe_buffer */
-        struct user_struct      *user;
-    #ifdef CONFIG_WATCH_QUEUE
-        struct watch_queue      *watch_queue;
-    #endif
-    };
+struct pipe_inode_info {
+    struct mutex             mutex;
+    wait_queue_head_t        rd_wait, wr_wait;
+    unsigned int             head;    /* index of next slot to write */
+    unsigned int             tail;    /* index of next slot to read */
+    unsigned int             ring_size;
+    unsigned int             nr_accounted;
+    unsigned int             readers;
+    unsigned int             writers;
+    unsigned int             files;
+    unsigned int             r_counter;
+    unsigned int             w_counter;
+    unsigned int             poll_usage;
+    struct page             *tmp_page;
+    struct fasync_struct    *fasync_readers;
+    struct fasync_struct    *fasync_writers;
+    struct pipe_buffer      *bufs;   /* ring buffer of pipe_buffer */
+    struct user_struct      *user;
+#ifdef CONFIG_WATCH_QUEUE
+    struct watch_queue      *watch_queue;
+#endif
+};
+```
 
 When `splice(file_fd, ..., pipe_wr, ...)` runs, `do_splice_to` calls `file->f_op->splice_read` (e.g., `filemap_splice_read` for regular files). This function finds the pages in the page cache and installs references to them — not copies — as `pipe_buffer` entries in the pipe ring. The page's reference count is incremented; no data moves.
 
@@ -303,16 +327,18 @@ The bytes finally leave the machine when the NIC's DMA engine reads the page cac
 
 The kernel exports two helpers used by filesystem and socket drivers:
 
-    /* fs/splice.c — called by socket/file splice_write implementations */
-    ssize_t splice_from_pipe(struct pipe_inode_info *pipe,
-                             struct file *out,
-                             loff_t *ppos, size_t len,
-                             unsigned int flags,
-                             splice_actor *actor);
+```
+/* fs/splice.c — called by socket/file splice_write implementations */
+ssize_t splice_from_pipe(struct pipe_inode_info *pipe,
+                         struct file *out,
+                         loff_t *ppos, size_t len,
+                         unsigned int flags,
+                         splice_actor *actor);
 
-    /* fs/splice.c — called by file splice_read implementations */
-    ssize_t splice_to_pipe(struct pipe_inode_info *pipe,
-                           struct splice_pipe_desc *spd);
+/* fs/splice.c — called by file splice_read implementations */
+ssize_t splice_to_pipe(struct pipe_inode_info *pipe,
+                       struct splice_pipe_desc *spd);
+```
 
 `splice_from_pipe` iterates over the pipe's `pipe_buffer` ring and calls the `actor` callback (e.g., `pipe_to_sendpage` for sockets, `pipe_to_file` for files) once per buffer. The actor hands the page off without copying it.
 
@@ -345,52 +371,56 @@ Not all combinations are truly zero-copy at the kernel level:
 
 `IORING_OP_SPLICE` was added in Linux 5.7 and allows chaining splice operations asynchronously in an io_uring submission ring:
 
-    #include <liburing.h>
+```
+#include <liburing.h>
 
-    /* Chain: file → pipe → socket, all submitted as one batch */
-    void submit_splice_chain(struct io_uring *ring,
-                             int file_fd, off_t file_off,
-                             int pipe_wr, int pipe_rd,
-                             int sock_fd, size_t len)
-    {
-        struct io_uring_sqe *sqe;
+/* Chain: file → pipe → socket, all submitted as one batch */
+void submit_splice_chain(struct io_uring *ring,
+                         int file_fd, off_t file_off,
+                         int pipe_wr, int pipe_rd,
+                         int sock_fd, size_t len)
+{
+    struct io_uring_sqe *sqe;
 
-        /* SQE 1: file → pipe write-end */
-        sqe = io_uring_get_sqe(ring);
-        io_uring_prep_splice(sqe, file_fd, file_off, pipe_wr, -1,
-                             len, SPLICE_F_MOVE);
-        io_uring_sqe_set_flags(sqe, IOSQE_IO_LINK);
+    /* SQE 1: file → pipe write-end */
+    sqe = io_uring_get_sqe(ring);
+    io_uring_prep_splice(sqe, file_fd, file_off, pipe_wr, -1,
+                         len, SPLICE_F_MOVE);
+    io_uring_sqe_set_flags(sqe, IOSQE_IO_LINK);
 
-        /* SQE 2: pipe read-end → socket (linked, runs after SQE 1) */
-        sqe = io_uring_get_sqe(ring);
-        io_uring_prep_splice(sqe, pipe_rd, -1, sock_fd, -1,
-                             len, SPLICE_F_MOVE);
+    /* SQE 2: pipe read-end → socket (linked, runs after SQE 1) */
+    sqe = io_uring_get_sqe(ring);
+    io_uring_prep_splice(sqe, pipe_rd, -1, sock_fd, -1,
+                         len, SPLICE_F_MOVE);
 
-        io_uring_submit(ring);
-        /* Completions arrive in the CQ ring — no thread blocks */
-    }
+    io_uring_submit(ring);
+    /* Completions arrive in the CQ ring — no thread blocks */
+}
+```
 
 ### MSG_ZEROCOPY
 
 `MSG_ZEROCOPY` (Linux 4.14, `include/uapi/linux/socket.h`) is different in character: it operates on `send(2)` / `sendmsg(2)` and tells the kernel to hold the user buffer pages rather than copying them into socket buffers. The application gets a notification via the socket error queue (`SO_EE_ORIGIN_ZEROCOPY`) when the kernel is done with the pages.
 
-    /* Enable on socket */
-    int one = 1;
-    setsockopt(sock_fd, SOL_SOCKET, SO_ZEROCOPY, &one, sizeof one);
+```
+/* Enable on socket */
+int one = 1;
+setsockopt(sock_fd, SOL_SOCKET, SO_ZEROCOPY, &one, sizeof one);
 
-    /* Send without copying */
-    send(sock_fd, buf, len, MSG_ZEROCOPY);
+/* Send without copying */
+send(sock_fd, buf, len, MSG_ZEROCOPY);
 
-    /* Wait for completion notification */
-    struct msghdr msg = {};
-    struct iovec  iov;
-    char control[100];
-    msg.msg_control    = control;
-    msg.msg_controllen = sizeof control;
-    recvmsg(sock_fd, &msg, MSG_ERRQUEUE);
-    /* parse cmsg for SO_EE_ORIGIN_ZEROCOPY range */
+/* Wait for completion notification */
+struct msghdr msg = {};
+struct iovec  iov;
+char control[100];
+msg.msg_control    = control;
+msg.msg_controllen = sizeof control;
+recvmsg(sock_fd, &msg, MSG_ERRQUEUE);
+/* parse cmsg for SO_EE_ORIGIN_ZEROCOPY range */
+```
 
-`MSG_ZEROCOPY` is best for large `send` calls (\> ~10 KB); for small sends the notification overhead exceeds the copy cost. It also requires the application to track in-flight buffers carefully.
+`MSG_ZEROCOPY` is best for large `send` calls (> ~10 KB); for small sends the notification overhead exceeds the copy cost. It also requires the application to track in-flight buffers carefully.
 
 ------------------------------------------------------------------------
 
@@ -398,12 +428,14 @@ Not all combinations are truly zero-copy at the kernel level:
 
 `vmsplice` splices userspace virtual memory into a pipe, allowing user pages to be passed to the kernel without copying.
 
-    #define _GNU_SOURCE
-    #include <fcntl.h>
-    #include <sys/uio.h>
+```
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <sys/uio.h>
 
-    ssize_t vmsplice(int fd, const struct iovec *iov,
-                     unsigned long nr_segs, unsigned int flags);
+ssize_t vmsplice(int fd, const struct iovec *iov,
+                 unsigned long nr_segs, unsigned int flags);
+```
 
 `fd` must be the write end of a pipe. Each `iovec` describes a range of the caller's virtual address space.
 
@@ -411,23 +443,25 @@ Not all combinations are truly zero-copy at the kernel level:
 
 Without `SPLICE_F_GIFT`, the kernel copies the pages before they enter the pipe (because the user might modify them before the pipe consumer reads them). With `SPLICE_F_GIFT`, the user promises not to modify or free the pages — the kernel accepts them as a gift and maps them directly into the pipe ring:
 
-    /* Producer: hand off a page-aligned buffer to the kernel (zero-copy) */
-    void *buf;
-    posix_memalign(&buf, getpagesize(), BUF_SIZE);
+```
+/* Producer: hand off a page-aligned buffer to the kernel (zero-copy) */
+void *buf;
+posix_memalign(&buf, getpagesize(), BUF_SIZE);
 
-    /* Fill buf ... */
+/* Fill buf ... */
 
-    struct iovec iov = { .iov_base = buf, .iov_len = BUF_SIZE };
+struct iovec iov = { .iov_base = buf, .iov_len = BUF_SIZE };
 
-    /*
-     * SPLICE_F_GIFT: kernel owns these pages now.
-     * Do NOT access buf after this call.
-     */
-    ssize_t n = vmsplice(pipe_wr, &iov, 1, SPLICE_F_GIFT);
-    /* buf is now a kernel page; the application must not touch it */
+/*
+ * SPLICE_F_GIFT: kernel owns these pages now.
+ * Do NOT access buf after this call.
+ */
+ssize_t n = vmsplice(pipe_wr, &iov, 1, SPLICE_F_GIFT);
+/* buf is now a kernel page; the application must not touch it */
 
-    /* Consumer can splice pipe_rd → socket / file zero-copy */
-    splice(pipe_rd, NULL, sock_fd, NULL, n, SPLICE_F_MOVE);
+/* Consumer can splice pipe_rd → socket / file zero-copy */
+splice(pipe_rd, NULL, sock_fd, NULL, n, SPLICE_F_MOVE);
+```
 
 `SPLICE_F_GIFT` is effectively a zero-copy transfer of user pages to the kernel. `SPLICE_F_GIFT` is a user-space contract — the kernel trusts the caller not to modify the pages after the gift. There is no kernel-level enforcement; the kernel does NOT unmap the pages from the calling process. Accessing `buf` after the gift is undefined behaviour that may silently corrupt data in the pipe, but will not cause a segfault or other kernel protection. In practice, `vmsplice` + `SPLICE_F_GIFT` is used in high-performance message brokers and kernel bypass-adjacent code.
 
@@ -439,140 +473,146 @@ Without `SPLICE_F_GIFT`, the kernel copies the pages before they enter the pipe 
 
 This is the fundamental zero-copy web server loop. Real nginx uses `sendfile` directly; the splice version shown below works for any socket type:
 
-    #define _GNU_SOURCE
-    #include <fcntl.h>
-    #include <sys/sendfile.h>
-    #include <sys/socket.h>
-    #include <sys/stat.h>
-    #include <unistd.h>
-    #include <errno.h>
+```
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <sys/sendfile.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <errno.h>
 
-    #define CHUNK (1 << 20)   /* 1 MiB per sendfile call — avoids starvation */
+#define CHUNK (1 << 20)   /* 1 MiB per sendfile call — avoids starvation */
 
-    /*
-     * serve_static: send file_fd contents to sock_fd using sendfile.
-     *
-     * Returns 0 on success, -1 on error.
-     */
-    int serve_static(int sock_fd, int file_fd)
-    {
-        struct stat st;
-        if (fstat(file_fd, &st) < 0)
-            return -1;
+/*
+ * serve_static: send file_fd contents to sock_fd using sendfile.
+ *
+ * Returns 0 on success, -1 on error.
+ */
+int serve_static(int sock_fd, int file_fd)
+{
+    struct stat st;
+    if (fstat(file_fd, &st) < 0)
+        return -1;
 
-        off_t  offset    = 0;
-        size_t remaining = (size_t)st.st_size;
+    off_t  offset    = 0;
+    size_t remaining = (size_t)st.st_size;
 
-        while (remaining > 0) {
-            size_t  chunk = remaining < CHUNK ? remaining : CHUNK;
-            ssize_t sent  = sendfile(sock_fd, file_fd, &offset, chunk);
+    while (remaining > 0) {
+        size_t  chunk = remaining < CHUNK ? remaining : CHUNK;
+        ssize_t sent  = sendfile(sock_fd, file_fd, &offset, chunk);
 
-            if (sent < 0) {
-                if (errno == EINTR)  continue;
-                if (errno == EAGAIN) {
-                    /* Socket send buffer full: wait for writability */
-                    fd_set wfds;
-                    FD_ZERO(&wfds);
-                    FD_SET(sock_fd, &wfds);
-                    select(sock_fd + 1, NULL, &wfds, NULL, NULL);
-                    continue;
-                }
-                return -1;
+        if (sent < 0) {
+            if (errno == EINTR)  continue;
+            if (errno == EAGAIN) {
+                /* Socket send buffer full: wait for writability */
+                fd_set wfds;
+                FD_ZERO(&wfds);
+                FD_SET(sock_fd, &wfds);
+                select(sock_fd + 1, NULL, &wfds, NULL, NULL);
+                continue;
             }
-            remaining -= (size_t)sent;
+            return -1;
         }
-        return 0;
+        remaining -= (size_t)sent;
     }
+    return 0;
+}
+```
 
 ### Pattern 2: splice-based log shipping with tee
 
 Forward a byte stream to both a log file and a downstream service, zero-copy:
 
-    #define _GNU_SOURCE
-    #include <fcntl.h>
-    #include <poll.h>
-    #include <unistd.h>
+```
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 
-    #define BUF 65536
+#define BUF 65536
 
-    /*
-     * log_and_forward:
-     *   reads from src_fd (e.g., stdin or a socket),
-     *   writes all bytes to log_fd,
-     *   and forwards all bytes to fwd_fd.
-     */
-    void log_and_forward(int src_fd, int log_fd, int fwd_fd)
-    {
-        int a[2], b[2];   /* a = primary pipe, b = tee copy */
-        pipe(a);
-        pipe(b);
+/*
+ * log_and_forward:
+ *   reads from src_fd (e.g., stdin or a socket),
+ *   writes all bytes to log_fd,
+ *   and forwards all bytes to fwd_fd.
+ */
+void log_and_forward(int src_fd, int log_fd, int fwd_fd)
+{
+    int a[2], b[2];   /* a = primary pipe, b = tee copy */
+    pipe(a);
+    pipe(b);
 
-        while (1) {
-            /* 1. Drain src into primary pipe */
-            ssize_t n = splice(src_fd, NULL, a[1], NULL,
-                               BUF, SPLICE_F_MOVE);
-            if (n <= 0) break;
+    while (1) {
+        /* 1. Drain src into primary pipe */
+        ssize_t n = splice(src_fd, NULL, a[1], NULL,
+                           BUF, SPLICE_F_MOVE);
+        if (n <= 0) break;
 
-            /* 2. Duplicate a[0] → b[1] without consuming a[0] */
-            ssize_t t = tee(a[0], b[1], n, 0);
-            if (t < n) break;  /* partial tee is unusual but possible */
+        /* 2. Duplicate a[0] → b[1] without consuming a[0] */
+        ssize_t t = tee(a[0], b[1], n, 0);
+        if (t < n) break;  /* partial tee is unusual but possible */
 
-            /* 3. Forward b[0] → downstream (consumes b side) */
-            while (t > 0) {
-                ssize_t r = splice(b[0], NULL, fwd_fd, NULL,
-                                   t, SPLICE_F_MOVE);
-                if (r <= 0) goto done;
-                t -= r;
-            }
-
-            /* 4. Write a[0] → log file (consumes a side) */
-            ssize_t w = n;
-            while (w > 0) {
-                ssize_t r = splice(a[0], NULL, log_fd, NULL,
-                                   w, SPLICE_F_MOVE);
-                if (r <= 0) goto done;
-                w -= r;
-            }
+        /* 3. Forward b[0] → downstream (consumes b side) */
+        while (t > 0) {
+            ssize_t r = splice(b[0], NULL, fwd_fd, NULL,
+                               t, SPLICE_F_MOVE);
+            if (r <= 0) goto done;
+            t -= r;
         }
-    done:
-        close(a[0]); close(a[1]);
-        close(b[0]); close(b[1]);
+
+        /* 4. Write a[0] → log file (consumes a side) */
+        ssize_t w = n;
+        while (w > 0) {
+            ssize_t r = splice(a[0], NULL, log_fd, NULL,
+                               w, SPLICE_F_MOVE);
+            if (r <= 0) goto done;
+            w -= r;
+        }
     }
+done:
+    close(a[0]); close(a[1]);
+    close(b[0]); close(b[1]);
+}
+```
 
 ### Pattern 3: pipe-stage data processing
 
 When a transformation is required (e.g., prepend a header to each message), splice the data around the transform:
 
-    /*
-     * Process a stream: read chunks from src, prepend a 4-byte
-     * length header, and send to dst. Only the header goes
-     * through userspace; the payload is spliced.
-     */
-    void framed_forward(int src_fd, int dst_sock)
-    {
-        int p[2];
-        pipe(p);
+```
+/*
+ * Process a stream: read chunks from src, prepend a 4-byte
+ * length header, and send to dst. Only the header goes
+ * through userspace; the payload is spliced.
+ */
+void framed_forward(int src_fd, int dst_sock)
+{
+    int p[2];
+    pipe(p);
 
-        while (1) {
-            /* Peek at available data */
-            ssize_t n = splice(src_fd, NULL, p[1], NULL,
-                               65536, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
-            if (n < 0 && errno == EAGAIN) {
-                struct pollfd pf = { .fd = src_fd, .events = POLLIN };
-                poll(&pf, 1, -1);
-                continue;
-            }
-            if (n <= 0) break;
-
-            /* Write 4-byte header through userspace (tiny, unavoidable) */
-            uint32_t hdr = htonl((uint32_t)n);
-            send(dst_sock, &hdr, 4, MSG_MORE);
-
-            /* Splice payload zero-copy */
-            splice(p[0], NULL, dst_sock, NULL, n, SPLICE_F_MOVE);
+    while (1) {
+        /* Peek at available data */
+        ssize_t n = splice(src_fd, NULL, p[1], NULL,
+                           65536, SPLICE_F_MOVE | SPLICE_F_NONBLOCK);
+        if (n < 0 && errno == EAGAIN) {
+            struct pollfd pf = { .fd = src_fd, .events = POLLIN };
+            poll(&pf, 1, -1);
+            continue;
         }
-        close(p[0]); close(p[1]);
+        if (n <= 0) break;
+
+        /* Write 4-byte header through userspace (tiny, unavoidable) */
+        uint32_t hdr = htonl((uint32_t)n);
+        send(dst_sock, &hdr, 4, MSG_MORE);
+
+        /* Splice payload zero-copy */
+        splice(p[0], NULL, dst_sock, NULL, n, SPLICE_F_MOVE);
     }
+    close(p[0]); close(p[1]);
+}
+```
 
 ------------------------------------------------------------------------
 
@@ -590,9 +630,11 @@ TLS encryption requires reading plaintext, encrypting it, and writing ciphertext
 
 Without kTLS:
 
-    Disk → page cache → CPU decrypt (TLS record) → socket buffer → NIC
-                          ↑
-                 userspace (or kTLS) must touch every byte
+```
+Disk → page cache → CPU decrypt (TLS record) → socket buffer → NIC
+                      ↑
+             userspace (or kTLS) must touch every byte
+```
 
 ### Compressed content
 
@@ -616,12 +658,14 @@ When the NIC and the page cache are on different NUMA nodes, the DMA read that t
 
 `copy_file_range` was added in Linux 4.5. It copies bytes between two file descriptors entirely within the kernel — no userspace buffer involved.
 
-    #define _GNU_SOURCE
-    #include <unistd.h>
+```
+#define _GNU_SOURCE
+#include <unistd.h>
 
-    ssize_t copy_file_range(int fd_in,  loff_t *off_in,
-                            int fd_out, loff_t *off_out,
-                            size_t len, unsigned int flags);
+ssize_t copy_file_range(int fd_in,  loff_t *off_in,
+                        int fd_out, loff_t *off_out,
+                        size_t len, unsigned int flags);
+```
 
 `flags` is currently unused and must be 0. `off_in` and `off_out` are optional; if NULL, the file's current position is used.
 
@@ -629,21 +673,23 @@ When the NIC and the page cache are on different NUMA nodes, the DMA read that t
 
 The kernel calls the filesystem's `copy_file_range` operation first:
 
-    /* fs/read_write.c */
-    SYSCALL_DEFINE6(copy_file_range, ...)
-    {
-        /* Try filesystem-specific implementation */
-        if (out_file->f_op->copy_file_range) {
-            ret = out_file->f_op->copy_file_range(file_in, pos_in,
-                                                   file_out, pos_out,
-                                                   len, flags);
-            if (ret != -EOPNOTSUPP && ret != -EXDEV)
-                return ret;
-        }
-        /* Fallback: do_splice_direct — splice-based kernel copy */
-        return do_splice_direct(file_in, &pos_in, file_out, &pos_out,
-                                len, 0);
+```
+/* fs/read_write.c */
+SYSCALL_DEFINE6(copy_file_range, ...)
+{
+    /* Try filesystem-specific implementation */
+    if (out_file->f_op->copy_file_range) {
+        ret = out_file->f_op->copy_file_range(file_in, pos_in,
+                                               file_out, pos_out,
+                                               len, flags);
+        if (ret != -EOPNOTSUPP && ret != -EXDEV)
+            return ret;
     }
+    /* Fallback: do_splice_direct — splice-based kernel copy */
+    return do_splice_direct(file_in, &pos_in, file_out, &pos_out,
+                            len, 0);
+}
+```
 
 On filesystems that implement it:
 
@@ -655,27 +701,31 @@ On filesystems that implement it:
 
 ### Reflink: copy-on-write file copies
 
-    Before copy_file_range on Btrfs:
-      src inode ──► [leaf A] ──► [extent: blocks 0..127]
-                    [leaf B] ──► [extent: blocks 128..255]
+```
+Before copy_file_range on Btrfs:
+  src inode ──► [leaf A] ──► [extent: blocks 0..127]
+                [leaf B] ──► [extent: blocks 128..255]
 
-    After copy_file_range (reflink):
-      src inode ──► [leaf A] ──► [extent: blocks 0..127]   ◄── shared
-      dst inode ──► [leaf A']    [extent: blocks 0..127]   ──┘
+After copy_file_range (reflink):
+  src inode ──► [leaf A] ──► [extent: blocks 0..127]   ◄── shared
+  dst inode ──► [leaf A']    [extent: blocks 0..127]   ──┘
 
-      A write to dst block 0 triggers copy-on-write:
-      dst inode ──► [new leaf]──► [new extent: blocks 0..127 (private)]
+  A write to dst block 0 triggers copy-on-write:
+  dst inode ──► [new leaf]──► [new extent: blocks 0..127 (private)]
+```
 
 The practical effect: `cp --reflink=always large-file copy` returns instantly:
 
-    # Check filesystem reflink support
-    cp --reflink=always src.img dst.img   # error if not supported
-    cp --reflink=auto   src.img dst.img   # silently falls back to copy
+```
+# Check filesystem reflink support
+cp --reflink=always src.img dst.img   # error if not supported
+cp --reflink=auto   src.img dst.img   # silently falls back to copy
 
-    # XFS: verify reflink is enabled
-    xfs_info /mount/point | grep reflink
+# XFS: verify reflink is enabled
+xfs_info /mount/point | grep reflink
 
-    # Btrfs: always supported on modern kernels
+# Btrfs: always supported on modern kernels
+```
 
 ### copy_file_range and cross-filesystem copies
 

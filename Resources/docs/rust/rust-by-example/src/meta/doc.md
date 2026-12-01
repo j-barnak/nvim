@@ -14,7 +14,7 @@ Doc comments are very useful for big projects that require documentation. When
 running `rustdoc`, these are the comments that get compiled into
 documentation. They are denoted by a `///`, and support [Markdown].
 
-````rust,editable,ignore
+````rust
 #![crate_name = "doc"]
 
 /// A human being is represented here
@@ -58,7 +58,7 @@ fn main() {
 To run the tests, first build the code as a library, then tell `rustdoc` where
 to find the library so it can link it into each doctest program:
 
-```shell
+```bash
 $ rustc doc.rs --crate-type lib
 $ rustdoc --test --extern doc="libdoc.rlib" doc.rs
 ```
@@ -72,7 +72,7 @@ Below are a few examples of the most common `#[doc]` attributes used with
 
 Used to inline docs, instead of linking out to separate page.
 
-```rust,ignore
+```rust
 #[doc(inline)]
 pub use bar::Bar;
 
@@ -87,7 +87,7 @@ pub mod bar {
 
 Used to prevent linking out to separate page or anywhere.
 
-```rust,ignore
+```rust
 // Example from libcore/prelude
 #[doc(no_inline)]
 pub use crate::mem::drop;
@@ -97,7 +97,7 @@ pub use crate::mem::drop;
 
 Using this tells `rustdoc` not to include this in documentation:
 
-```rust,editable,ignore
+```rust
 // Example from the futures-rs library
 #[doc(hidden)]
 pub use self::async_await::*;

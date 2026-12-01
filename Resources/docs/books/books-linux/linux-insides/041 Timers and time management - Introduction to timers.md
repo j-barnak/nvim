@@ -1,16 +1,14 @@
-Timers and time management in the Linux kernel. Part 4.
-================================================================================
+# Timers and time management in the Linux kernel. Part 4.
 
-Timers
---------------------------------------------------------------------------------
+## Timers
 
-This is fourth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/timers/) which describes timers and time management related stuff in the Linux kernel and in the previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-3) we knew about the `tick broadcast` framework and `NO_HZ` mode in the Linux kernel. We will continue to dive into the time management related stuff in the Linux kernel in this part and will be acquainted with yet another concept in the Linux kernel - `timers`. Before we will look at timers in the Linux kernel, we have to learn some theory about this concept. Note that we will consider software timers in this part.
+This is fourth part of the [chapter](037%20Timers%20and%20time%20management%20-%20Overview.md) which describes timers and time management related stuff in the Linux kernel and in the previous [part](040%20Timers%20and%20time%20management%20-%20The%20tick%20broadcast%20framework%20and%20dyntick.md) we knew about the `tick broadcast` framework and `NO_HZ` mode in the Linux kernel. We will continue to dive into the time management related stuff in the Linux kernel in this part and will be acquainted with yet another concept in the Linux kernel - `timers`. Before we will look at timers in the Linux kernel, we have to learn some theory about this concept. Note that we will consider software timers in this part.
 
 The Linux kernel provides a `software timer` concept to allow to kernel functions could be invoked at future moment. Timers are widely used in the Linux kernel. For example, look in the [net/netfilter/ipset/ip_set_list_set.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/net/netfilter/ipset/ip_set_list_set.c) source code file. This source code file provides implementation of the framework for the managing of groups of [IP](https://en.wikipedia.org/wiki/Internet_Protocol) addresses.
 
 We can find the `list_set` structure that contains `gc` filed in this source code file:
 
-```C
+```c
 struct list_set {
 	...
 	struct timer_list gc;
@@ -20,7 +18,7 @@ struct list_set {
 
 Not that the `gc` filed has `timer_list` type. This structure defined in the [include/linux/timer.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/timer.h) header file and main point of this structure is to store `dynamic` timers in the Linux kernel. Actually, the Linux kernel provides two types of timers called dynamic timers and interval timers. First type of timers is used by the kernel, and the second can be used by user mode. The `timer_list` structure contains actual `dynamic` timers. The `list_set` contains `gc` timer in our example represents timer for garbage collection. This timer will be initialized in the `list_set_gc_init` function:
 
-```C
+```c
 static void
 list_set_gc_init(struct ip_set *set, void (*gc)(unsigned long ul_set))
 {
@@ -42,18 +40,17 @@ Ok, we will not dive into this example with the [netfilter](https://en.wikipedia
 
 Now let's continue to research source code of Linux kernel which is related to the timers and time management stuff as we did it in all previous chapters.
 
-Introduction to dynamic timers in the Linux kernel
---------------------------------------------------------------------------------
+## Introduction to dynamic timers in the Linux kernel
 
-As I already wrote, we knew about the `tick broadcast` framework and `NO_HZ` mode in the previous [part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-3). They will be initialized in the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c) source code file by the call of the `tick_init` function. If we will look at this source code file, we will see that the next time management related function is:
+As I already wrote, we knew about the `tick broadcast` framework and `NO_HZ` mode in the previous [part](040%20Timers%20and%20time%20management%20-%20The%20tick%20broadcast%20framework%20and%20dyntick.md). They will be initialized in the [init/main.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/main.c) source code file by the call of the `tick_init` function. If we will look at this source code file, we will see that the next time management related function is:
 
-```C
+```c
 init_timers();
 ```
 
 This function defined in the [kernel/time/timer.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/timer.c) source code file and contains calls of four functions:
 
-```C
+```c
 void __init init_timers(void)
 {
 	init_timer_cpus();
@@ -65,7 +62,7 @@ void __init init_timers(void)
 
 Let's look on implementation of each function. The first function is `init_timer_cpus` defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/timer.c) source code file and just calls the `init_timer_cpu` function for each possible processor in the system:
 
-```C
+```c
 static void __init init_timer_cpus(void)
 {
 	int cpu;
@@ -75,11 +72,11 @@ static void __init init_timer_cpus(void)
 }
 ```
 
-If you do not know or do not remember what is it a `possible` cpu, you can read the special [part](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-2) of this book which describes `cpumask` concept in the Linux kernel. In short words, a `possible` processor is a processor which can be plugged in anytime during the life of the system.
+If you do not know or do not remember what is it a `possible` cpu, you can read the special [part](060%20Kernel%20mechanisms%20-%20Cpumasks.md) of this book which describes `cpumask` concept in the Linux kernel. In short words, a `possible` processor is a processor which can be plugged in anytime during the life of the system.
 
 The `init_timer_cpu` function does main work for us, namely it executes initialization of the `tvec_base` structure for each processor. This structure defined in the [kernel/time/timer.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/timer.c) source code file and stores data related to a `dynamic` timer for a certain processor. Let's look on the definition of this structure:
 
-```C
+```c
 struct tvec_base {
 	spinlock_t lock;
 	struct timer_list *running_timer;
@@ -102,7 +99,7 @@ The `thec_base` structure contains following fields: The `lock` for `tvec_base` 
 
 The last five fields of the `tvec_base` structure represent lists of dynamic timers. The first `tv1` field has:
 
-```C
+```c
 #define TVR_SIZE (1 << TVR_BITS)
 #define TVR_BITS (CONFIG_BASE_SMALL ? 6 : 8)
 
@@ -115,7 +112,7 @@ struct tvec_root {
 };
 ```
 
-type. Note that the value of the `TVR_SIZE` depends on the `CONFIG_BASE_SMALL` kernel configuration option:
+type. Note that the value of the `TVR_SIZE` depends on the [`CONFIG_BASE_SMALL`](https://github.com/torvalds/linux/blob/master/init/Kconfig) kernel configuration option:
 
 ![base small](media/554e15493a4f2c52f3cebb3e674361c29e24065a.png)
 
@@ -123,7 +120,7 @@ that reduces size of the kernel data structures if disabled. The `v1` is array t
 
 So, now we saw the `tvec_base` structure and description of its fields and we can look on the implementation of the `init_timer_cpu` function. As I already wrote, this function defined in the [kernel/time/timer.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/timer.c) source code file and executes initialization of the `tvec_bases`:
 
-```C
+```c
 static void __init init_timer_cpu(int cpu)
 {
 	struct tvec_base *base = per_cpu_ptr(&tvec_bases, cpu);
@@ -136,15 +133,15 @@ static void __init init_timer_cpu(int cpu)
 }
 ```
 
-The `tvec_bases` represents [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) variable which represents main data structure for a dynamic timer for a given processor. This `per-cpu` variable defined in the same source code file:
+The `tvec_bases` represents [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) variable which represents main data structure for a dynamic timer for a given processor. This `per-cpu` variable defined in the same source code file:
 
-```C
+```c
 static DEFINE_PER_CPU(struct tvec_base, tvec_bases);
 ```
 
-First of all we're getting the address of the `tvec_bases` for the given processor to `base` variable and as we got it, we are starting to initialize some of the `tvec_base` fields in the `init_timer_cpu` function. After initialization of the `per-cpu` dynamic timers with the [jiffies](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1) and the number of a possible processor, we need to initialize a `tstats_lookup_lock` [spinlock](https://en.wikipedia.org/wiki/Spinlock) in the `init_timer_stats` function:
+First of all we're getting the address of the `tvec_bases` for the given processor to `base` variable and as we got it, we are starting to initialize some of the `tvec_base` fields in the `init_timer_cpu` function. After initialization of the `per-cpu` dynamic timers with the [jiffies](038%20Timers%20and%20time%20management%20-%20Introduction.md) and the number of a possible processor, we need to initialize a `tstats_lookup_lock` [spinlock](https://en.wikipedia.org/wiki/Spinlock) in the `init_timer_stats` function:
 
-```C
+```c
 void __init init_timer_stats(void)
 {
 	int cpu;
@@ -156,13 +153,13 @@ void __init init_timer_stats(void)
 
 The `tstats_lookcup_lock` variable represents `per-cpu` raw spinlock:
 
-```C
+```c
 static DEFINE_PER_CPU(raw_spinlock_t, tstats_lookup_lock);
 ```
 
 which will be used for protection of operation with statistics of timers that can be accessed through the [procfs](https://en.wikipedia.org/wiki/Procfs):
 
-```C
+```c
 static int __init init_tstats_procfs(void)
 {
 	struct proc_dir_entry *pe;
@@ -176,7 +173,7 @@ static int __init init_tstats_procfs(void)
 
 For example:
 
-```
+```console
 $ cat /proc/timer_stats
 Timerstats sample period: 3.888770 s
   12,     0 swapper          hrtimer_stop_sched_tick (hrtimer_sched_tick)
@@ -190,11 +187,11 @@ Timerstats sample period: 3.888770 s
   ...
 ```
 
-The next step after initialization of the `tstats_lookup_lock` spinlock is the call of the `timer_register_cpu_notifier` function. This function depends on the `CONFIG_HOTPLUG_CPU` kernel configuration option which enables support for [hotplug](https://en.wikipedia.org/wiki/Hot_swapping) processors in the Linux kernel.
+The next step after initialization of the `tstats_lookup_lock` spinlock is the call of the `timer_register_cpu_notifier` function. This function depends on the [`CONFIG_HOTPLUG_CPU`](https://github.com/torvalds/linux/blob/master/arch/x86/Kconfig) kernel configuration option which enables support for [hotplug](https://en.wikipedia.org/wiki/Hot_swapping) processors in the Linux kernel.
 
 When a processor will be logically offlined, a notification will be sent to the Linux kernel with the `CPU_DEAD` or the `CPU_DEAD_FROZEN` event by the call of the `cpu_notifier` macro:
 
-```C
+```c
 #ifdef CONFIG_HOTPLUG_CPU
 ...
 ...
@@ -215,7 +212,7 @@ static inline void timer_register_cpu_notifier(void) { }
 
 In this case the `timer_cpu_notify` will be called which checks an event type and will call the `migrate_timers` function:
 
-```C
+```c
 static int timer_cpu_notify(struct notifier_block *self,
 	                        unsigned long action, void *hcpu)
 {
@@ -236,17 +233,17 @@ This chapter will not describe `hotplug` related events in the Linux kernel sour
 
 The last step in the `init_timers` function is the call of the:
 
-```C
+```c
 open_softirq(TIMER_SOFTIRQ, run_timer_softirq);
 ```
 
-function. The `open_softirq` function may be already familiar to you if you have read the ninth [part](https://0xax.gitbook.io/linux-insides/summary/interrupts/linux-interrupts-9) about the interrupts and interrupt handling in the Linux kernel. In short words, the `open_softirq` function defined in the [kernel/softirq.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/softirq.c) source code file and executes initialization of the deferred interrupt handler.
+function. The `open_softirq` function may be already familiar to you if you have read the ninth [part](028%20Interrupts%20-%20Softirq%2C%20Tasklets%20and%20Workqueues.md) about the interrupts and interrupt handling in the Linux kernel. In short words, the `open_softirq` function defined in the [kernel/softirq.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/softirq.c) source code file and executes initialization of the deferred interrupt handler.
 
 In our case the deferred function is the `run_timer_softirq` function that is will be called after a hardware interrupt in the `do_IRQ` function which defined in the [arch/x86/kernel/irq.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/kernel/irq.c) source code file. The main point of this function is to handle a software dynamic timer. The Linux kernel does not do this thing during the hardware timer interrupt handling because this is time consuming operation.
 
 Let's look on the implementation of the `run_timer_softirq` function:
 
-```C
+```c
 static void run_timer_softirq(struct softirq_action *h)
 {
 	struct tvec_base *base = this_cpu_ptr(&tvec_bases);
@@ -256,9 +253,9 @@ static void run_timer_softirq(struct softirq_action *h)
 }
 ```
 
-At the beginning of the `run_timer_softirq` function we get a `dynamic` timer for a current processor and compares the current value of the [jiffies](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1) with the value of the `timer_jiffies` for the current structure by the call of the `time_after_eq` macro which is defined in the [include/linux/jiffies.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/jiffies.h) header file:
+At the beginning of the `run_timer_softirq` function we get a `dynamic` timer for a current processor and compares the current value of the [jiffies](038%20Timers%20and%20time%20management%20-%20Introduction.md) with the value of the `timer_jiffies` for the current structure by the call of the `time_after_eq` macro which is defined in the [include/linux/jiffies.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/jiffies.h) header file:
 
-```C
+```c
 #define time_after_eq(a,b)          \
     (typecheck(unsigned long, a) && \
      typecheck(unsigned long, b) && \
@@ -269,7 +266,7 @@ Reclaim that the `timer_jiffies` field of the `tvec_base` structure represents t
 
 As I just wrote, the `__run_timers` function runs all expired timers for a given processor. This function starts from the acquiring of the `tvec_base's`  lock to protect the `tvec_base` structure
 
-```C
+```c
 static inline void __run_timers(struct tvec_base *base)
 {
 	struct timer_list *timer;
@@ -284,7 +281,7 @@ static inline void __run_timers(struct tvec_base *base)
 
 After this it starts the loop while the `timer_jiffies` will not be greater than the `jiffies`:
 
-```C
+```c
 while (time_after_eq(jiffies, base->timer_jiffies)) {
 	...
 	...
@@ -294,13 +291,13 @@ while (time_after_eq(jiffies, base->timer_jiffies)) {
 
 We can find many different manipulations in the our loop, but the main point is to find expired timers and call delayed functions. First of all we need to calculate the `index` of the `base->tv1` list that stores the next timer to be handled with the following expression:
 
-```C
+```c
 index = base->timer_jiffies & TVR_MASK;
 ```
 
 where the `TVR_MASK` is a mask for the getting of the `tvec_root->vec` elements. As we got the index with the next timer which must be handled we check its value. If the index is zero, we go through all lists in our cascade table `tv2`, `tv3` and etc., and rehashing it with the call of the `cascade` function:
 
-```C
+```c
 if (!index &&
 	(!cascade(base, &base->tv2, INDEX(0))) &&
 		(!cascade(base, &base->tv3, INDEX(1))) &&
@@ -310,13 +307,13 @@ if (!index &&
 
 After this we increase the value of the `base->timer_jiffies`:
 
-```C
+```c
 ++base->timer_jiffies;
 ```
 
 In the last step we are executing a corresponding function for each timer from the list in a following loop:
 
-```C
+```c
 hlist_move_list(base->tv1.vec + index, head);
 
 while (!hlist_empty(head)) {
@@ -339,7 +336,7 @@ while (!hlist_empty(head)) {
 
 where the `call_timer_fn` just call the given function:
 
-```C
+```c
 static void call_timer_fn(struct timer_list *timer, void (*fn)(unsigned long),
 	                      unsigned long data)
 {
@@ -357,12 +354,11 @@ That's all. The Linux kernel has infrastructure for `dynamic timers` from this m
 
 Now let's look usage of `dynamic timers` in the Linux kernel.
 
-Usage of dynamic timers
---------------------------------------------------------------------------------
+## Usage of dynamic timers
 
 As you already can noted, if the Linux kernel provides a concept, it also provides API for managing of this concept and the `dynamic timers` concept is not exception here. To use a timer in the Linux kernel code, we must define a variable with a `timer_list` type. We can initialize our `timer_list` structure in two ways. The first is to use the `init_timer` macro that defined in the [include/linux/timer.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/timer.h) header file:
 
-```C
+```c
 #define init_timer(timer)    \
 	__init_timer((timer), 0)
 
@@ -372,13 +368,13 @@ As you already can noted, if the Linux kernel provides a concept, it also provid
 
 where the `init_timer_key` function just calls the:
 
-```C
+```c
 do_init_timer(timer, flags, name, key);
 ```
 
 function which fields the given `timer` with default values. The second way is to use the:
 
-```C
+```c
 #define TIMER_INITIALIZER(_function, _expires, _data)		\
 	__TIMER_INITIALIZER((_function), (_expires), (_data), 0)
 ```
@@ -387,13 +383,13 @@ macro which will initialize the given `timer_list` structure too.
 
 After a `dynamic timer` is initialized we can start this `timer` with the call of the:
 
-```C
+```c
 void add_timer(struct timer_list * timer);
 ```
 
 function and stop it with the:
 
-```C
+```c
 int del_timer(struct timer_list * timer);
 ```
 
@@ -401,8 +397,7 @@ function.
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the fourth part of the chapter that describes timers and timer management related stuff in the Linux kernel. In the previous part we got acquainted with the two new concepts: the `tick broadcast` framework and the `NO_HZ` mode. In this part we continued to dive into time management related stuff and got acquainted with the new concept - `dynamic timer` or software timer. We didn't saw implementation of a `dynamic timers` management code in details in this part but saw data structures and API around this concept.
 
@@ -412,16 +407,15 @@ If you have questions or suggestions, feel free to ping me in twitter [0xAX](htt
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
--------------------------------------------------------------------------------
+## Links
 
 * [IP](https://en.wikipedia.org/wiki/Internet_Protocol)
 * [netfilter](https://en.wikipedia.org/wiki/Netfilter)
 * [network](https://en.wikipedia.org/wiki/Computer_network)
-* [cpumask](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-2)
+* [cpumask](060%20Kernel%20mechanisms%20-%20Cpumasks.md)
 * [interrupt](https://en.wikipedia.org/wiki/Interrupt)
-* [jiffies](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1)
-* [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [jiffies](038%20Timers%20and%20time%20management%20-%20Introduction.md)
+* [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)
 * [spinlock](https://en.wikipedia.org/wiki/Spinlock)
 * [procfs](https://en.wikipedia.org/wiki/Procfs)
-* [previous part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-3)
+* [previous part](040%20Timers%20and%20time%20management%20-%20The%20tick%20broadcast%20framework%20and%20dyntick.md)

@@ -40,14 +40,16 @@ RCU is a synchronisation mechanism optimised for read-heavy workloads. The core 
 
 There are two ways to wait for a grace period:
 
-    /* Synchronous: blocks the caller until all readers have completed */
-    synchronize_rcu();
+```
+/* Synchronous: blocks the caller until all readers have completed */
+synchronize_rcu();
 
-    /* Asynchronous: schedules a callback for after the grace period */
-    call_rcu(&obj->rcu_head, my_free_function);
+/* Asynchronous: schedules a callback for after the grace period */
+call_rcu(&obj->rcu_head, my_free_function);
 
-    /* Convenience wrapper: frees the object after the grace period */
-    kfree_rcu(ptr, rcu_head_field);
+/* Convenience wrapper: frees the object after the grace period */
+kfree_rcu(ptr, rcu_head_field);
+```
 
 The key insight is that `synchronize_rcu()` can take milliseconds — readers across all CPUs must each finish their current RCU read section. `call_rcu()` and `kfree_rcu()` return immediately, deferring the free to an RCU callback thread. Memory management code chooses between them based on whether it can afford to wait.
 
@@ -59,12 +61,14 @@ The key insight is that `synchronize_rcu()` can take milliseconds — readers ac
 
 The maple tree (`mm->mm_mt`) stores VMAs keyed on address range. When a VMA is removed or a tree node is replaced, the old node is not freed immediately. Instead, `ma_free_rcu()` in `lib/maple_tree.c` calls `kfree_rcu(node, rcu)`, which defers the free until after a grace period:
 
-    /* lib/maple_tree.c */
-    static void ma_free_rcu(struct maple_node *node)
-    {
-        WARN_ON(node->parent != ma_parent_ptr(node));
-        kfree_rcu(node, rcu);
-    }
+```
+/* lib/maple_tree.c */
+static void ma_free_rcu(struct maple_node *node)
+{
+    WARN_ON(node->parent != ma_parent_ptr(node));
+    kfree_rcu(node, rcu);
+}
+```
 
 Readers holding `rcu_read_lock()` can therefore walk tree nodes safely — any node they see is guaranteed to remain allocated (though not necessarily in the tree) until after the read section ends.
 
@@ -72,41 +76,43 @@ Readers holding `rcu_read_lock()` can therefore walk tree nodes safely — any n
 
 `lock_vma_under_rcu()` in `mm/mmap_lock.c` is the fast-path VMA lookup used by page faults since v6.4. It combines an RCU read section for the maple tree walk with a per-VMA reference count to stabilise the found VMA:
 
-    /* mm/mmap_lock.c */
-    struct vm_area_struct *lock_vma_under_rcu(struct mm_struct *mm,
-                                              unsigned long address)
-    {
-        MA_STATE(mas, &mm->mm_mt, address, address);
-        struct vm_area_struct *vma;
+```
+/* mm/mmap_lock.c */
+struct vm_area_struct *lock_vma_under_rcu(struct mm_struct *mm,
+                                          unsigned long address)
+{
+    MA_STATE(mas, &mm->mm_mt, address, address);
+    struct vm_area_struct *vma;
 
-    retry:
-        rcu_read_lock();
-        vma = mas_walk(&mas);           /* RCU-protected maple tree walk */
-        if (!vma) {
-            rcu_read_unlock();
-            goto inval;
-        }
-
-        vma = vma_start_read(mm, vma);  /* attempt per-VMA read lock */
-        if (IS_ERR_OR_NULL(vma)) {
-            if (PTR_ERR(vma) == -EAGAIN)
-                goto retry;             /* VMA was detached, retry */
-            goto inval;                 /* rcu_read_unlock() already called */
-        }
-
+retry:
+    rcu_read_lock();
+    vma = mas_walk(&mas);           /* RCU-protected maple tree walk */
+    if (!vma) {
         rcu_read_unlock();
-
-        /* Validate that the locked VMA actually covers the address */
-        if (unlikely(address < vma->vm_start || address >= vma->vm_end)) {
-            vma_end_read(vma);
-            goto inval;
-        }
-        return vma;   /* Stable, per-VMA-locked VMA, no mmap_lock held */
-
-    inval:
-        count_vm_vma_lock_event(VMA_LOCK_ABORT);
-        return NULL;
+        goto inval;
     }
+
+    vma = vma_start_read(mm, vma);  /* attempt per-VMA read lock */
+    if (IS_ERR_OR_NULL(vma)) {
+        if (PTR_ERR(vma) == -EAGAIN)
+            goto retry;             /* VMA was detached, retry */
+        goto inval;                 /* rcu_read_unlock() already called */
+    }
+
+    rcu_read_unlock();
+
+    /* Validate that the locked VMA actually covers the address */
+    if (unlikely(address < vma->vm_start || address >= vma->vm_end)) {
+        vma_end_read(vma);
+        goto inval;
+    }
+    return vma;   /* Stable, per-VMA-locked VMA, no mmap_lock held */
+
+inval:
+    count_vm_vma_lock_event(VMA_LOCK_ABORT);
+    return NULL;
+}
+```
 
 IMPORTANT: `vma_start_read()` may release the RCU lock on failure
 
@@ -116,33 +122,35 @@ The comment in the source is explicit: when `vma_start_read()` returns an error,
 
 `vma_start_read()` (also in `mm/mmap_lock.c`) is the per-VMA read lock acquisition. It uses `vm_lock_seq` and `mm_lock_seq` to detect whether the VMA is currently being written:
 
-    /* mm/mmap_lock.c */
-    static inline struct vm_area_struct *vma_start_read(struct mm_struct *mm,
-                                                        struct vm_area_struct *vma)
-    {
-        /* Fast bail-out: if lock sequences match, VMA is write-locked */
-        if (READ_ONCE(vma->vm_lock_seq) == READ_ONCE(mm->mm_lock_seq.sequence)) {
-            vma = NULL;
-            goto err;   /* also calls rcu_read_unlock() */
-        }
-
-        /* Increment vm_refcnt with acquire fence */
-        if (unlikely(!__refcount_inc_not_zero_limited_acquire(&vma->vm_refcnt,
-                                                              &oldcnt,
-                                                              VM_REFCNT_LIMIT))) {
-            vma = oldcnt ? NULL : ERR_PTR(-EAGAIN);
-            goto err;
-        }
-
-        /* Re-check lock sequence under the reference count */
-        if (unlikely(vma->vm_lock_seq == raw_read_seqcount(&mm->mm_lock_seq))) {
-            vma_refcount_put(vma);
-            vma = NULL;
-            goto err;
-        }
-        return vma;
-        ...
+```
+/* mm/mmap_lock.c */
+static inline struct vm_area_struct *vma_start_read(struct mm_struct *mm,
+                                                    struct vm_area_struct *vma)
+{
+    /* Fast bail-out: if lock sequences match, VMA is write-locked */
+    if (READ_ONCE(vma->vm_lock_seq) == READ_ONCE(mm->mm_lock_seq.sequence)) {
+        vma = NULL;
+        goto err;   /* also calls rcu_read_unlock() */
     }
+
+    /* Increment vm_refcnt with acquire fence */
+    if (unlikely(!__refcount_inc_not_zero_limited_acquire(&vma->vm_refcnt,
+                                                          &oldcnt,
+                                                          VM_REFCNT_LIMIT))) {
+        vma = oldcnt ? NULL : ERR_PTR(-EAGAIN);
+        goto err;
+    }
+
+    /* Re-check lock sequence under the reference count */
+    if (unlikely(vma->vm_lock_seq == raw_read_seqcount(&mm->mm_lock_seq))) {
+        vma_refcount_put(vma);
+        vma = NULL;
+        goto err;
+    }
+    return vma;
+    ...
+}
+```
 
 The logic:
 
@@ -156,22 +164,24 @@ For the full per-VMA lock state machine and the write-side (`vma_end_write_all()
 
 The architecture fault handler in `arch/x86/mm/fault.c` tries the RCU path first:
 
-    /* arch/x86/mm/fault.c */
-    vma = lock_vma_under_rcu(mm, address);
-    if (!vma)
-        goto lock_mmap;   /* fall back to mmap_lock */
+```
+/* arch/x86/mm/fault.c */
+vma = lock_vma_under_rcu(mm, address);
+if (!vma)
+    goto lock_mmap;   /* fall back to mmap_lock */
 
-    if (unlikely(access_error(error_code, vma))) {
-        bad_area_access_error(...);
-        count_vm_vma_lock_event(VMA_LOCK_SUCCESS);
-        return;
-    }
-    fault = handle_mm_fault(vma, address, flags | FAULT_FLAG_VMA_LOCK, regs);
-    if (!(fault & (VM_FAULT_RETRY | VM_FAULT_COMPLETED)))
-        vma_end_read(vma);
-    ...
-    lock_mmap:
-        vma = lock_mm_and_find_vma(mm, address, regs);  /* slow path */
+if (unlikely(access_error(error_code, vma))) {
+    bad_area_access_error(...);
+    count_vm_vma_lock_event(VMA_LOCK_SUCCESS);
+    return;
+}
+fault = handle_mm_fault(vma, address, flags | FAULT_FLAG_VMA_LOCK, regs);
+if (!(fault & (VM_FAULT_RETRY | VM_FAULT_COMPLETED)))
+    vma_end_read(vma);
+...
+lock_mmap:
+    vma = lock_mm_and_find_vma(mm, address, regs);  /* slow path */
+```
 
 The `FAULT_FLAG_VMA_LOCK` flag tells `handle_mm_fault()` which lock is held. ARM64, ARM, PowerPC, s390, LoongArch, and RISC-V all implement the same pattern.
 
@@ -183,11 +193,13 @@ The `FAULT_FLAG_VMA_LOCK` flag tells `handle_mm_fault()` which lock is held. ARM
 
 `vm_area_struct` objects are allocated from a dedicated slab cache (`vm_area_cachep`) created in `mm/vma_init.c`:
 
-    /* mm/vma_init.c */
-    vm_area_cachep = kmem_cache_create("vm_area_struct",
-            sizeof(struct vm_area_struct), &args,
-            SLAB_HWCACHE_ALIGN | SLAB_PANIC | SLAB_TYPESAFE_BY_RCU |
-            SLAB_ACCOUNT);
+```
+/* mm/vma_init.c */
+vm_area_cachep = kmem_cache_create("vm_area_struct",
+        sizeof(struct vm_area_struct), &args,
+        SLAB_HWCACHE_ALIGN | SLAB_PANIC | SLAB_TYPESAFE_BY_RCU |
+        SLAB_ACCOUNT);
+```
 
 `SLAB_TYPESAFE_BY_RCU` is the key flag. It means:
 
@@ -199,15 +211,17 @@ This differs from `call_rcu()` with a free callback: with `SLAB_TYPESAFE_BY_RCU`
 
 `vm_area_free()` in `mm/vma_init.c` is the public VMA destruction function:
 
-    /* mm/vma_init.c */
-    void vm_area_free(struct vm_area_struct *vma)
-    {
-        vma_assert_detached(vma);
-        vma_numab_state_free(vma);
-        free_anon_vma_name(vma);
-        vma_pfnmap_track_ctx_release(vma);
-        kmem_cache_free(vm_area_cachep, vma);  /* returns to SLAB_TYPESAFE_BY_RCU slab */
-    }
+```
+/* mm/vma_init.c */
+void vm_area_free(struct vm_area_struct *vma)
+{
+    vma_assert_detached(vma);
+    vma_numab_state_free(vma);
+    free_anon_vma_name(vma);
+    vma_pfnmap_track_ctx_release(vma);
+    kmem_cache_free(vm_area_cachep, vma);  /* returns to SLAB_TYPESAFE_BY_RCU slab */
+}
+```
 
 The slab, not the caller, handles the grace period.
 
@@ -244,32 +258,36 @@ Field reuse via `vm_freeptr`
 
 `follow_page_mask()` in `mm/gup.c` looks up a physical page for a user virtual address (used by `get_user_pages()` and friends). It wraps the page table walk with:
 
-    /* mm/gup.c */
-    static struct page *follow_page_mask(struct vm_area_struct *vma,
-                                         unsigned long address, unsigned int flags,
-                                         unsigned long *page_mask)
-    {
-        vma_pgtable_walk_begin(vma);
-        ...
-        page = follow_p4d_mask(vma, address, pgd, flags, page_mask);
-        vma_pgtable_walk_end(vma);
-        return page;
-    }
+```
+/* mm/gup.c */
+static struct page *follow_page_mask(struct vm_area_struct *vma,
+                                     unsigned long address, unsigned int flags,
+                                     unsigned long *page_mask)
+{
+    vma_pgtable_walk_begin(vma);
+    ...
+    page = follow_p4d_mask(vma, address, pgd, flags, page_mask);
+    vma_pgtable_walk_end(vma);
+    return page;
+}
+```
 
 `vma_pgtable_walk_begin()` in `mm/memory.c` acquires a hugetlb VMA read lock if the VMA is a HugeTLB mapping:
 
-    /* mm/memory.c */
-    void vma_pgtable_walk_begin(struct vm_area_struct *vma)
-    {
-        if (is_vm_hugetlb_page(vma))
-            hugetlb_vma_lock_read(vma);
-    }
+```
+/* mm/memory.c */
+void vma_pgtable_walk_begin(struct vm_area_struct *vma)
+{
+    if (is_vm_hugetlb_page(vma))
+        hugetlb_vma_lock_read(vma);
+}
 
-    void vma_pgtable_walk_end(struct vm_area_struct *vma)
-    {
-        if (is_vm_hugetlb_page(vma))
-            hugetlb_vma_unlock_read(vma);
-    }
+void vma_pgtable_walk_end(struct vm_area_struct *vma)
+{
+    if (is_vm_hugetlb_page(vma))
+        hugetlb_vma_unlock_read(vma);
+}
+```
 
 For normal (non-hugetlb) VMAs these are no-ops; the protection comes from the page table lock (`pte_offset_map_lock()`) and the fact that page table pages are reference-counted via `mm->pgtables_bytes` tracking in `mm_inc_nr_ptes()` / `mm_dec_nr_ptes()`.
 
@@ -295,39 +313,45 @@ MMU notifiers allow subsystems like KVM and RDMA to be informed when the kernel 
 
 The mmu notifier list in `mm/mmu_notifier.c` uses **SRCU (Sleepable RCU)** rather than classic RCU. The key difference: SRCU permits sleeping inside the read-side critical section, which notifier callbacks (like KVM's TLB flush path) may need.
 
-    /* mm/mmu_notifier.c */
-    DEFINE_STATIC_SRCU(srcu);   /* one global SRCU domain for all MMs */
+```
+/* mm/mmu_notifier.c */
+DEFINE_STATIC_SRCU(srcu);   /* one global SRCU domain for all MMs */
+```
 
 When the kernel needs to notify subscribers (for example, during page table teardown in `unmap_vmas()`):
 
-    /* mm/mmu_notifier.c — simplified */
-    int __mmu_notifier_invalidate_range_start(struct mmu_notifier_range *range)
-    {
-        int id = srcu_read_lock(&srcu);
-        hlist_for_each_entry_rcu(subscription, &subscriptions->list, hlist,
-                                 srcu_read_lock_held(&srcu)) {
-            subscription->ops->invalidate_range_start(subscription, range);
-        }
-        srcu_read_unlock(&srcu, id);
-        ...
+```
+/* mm/mmu_notifier.c — simplified */
+int __mmu_notifier_invalidate_range_start(struct mmu_notifier_range *range)
+{
+    int id = srcu_read_lock(&srcu);
+    hlist_for_each_entry_rcu(subscription, &subscriptions->list, hlist,
+                             srcu_read_lock_held(&srcu)) {
+        subscription->ops->invalidate_range_start(subscription, range);
     }
+    srcu_read_unlock(&srcu, id);
+    ...
+}
+```
 
 The iteration uses `hlist_for_each_entry_rcu()`, which is safe because notifier registrations and unregistrations modify the list under `mmap_write_lock()` + SRCU synchronisation. Readers only need `srcu_read_lock()`.
 
 ### `mmu_notifier_get()` and `mmu_notifier_put()`
 
-    /* include/linux/mmu_notifier.h */
-    static inline struct mmu_notifier *
-    mmu_notifier_get(const struct mmu_notifier_ops *ops, struct mm_struct *mm)
-    {
-        struct mmu_notifier *ret;
-        mmap_write_lock(mm);
-        ret = mmu_notifier_get_locked(ops, mm);   /* calls __mmu_notifier_register() */
-        mmap_write_unlock(mm);
-        return ret;
-    }
+```
+/* include/linux/mmu_notifier.h */
+static inline struct mmu_notifier *
+mmu_notifier_get(const struct mmu_notifier_ops *ops, struct mm_struct *mm)
+{
+    struct mmu_notifier *ret;
+    mmap_write_lock(mm);
+    ret = mmu_notifier_get_locked(ops, mm);   /* calls __mmu_notifier_register() */
+    mmap_write_unlock(mm);
+    return ret;
+}
 
-    void mmu_notifier_put(struct mmu_notifier *subscription);
+void mmu_notifier_put(struct mmu_notifier *subscription);
+```
 
 `mmu_notifier_get()` requires `mmap_write_lock` — registration modifies the notifier list and must be serialised. `mmu_notifier_put()` uses SRCU to defer the final cleanup until all in-progress `invalidate_range_start` callbacks have completed.
 
@@ -345,29 +369,31 @@ The page cache maps file offsets to folios (contiguous groups of pages) using an
 
 Several functions iterate the page cache under `rcu_read_lock()` and use `folio_try_get()` to atomically acquire a reference before the RCU section ends:
 
-    /* mm/filemap.c — filemap_get_folios_contig() */
-    unsigned filemap_get_folios_contig(struct address_space *mapping,
-            pgoff_t *start, pgoff_t end, struct folio_batch *fbatch)
-    {
-        XA_STATE(xas, &mapping->i_pages, *start);
-        rcu_read_lock();
+```
+/* mm/filemap.c — filemap_get_folios_contig() */
+unsigned filemap_get_folios_contig(struct address_space *mapping,
+        pgoff_t *start, pgoff_t end, struct folio_batch *fbatch)
+{
+    XA_STATE(xas, &mapping->i_pages, *start);
+    rcu_read_lock();
 
-        for (folio = xas_load(&xas); folio && xas.xa_index <= end;
-                folio = xas_next(&xas)) {
-            if (xas_retry(&xas, folio))
-                continue;
-            if (xa_is_value(folio))   /* swap/shadow entry */
-                goto update_start;
-            if (!folio_try_get(folio))
-                goto retry;
-            if (unlikely(folio != xas_reload(&xas)))
-                goto put_folio;       /* folio was replaced while we grabbed it */
-            folio_batch_add(fbatch, folio);
-            ...
-        }
-        rcu_read_unlock();
+    for (folio = xas_load(&xas); folio && xas.xa_index <= end;
+            folio = xas_next(&xas)) {
+        if (xas_retry(&xas, folio))
+            continue;
+        if (xa_is_value(folio))   /* swap/shadow entry */
+            goto update_start;
+        if (!folio_try_get(folio))
+            goto retry;
+        if (unlikely(folio != xas_reload(&xas)))
+            goto put_folio;       /* folio was replaced while we grabbed it */
+        folio_batch_add(fbatch, folio);
         ...
     }
+    rcu_read_unlock();
+    ...
+}
+```
 
 The pattern is:
 
@@ -416,11 +442,13 @@ Enable `CONFIG_PROVE_RCU` (implied by `CONFIG_PROVE_LOCKING`) to get lockdep cov
 
 The mm code uses `RCU_LOCKDEP_WARN` liberally:
 
-    /* mm/mmap_lock.c — vma_start_read() */
-    RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu lock held");
+```
+/* mm/mmap_lock.c — vma_start_read() */
+RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu lock held");
 
-    /* mm/mmap_lock.c — lock_next_vma() */
-    RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu read lock held");
+/* mm/mmap_lock.c — lock_next_vma() */
+RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu read lock held");
+```
 
 ### `lockdep_assert_in_rcu_read_lock()`
 
@@ -434,8 +462,10 @@ Pointer fields that are RCU-protected are annotated `__rcu` in their declaration
 
 **Sleeping inside `rcu_read_lock()`.** Classic RCU does not permit sleeping. In the page fault path, `lock_vma_under_rcu()` holds `rcu_read_lock()` only for the maple tree walk — it releases it before calling `handle_mm_fault()`. If a code path acquires `rcu_read_lock()` and then calls something that can sleep (memory allocation, file I/O, a mutex), `CONFIG_PROVE_RCU` will fire.
 
-    BUG: sleeping function called from invalid context
-    in_atomic(): 1, irqs_disabled(): 0, ...
+```
+BUG: sleeping function called from invalid context
+in_atomic(): 1, irqs_disabled(): 0, ...
+```
 
 **Accessing VMA fields without a stable reference.** Reading `vma->vm_flags` or `vma->vm_file` under only `rcu_read_lock()` (without a successful `vma_start_read()`) is incorrect — those fields may be changing concurrently. The `SLAB_TYPESAFE_BY_RCU` guarantee only means the *memory* is not freed, not that the *fields* are stable.
 
@@ -447,21 +477,23 @@ Pointer fields that are RCU-protected are annotated `__rcu` in their declaration
 
 ## Putting it together: a read fault on a normal VMA
 
-    User thread takes a page fault
-    │
-    ├─ arch fault handler (e.g. arch/x86/mm/fault.c)
-    │   ├─ lock_vma_under_rcu(mm, address)
-    │   │   ├─ rcu_read_lock()
-    │   │   ├─ mas_walk(&mas)          → finds VMA in maple tree under RCU
-    │   │   ├─ vma_start_read(mm, vma) → increments vm_refcnt, validates lock seq
-    │   │   └─ rcu_read_unlock()       → RCU section ends; VMA stable via vm_refcnt
-    │   │
-    │   └─ handle_mm_fault(vma, address, FAULT_FLAG_VMA_LOCK, regs)
-    │       └─ __handle_mm_fault()
-    │           └─ do_fault() / do_anonymous_page() / ...
-    │               └─ pte_offset_map_lock()   → page table spinlock
-    │
-    └─ vma_end_read(vma)               → decrements vm_refcnt
+```
+User thread takes a page fault
+│
+├─ arch fault handler (e.g. arch/x86/mm/fault.c)
+│   ├─ lock_vma_under_rcu(mm, address)
+│   │   ├─ rcu_read_lock()
+│   │   ├─ mas_walk(&mas)          → finds VMA in maple tree under RCU
+│   │   ├─ vma_start_read(mm, vma) → increments vm_refcnt, validates lock seq
+│   │   └─ rcu_read_unlock()       → RCU section ends; VMA stable via vm_refcnt
+│   │
+│   └─ handle_mm_fault(vma, address, FAULT_FLAG_VMA_LOCK, regs)
+│       └─ __handle_mm_fault()
+│           └─ do_fault() / do_anonymous_page() / ...
+│               └─ pte_offset_map_lock()   → page table spinlock
+│
+└─ vma_end_read(vma)               → decrements vm_refcnt
+```
 
 No `mmap_lock` is taken in the common case. The VMA tree walk, the VMA stability, and the PTE update are each protected by the appropriate narrow-scope lock or RCU section.
 

@@ -12,7 +12,7 @@ Author
 Pierre-Eric Pelloux-Prayer (AMD)
 
 Reported by  
-Mikhail Gavrilov, via [Mesa issue \#13908](https://gitlab.freedesktop.org/mesa/mesa/-/issues/13908)
+Mikhail Gavrilov, via [Mesa issue #13908](https://gitlab.freedesktop.org/mesa/mesa/-/issues/13908)
 
 Fixed in  
 [`487df8b69834`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=487df8b698345dd5a91346335f05170ed5f29d4e)
@@ -31,18 +31,20 @@ When a `drm_sched` entity is torn down — a process exits, a context is destroy
 
 `drm_sched_entity_kill_jobs_cb()` is registered as a `dma_fence` callback, which means it can run from `dma_fence_signal()` — in interrupt context. Mikhail Gavrilov filed a bug against Mesa after lockdep caught the resulting interrupt-unsafe locking pattern on real hardware, with the full scenario captured in the trace:
 
-    Possible interrupt unsafe locking scenario:
+```
+Possible interrupt unsafe locking scenario:
 
-          CPU0                    CPU1
-          ----                    ----
-     lock(&xa->xa_lock#17);
-                                  local_irq_disable();
-                                  lock(&fence->lock);
-                                  lock(&xa->xa_lock#17);
-     <Interrupt>
-       lock(&fence->lock);
+      CPU0                    CPU1
+      ----                    ----
+ lock(&xa->xa_lock#17);
+                              local_irq_disable();
+                              lock(&fence->lock);
+                              lock(&xa->xa_lock#17);
+ <Interrupt>
+   lock(&fence->lock);
 
-    *** DEADLOCK ***
+*** DEADLOCK ***
+```
 
 CPU0 is any ordinary process-context function touching `job->dependencies` through the non-IRQ-safe `xa_*` accessors. CPU1 is `drm_sched_entity_kill_jobs_cb()`, running as a fence callback in interrupt context, which needs the same `xa_lock` CPU0 already holds — and if the interrupt lands on CPU0 mid-hold, CPU1 spins forever waiting for a lock CPU0 can't release until the interrupt handler returns, which itself is waiting on CPU1.
 
@@ -50,10 +52,12 @@ CPU0 is any ordinary process-context function touching `job->dependencies` throu
 
 Christian König identified a second, independent way the same function could deadlock, even if the interrupt-safety of the xarray locking were fixed on its own: `dma_fence_signal()` itself takes `fence.lock` before invoking callbacks, and `drm_sched_entity_kill_jobs_cb()`'s own iteration calls `dma_fence_add_callback()` on each dependency — which also takes *that* fence's `lock`. If the fence currently signaling and a fence being newly waited-on during cleanup happened to share the same underlying spinlock, the callback would deadlock against the very signal that invoked it:
 
-    dma_fence_signal() // locks f1.lock
-    -> drm_sched_entity_kill_jobs_cb()
-    -> foreach dependencies
-       -> dma_fence_add_callback() // locks f2.lock
+```
+dma_fence_signal() // locks f1.lock
+-> drm_sched_entity_kill_jobs_cb()
+-> foreach dependencies
+   -> dma_fence_add_callback() // locks f2.lock
+```
 
 So there were two independent deadlock shapes rooted in the same design choice: doing xarray iteration and fence-callback registration directly inside a callback that's already running with a fence lock held, in interrupt context.
 
@@ -84,4 +88,4 @@ Any logic invoked as a `dma_fence` callback — directly registered via `dma_fen
 ## External references
 
 - [git.kernel.org: 487df8b69834](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=487df8b698345dd5a91346335f05170ed5f29d4e) — "drm/sched: Fix deadlock in drm_sched_entity_kill_jobs_cb," full lockdep trace and both deadlock scenarios
-- [Mesa GitLab issue \#13908](https://gitlab.freedesktop.org/mesa/mesa/-/issues/13908) — Mikhail Gavrilov's original report
+- [Mesa GitLab issue #13908](https://gitlab.freedesktop.org/mesa/mesa/-/issues/13908) — Mikhail Gavrilov's original report

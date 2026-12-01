@@ -3,7 +3,7 @@
 The key to our design is the `RefCell` type. The heart of
 RefCell is a pair of methods:
 
-```rust ,ignore
+```rust
 fn borrow(&self) -> Ref<'_, T>;
 fn borrow_mut(&self) -> RefMut<'_, T>;
 ```
@@ -28,7 +28,7 @@ ends of the list.
 
 So we probably want something like:
 
-```rust ,ignore
+```rust
 use std::rc::Rc;
 use std::cell::RefCell;
 

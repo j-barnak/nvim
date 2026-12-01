@@ -8,9 +8,9 @@ The same argument for LinkedList being covariant applies here: generally normal 
 
 But I said they're *opt out*. So actually, are we already? How would we know?
 
-Let's add some new magic to our code: random private garbage that won't compile unless our types have the properties we expect:  
+Let's add some new magic to our code: random private garbage that won't compile unless our types have the properties we expect:
 
-```rust ,ignore
+```rust
 #[allow(dead_code)]
 fn assert_properties() {
     fn is_send<T: Send>() {}
@@ -66,7 +66,7 @@ Oh geez, what gives! I had that great Holy Roman Empire joke!
 
 Well, I lied to you when I said raw pointers have only one safety guard: this is the other. `*const` AND `*mut` explicitly opt out of Send and Sync to be safe, so we do *actually* have to opt back in:
 
-```rust ,ignore
+```rust
 unsafe impl<T: Send> Send for LinkedList<T> {}
 unsafe impl<T: Sync> Sync for LinkedList<T> {}
 
@@ -79,7 +79,7 @@ unsafe impl<'a, T: Sync> Sync for IterMut<'a, T> {}
 
 Note that we have to write *unsafe impl* here: these are *unsafe traits*! Unsafe code (like concurrency libraries) gets to rely on us only implementing these traits correctly! Since there's no actual code, the guarantee we're making is just that, yes, we are indeed safe to Send or Share between threads!
 
-Don't just slap these on lightly, but I am a Certified Professional here to say: yep there's are totally fine. Note how we don't need to implement Send and Sync for IntoIter: it just contains LinkedList, so it auto-derives Send and Sync &mdash; I told you they were actually opt out! (You opt out with the hillarious syntax of `impl !Send for MyType {}`.)
+Don't just slap these on lightly, but I am a Certified Professional here to say: yep there's are totally fine. Note how we don't need to implement Send and Sync for IntoIter: it just contains LinkedList, so it auto-derives Send and Sync — I told you they were actually opt out! (You opt out with the hillarious syntax of `impl !Send for MyType {}`.)
 
 ```text
 cargo build
@@ -93,8 +93,7 @@ Ok nice!
 
 With Magic! Well, actually, with rustdoc! Ok well we don't have to use rustdoc for this, but it's the funniest way to do it. See, if you write a doccomment and include a code block, then rustdoc will try to compile and run it, so we can use that to make fresh anonymous "programs" that don't affect the main one:
 
-
-```rust ,ignore
+```rust
     /// ```
     /// use linked_list::IterMut;
     /// 
@@ -130,7 +129,7 @@ Ok cool, we've proved it's invariant, but uh, now our tests fail. No worries, ru
 
 (Actually we only proved it's "not covariant" but honestly if you manage to make a type "accidentaly and incorrectly contravariant" then, congrats?)
 
-```rust ,ignore
+```rust
     /// ```compile_fail
     /// use linked_list::IterMut;
     /// 
@@ -159,7 +158,7 @@ Yay! I recommend always making the test without compile_fail so that you can con
 
 (Oh wait, we can actually just specify the error code we want next to the compile_fail **but this only works on nightly and is a bad idea to rely on for the reasons state above. It will be silently ignored on not-nightly.**)
 
-```rust ,ignore
+```rust
     /// ```compile_fail,E0308
     /// use linked_list::IterMut;
     /// 
@@ -170,7 +169,7 @@ Yay! I recommend always making the test without compile_fail so that you can con
 
 ...also, did you notice the part where we actually made IterMut invariant? It was easy to miss, since I "just" copy-pasted Iter and dumped it at the end. It's the last line here:
 
-```rust ,ignore
+```rust
 pub struct IterMut<'a, T> {
     front: Link<T>,
     back: Link<T>,
@@ -195,7 +194,7 @@ error[E0392]: parameter `'a` is never used
 
 Ha! The compiler has our back and won't just let us *not* use the lifetime. Let's try using the *wrong* example instead:
 
-```rust ,ignore
+```rust
     _boo: PhantomData<&'a T>,
 ```
 
@@ -229,4 +228,3 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 ```
 
 Eyyy!!! The system works! I love having tests that actually do their job, so that I don't have to be quite so horrified of looming mistakes!
-

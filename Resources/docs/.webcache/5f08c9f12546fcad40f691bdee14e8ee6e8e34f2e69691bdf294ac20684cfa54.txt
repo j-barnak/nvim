@@ -1,0 +1,194 @@
+# [Protection Bypasses] 2015: "Effectively bypassing kptr_restrict on Android" by Gal Beniamini
+
+In this blog post, we'll take a look at a few ways that I've discovered in order to bypass *kptr_restrict* on Android, allowing for easier exploitation of vulnerabilities that require some information on the virtual addresses in which the kernel is loaded. But first, for those of you who aren't familiar with the "protection" offered by *kptr_restrict*, let's get you up to speed on the subject.
+
+**What's kptr_restrict?**
+
+As we've seen in the [previous blog post](http://bits-please.blogspot.co.il/2015/08/android-linux-kernel-privilege.html), sometimes exploits require knowledge of internal kernel pointers - either in order to hijack them, or in order to corrupt them in a controllable manner.
+
+This fact has been known for quite some time - enough time, in fact, for it to be addressed directly. The Linux kernel contains a feature which enables it to filter out such addresses in order to avoid leaking them to a potential attacker. This configurable feature is called "kptr_restrict", and has been present in the Android kernel source tree for at least two years.
+
+As with nearly all configurable kernel parameters, there exists a special file which allows to set the way in which this feature behaves when attempting to filter kernel addresses. In the case of kptr_restrict, the file resides in "/proc/sys/kernel/kptr_restrict", but has some daunting permissions set:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhL45nQOj0BHPKDxowp09tD8KqjacXUluyUDCi6-YtatKtW7vFRs3eUDaihFMhuWtS6s2RR0FBOL_acP8r93goeXVE6ydWBjAb38hTWLMQL3Z0C44cUp7hyoGfkzDgzodGXsAtGhUA71GCU/s1600/Screenshot+from+2015-08-21+19%253A06%253A49.png)
+
+Essentially, only root can modify its value, but any user can read it.
+
+So how does *kptr_restrict* work? Well, first of all, kernel developers needed a way to mark kernel pointers as such, whenever those are outputted. This is achieved by using a new format specifier, "%pK", which is used to denote that the value written into that specifier contains a kernel pointer, and as such, should be protected.
+
+There are three different values which control the protection offered by *kptr_restrict*:
+
+- 0 - The feature is completely disabled
+- 1 - Kernel pointers which are printed using "%pK" are hidden (replaced with zeroes), unless the user has the CAP_SYSLOG capability, and has not changed their UID/GID (to prevent leaking pointers from files opened before dropping permissions).
+- 2 - All kernel pointers printed using "%pK" are hidden
+
+The default value of this configuration is chosen when building the kernel (via [CONFIG_SECURITY_KPTR_RESTRICT](https://lwn.net/Articles/419676/)), but for all modern Android devices that I've ever encountered, this value is always set to "2".
+
+However - how many kernel developers actually know of the need to protect kernel pointers by using "%pK"? The can be easily answered by grepping the kernel for this format string. The answer is, as expected, quite sad:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgSu1w52tU3YzCDkQDHXt9N0U4eoTGuLF83zrm-VIs0Y0KDFYkc0DzzvQTJY3piWOtmJWG4Pj9eUo-g62FqDYWlBDyoTzvLLahnTJCA-mCLAGQIPSLzbVbKVxgW39YKVFS44jvoEKHtNOW8/s1600/Screenshot+from+2015-08-21+19%253A29%253A34.png)
+
+Merely 35 times (in 23 files) within the entire kernel source code. Needless to say, kernel pointers are *very often* printed using the "normal" pointer format specifier, "%p" - a simple search shows many hundreds of such uses.
+
+So now that we've set the stage, let's see why the protection offered by kptr_restrict is insufficient on it's own.
+
+**Method #1 - Getting *dmesg* from shell**
+
+All log messages printed by the kernel are written to a circular buffer held within the kernel's memory. Users may read from this buffer by invoking the "**dmesg**" (**d**isplay **mes**sa**g**e) command. This command actually accesses the buffer by invoking the [syslog](http://man7.org/linux/man-pages/man2/syslog.2.html) system call, as you can see from this strace output:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjiWSV_7J5P32N002jUSPEHb95mT3e7Jh4v3rqulcS78L2l1hAs2o5B-ry5LhNsP8zFliZe-X1XTv5oX8TBX2hdXZZ54fUgewNp1nXaYZZDIbXpZoBAb4FvjJwDFGdAGLtxVugvXHmFtEtz/s1600/Screenshot+from+2015-08-21+19%253A36%253A54.png)
+
+However, the syslog system call can't be accessed by just any user - specifically, the caller must either posses the extremely powerful CAP_SYS_ADMIN capability, or the weaker (and more specific) capability of CAP_SYSLOG.
+
+Either way, most Android processes do not, in fact, have these capabilities, and therefore can't access the kernel log. Or can they? :)
+
+Recall that within Android, the "init" process maintains a list of "services" which can be started or stopped as needed. These services are loaded by "init" upon boot, from a hard-coded list of configuration files, which are almost always stored on the root (read-only) partition, and are therefore read-only.
+
+The configuration files are actually written using a language specific to Android, called the "[Android Init Language](https://github.com/android/platform_system_core/blob/master/init/readme.txt)". This language is pretty simple and easy to use, and allows full control over the permissions with which services are launched (UID/GID) as well as their parameters and "type" (for more information about the language itself, check out the link above).
+
+Another feature of Android are "system properties" - these are key-value pairs which are maintained by the "property service", which is also a thread within the *init* process. This service allows basic access-control on various "sensitive" system properties, which prevents users from freely modifying any property they please.
+
+These access-permissions for most properties used to be (until Android 4.4) [hard-coded](http://androidxref.com/4.4.4_r1/xref/system/core/init/property_service.c#64) within the property service (since Android 5, the permissions are handled by using SELinux labels instead):
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhFOaVkxWyTpoJEgHohsDLMFtpGZHhUuhF0UK15c-tsROijG7DD8sEnGCMzLbzda6s-_9WVCd6rPWpgMGr91HKk_wz5NUkGjn5WAsqXch_BlHIZyBxTcu4PYPATV1inIGIABzLFOCxufFAE/s1600/Screenshot+from+2015-08-21+20%253A29%253A20.png)
+
+However, some properties get special treatment, namely - the "*ctl.start*" and "*ctl.stop*" system properties, which are used to either start or stop system services (defined, as mentioned before, using the "Android Init Language").
+
+These properties are checked strictly using SELinux labels, in order to make sure that the privilege of modifying the status of system services is reserved strictly to certain users.
+
+But here comes the surprising part - when connecting locally to the device using "**adb**" (**A**ndroid **D**ebug **B**ridge), we gain execution as the "shell" user. This user is *always* permitted start and stop one particular service - "dumpstate". Actually, this is used by a feature offered by the "adb" command-line utility, which enables developers to create bug reports containing full information from the device.
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEimDG8oLTL7cBsfLOJHBwxigKlvhFcL65wlSNLyJOR4atV1TEAL81qqzZwu47jHhY2rqVz8fHGlJem7bcNVXr3gFPHWcKlRmTzhNz4GIup8xfex4BmmvO4289YwKDecUCGH6giYsSK2Qy5d/s1600/Screenshot+from+2015-08-21+20%253A38%253A26.png)
+
+Running "*adb*" with this command-line argument (or simply executing "bugreport" from the adb shell), actually starts the "dumpstate" service by setting the "ctl.start" system property:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgTgCf9njmmPv1tCumNPuluqotk-lSRINj56pFFWijF6F2aie_3WyTp37x-SjnMHtTN1OanpVIAKyFY15A4hlEBBvC6ONT_quVnr7pID3PvppyqYsTi3-P3tHjkECeSXjEG-AHpuupDfcVJ/s1600/Screenshot+from+2015-08-21+20%253A42%253A26.png)
+
+So let's take a look at the configuration for the "dumpstate" service:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhq4w9nC_1sb-LR0DuCEhbthROYLLICTZWMeBxvrnNnt21aa7AGo0wevFpex7e4j_NQzelYhMFmNfLcHeJqZbHFlD81uvOWv03vgT4On0rVuMYiJzTagrk3CN5ZGjxG8Ye_vjFKNdFSl72a/s1600/Screenshot+from+2015-08-21+20%253A44%253A38.png)
+
+Since the service has no "user" or "group" configurations, it is actually executed with the root user-ID and group-ID, which could be quite dangerous...
+
+Luckily, the developers of the service were well aware of the potential security risks of running with such high capabilities, and therefore immediately after starting, the service drops its capabilities by modifying its user-ID, group-ID and capabilities, like so:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEi_AwpP6tCTbmHC1gFhZNqiS6ZmjWcroxxcPsZQPhE4OoAVfOpgQnurBi9jj3bX8jmTo8UqBDp3Ze1GjAHzOBtDb4mMRuYCxBpxDSEe5lpIhJWYi2BUJOUleYaFwFlRcEp07pwEJDhQg-z2/s1600/Screenshot+from+2015-08-21+20%253A48%253A14.png)
+
+In short, the service sets the user and group IDs to those of the shell user, but makes sure that it keeps the CAP_SYSLOG capability explicitly.
+
+Reading on reveals that "*dumpstate*" actually reads the kernel log using the syslog system call (which it is capable of executing since it has the CAP_SYSLOG capability), and writes the contents read back to the caller. Essentially, this means that within the context of the "adb shell", we can freely read the kernel log simply by executing the "bugreport" program. Nice.
+
+However, this still doesn't solve the problem of getting needed symbols for exploits - since, as mentioned earlier, these symbols should generally be printed using the "%pK" format specifier, which means they would appear "censored" in the kernel log.
+
+But alas, most pointers within the kernel are certainly not printed using the special format specifier, but instead use the regular "%p" format, and are therefore left uncensored. This means that the kernel log is typically a treasure trove of useful kernel pointers.
+
+For example, when the kernel boots, the memory map of the kernel's different segments is printed, like so:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjZC5WFk_hrlx8KDAEoTRdd97eAXeQZxaOhGxT7df8k8eeR2dpffAgxxLe18I-gOrVKEO2sFNsyHukZldwSAxR-pW2cQ21-U25WjuBDDVGhs0NVlWTfCUH7oP3WiBmtlkmtZj-yvDIDPWLV/s1600/Screenshot+from+2015-08-22+23%253A28%253A41.png)
+
+Now, assuming there's a single symbol we would like to find, we could simply dump the list of all kernel symbols using the virtual file containing all the symbols - /proc/kallsyms. When *kptr_restrict* is enabled, the list returned by *kallsyms* is censored (since it is printed using "%pK"), and therefore won't show any kernel pointers.
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhuyuiHbJELa_1U5Ubfj9HVOizglCE7Kfx9C0bODijeRtL0edTJ70hHuLNdGSGF5uTSpVdtuCyV4Vfc8miuePHY7rPkATTswIrAIeT0QShDi48x0BdJbP6gInPcIMrhJkZtjd6-3VFzDH6U/s1600/Screenshot+from+2015-08-22+23%253A58%253A02.png)
+
+Censored symbols from kallsyms
+
+However, the symbols returned by *kallsyms* are ordered by their addresses, even if those addresses aren't shown. Moreover, this task is made easier due to the fact that each segment is prefixed and postfixed by specially named marker symbols:
+
+| Segment Name | Start Marker | End Marker |
+|--------------|--------------|------------|
+| .text        | _text        | _etext     |
+| .init        | __init_begin | __init_end |
+| .data        | _sdata       | _edata     |
+| .bss         | ___bss_start | __bss_end  |
+
+We can then use this list to deduce the location of different symbols by simply counting the number of symbols from the start or end marker to our wanted symbol, while adding up the sizes of each of the symbols encountered.
+
+Another technique would be to cause a wanted kernel pointer to be written to the kernel log. For example, on Qualcomm-based devices (based on the "msm" kernel), whenever the video device is opened, the kernel virtual address of the video device is written to the kernel log:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiwvflgwbfhG0Mr7JvX4pyQmf7nhsM2x9YG05tLjcq7dJcGm6NGSZzYThrD_lrCjZYNhHtVPVllEhgQYkbDSuQRTFKLBI4RvXI3fcJGA8-9OjT3nIQ6xa2Qv7kVG4Luf8ryLUSzdYKdDEoM/s1600/Screenshot+from+2015-08-23+00%253A10%253A43.png)
+
+msm_vidc_open leaks the pointer to the kernel log
+
+**Method #2 - Retrieving the kernel symbols statically**
+
+*Why use this method?*
+
+In many cases, although the device itself is accessible, it may be heavily locked - for example, in extreme cases, *adb* access may be disabled ([however poorly](http://www.tomsguide.com/us/blackphone-hack-def-con-debunk,news-19314.html)), which would complicate the usage of the first method (unless we manage to gain shell access). In this case, we may wish to build the complete list of kernel symbols from the kernel image itself, statically, without interacting directly with the device.
+
+Also, since **KASLR** (**K**ernel **A**ddress **S**pace **L**ayout **R**andomization) is currently still unused in Android devices, there is no need to consider any kind of runtime modification to the location of the symbols present in the kernel image. This means that the kernel image must contain all the information needed to build the complete list of symbols, including their addresses, exactly as they would appear on a real "live" device.
+
+*How do I get a kernel image?*
+
+Assuming you have the full access to a live device, you could read the kernel image directly from the MMC, via /dev/block. However, in most cases reading the MMC blocks directly requires root permissions, which would make this method pretty obsolete, since with root access we could already disable *kptr_restrict*.
+
+The more reasonable path to obtaining the kernel image would be to simply download the firmware file for your particular device, and unpack it. There are many tools which enable firmware unpacking for different devices (for example, I wrote a script to unpack to Nexus 5's bootloader - [here](https://github.com/laginimaineb/unpack_bootloader_image)), but many such tools are available, and are typically a google-search away.
+
+Just one word of caution - make sure you download the exact kernel image matching the kernel on your device. You can find the running kernel's version by simply running "*uname -a*":
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhqZIYfGIHkoA9iRZ76ik93hcBViorLNFuX0G2VPpakz40jC84apyVsKWEPoU2gZUVoUU-b5kY6Z0IrlCrNzyry3QE50n1jjRWSPVsvqjeHjIbCn1F3QFWy9ukkjdPL1D5VGVT2m0wm_Xcj/s1600/Screenshot+from+2015-08-25+16%253A31%253A33.png)
+
+*I have the image - now what?*
+
+In order to understand how to extract the full symbol list from a kernel image, we must first inspect the way in which a kernel image is built. Looking over the code, reveals that [a special program](http://androidxref.com/kernel_3.4/xref/scripts/kallsyms.c) is used to emit the symbols needed in a special format into the kernel's image, as part of the build process.  The program which receives the symbol map containing the location of each kernel symbol in the kernel's virtual address space, and outputs an assembly file containing the compressed symbol table, which is assembled into the resulting kernel image.
+
+This means that all we need to do in order to rebuild this table from a raw kernel binary is to understand the exact format in which this symbol table is written. However, for a normally compiled kernel with no additional symbols, this turns out to be a little tricky.
+
+Since the labels written by the script are not visible in the resulting kernel binary, the first thing we'd have to solve is how to find the beginning of the symbol table within the binary. Luckily, the solution turns out to be pretty simple - remember when we previously had a look at the symbol table from *kallsyms*? The first two symbols were marker symbols pointing to the beginning of the kernel's text segment. Since the kernel's code is loaded at a known address (typically, 0xC0008000), we can search for this value appearing at least twice consecutively within the binary, and attempt to parse the symbol table's structure starting at that address.
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEghIarul2fPi1cYVpjhhPRPHDBGURBNhzp9B6ILuPw6DsEaI9MhXAijY5Vvj-O-ROeCZ9Dbp4xsrLHxKd-ojszlzQ8Nj4CR9-BXoheVOIFcQHy8RQCUwmBer_CCF7AiPVms1p6Ic32G-aoB/s1600/Screenshot+from+2015-08-25+16%253A45%253A56.png)
+
+Going over the symbol table itself, reveals that it is terminated by a NULL address. Then, immediately following the symbol table, the actual number of symbols is written, which means we can easily verify that the table is actually well-formed.
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgzzC9OcshaIVZBaM6SwycAHYwGd6ld-1WSL8Bo1xfgbDgFldZdKVybu4I2ud4YCLdEWQwMS2PsPwt4cdl9TSgYLvMwEIagmWeQ7h1Xx2_XQxg5YVs4YvQVm4G7uYccTWDWfIlL4qrbJgb3/s1600/Screenshot+from+2015-08-25+16%253A48%253A37.png)
+
+Then, two tables of "markers" and "symbols" are written into the file. This is done in order to compress the size of the symbols within the table, and by doing so reduce the size of the kernel binary. The compression maps the 256 most used substrings (which are called tokens), into a single byte value. Then, each symbol's name is compressed into a pascal-style string of bytes (meaning, a byte marking the length of the string, then an actual string of characters). Each byte in the compressed name maps to a single tokens, which in turn corresponds to a single "most commonly used" substring. Putting it together, it looks like this:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEiDd6-FgsRDgcCZD6vWYMeec5BIg2fPcodx3BmYuMdwyl_fjY0zesOHoPBFyLlIM5_KOzyOKpJkTWhMg0vtTj2XdTZu4HeU94o4_rBUdAN5AL79NNSfXbR-gYxHSgxns0bOxwvyvZqRO61e/s1600/symbol_table.png)
+
+According to kernel developers, this [usually produces a compression ratio of about 50%](http://androidxref.com/kernel_3.4/xref/scripts/kallsyms.c#17).
+
+I've written a python script which, given a raw kernel binary, extracts the full symbol table from the binary, in the exact same format as they are written within kallsyms. [You can find it here.](https://github.com/laginimaineb/static_kallsyms) Please let me know if you find the script useful!** **
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEh03qx0YxKZFRqfHPCQLdmTfI4VftM0CrYBx8ga-H5PAo2kCXQVdEhmks03P9runEMVWd_UbU63R8uqgscyI4wC_Crxbbl4hlmZEqOlgpmq9L4kckDzFZuf8ldMekhAhAHygqXFUPFU3sDh/s1600/kallsyms_static.png)
+
+**Method #3 - Finding information disclosures within the kernel**
+
+This is the "classical" method which is commonly used in order to bypass the restrictions imposed by *kptr_restrict*. For a remote attacker wishing to target a wide variety of devices, it is quite often the best choice, since:
+
+- The first method typically requires shell access to the device, in order to execute the "bugreport" service
+- The second method requires you to obtain the kernel image, which could be tiresome to do for a very wide variety of devices
+
+Sadly, it appears that kernel developers are far less aware of the possible risks of leaking kernel pointers than they are of other (e.g., memory corruption) vulnerabilities.
+
+As a result, finding a kernel memory leak is usually a very short and simple task. To prove this point, after poking around for five minutes on a live device, I've come across such a leak, which is accessible from any context.
+
+Whenever a socket is opened within Android, it is tagged using a netfilter driver called "qtaguid". This driver accounts for all the data sent or received by every socket (and tag), and allows some restrictions to be placed on sockets, based on the tag assigned to them. Android uses this feature in order to account for data usage by the device. The actual per-process breakdown is done by assigning each process a specific tag, and monitoring the data used by the process based on that tag.
+
+The driver also exposes a control interface, with which a user can query the current sockets and their tags, along with the user-ID and process-ID from which the socket has been opened. This control interface is facilitated by a *world-accessible* file, under */proc/net/xt_qtaguid/ctrl*.
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjMDUL7Fv-xOM0ODcsWx5ypis-ioy3-KXUS6WRCJSAzZKW8vInGL-AmrMUepFkRjsOETPfkDpmbDCuyIDDAv-_LoqVCFOAo1ssGKSJKpakKeWD0660pTOR_oqNGVNWvP2VXSEL4Mt51xIme/s1600/Screenshot+from+2015-08-25+17%253A36%253A02.png)
+
+However, reading this file reveals that it actually contains the kernel virtual address for each of the sockets which *completely uncensored*:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEg8h9N-lKNMwRPsbOYBxVpmwSACw_eAH9l9B3swyzDvqZVpYLwWTytkR2HXNBDWegbYizBmLTe4gxbflWFZd3eADkpCtMV2_ssI-64HX-wExBxEsDrfsjg1YvA2zR-9EUQ18vqqjCRWpyeR/s1600/Screenshot+from+2015-08-25+17%253A37%253A33.png)
+
+Looking at the source code for the virtual file's "read" implementation, reveals that the address is written without using the special "%pK" format specifier:
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEijfz6rY_Aa5MXb2GzWS4vanSkI3sPjqONqOqb4ngQg_gvYhoawUBgJyJAxLjNCiwFJxGjdsPJGvfCo8am5ru0b__Q7YrowY4dioobcZ2RAPL1o4SIzrwsLqCS_aLVpbIVkXPquC1Y1iiob/s1600/Screenshot+from+2015-08-25+17%253A40%253A29.png)
+
+For those interested - the actual pointer written is to the "sock" structure, which is the kernel structure containing the actual "socket" structure, which in turns contains all the function pointers to the operations within this socket.
+
+This means that if, for example, we have a vulnerability that allows us to overwrite a specific kernel address ([like the vulnerability presented in the previous blog post](http://bits-please.blogspot.co.il/2015/08/android-linux-kernel-privilege.html)), we could simply:
+
+- Open a socket and tag it with "*qtaguid*"
+- Look for the socket's address within /proc/net/xt_qtaguid/ctrl
+- Overwrite the pointer to the "socket" structure to an address within our address-space
+- Populate the overwritten address with a dummy "socket" structure containing fully controller function pointers
+- Perform any operation on the socket (like closing it), in order to cause the kernel to execute our own code
+
+![](https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhIOHpnHQCqWprA0lc2_pQwk8Tt_g9LmuQPt_D2pdo1l-t6gddbrCrzuZRZSdoF0tsiLzcYzjLSuZALL8ZiOYPb9GZPZJQulivY7r5F53CXAEDjYG8RFLvUNpRCOvJjkO5TIOdCms9GkJF4/s640/xt_qtaguid.png)
+
+   
+**Summing it all up**
+
+Just like any other mitigation, *kptr_restrict* adds a layer of defence which can sometimes slow down an attacker, but is generally not a show-stopper for anyone determined enough. However, unlike most other mitigations, *kptr_restrict* requires the cooperation of kernel developers to be effective. Right now, things aren't so great. Hopefully this changes :)

@@ -2,7 +2,7 @@
 
 Matching can be used to parse simple arguments:
 
-```rust,ignore
+```rust
 use std::env;
 
 fn increase(number: i32) {
@@ -73,7 +73,7 @@ fn main() {
 If you named your program `match_args.rs` and compile it like this `rustc
 match_args.rs`, you can execute it as follows:
 
-```shell
+```bash
 $ ./match_args Rust
 This is not the answer.
 $ ./match_args 42

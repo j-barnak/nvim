@@ -6,7 +6,7 @@ Alright, back to basics. How do we construct our list?
 
 Before we just did:
 
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn new() -> Self {
         List { head: None, tail: None }
@@ -38,7 +38,7 @@ So how do we get a null pointer? There's a few ways, but I prefer to use
 `std::ptr::null_mut()`. If you want, you can also use `0 as *mut _`, but that
 just seems so *messy*.
 
-```rust ,ignore
+```rust
 use std::ptr;
 
 // defns...
@@ -92,14 +92,14 @@ have a pointer to freed memory.
 How do we make a raw pointer from a normal pointer? Coercions! If a variable
 is declared to be a raw pointer, a normal reference will coerce into it:
 
-```rust ,ignore
+```rust
 let raw_tail: *mut _ = &mut *new_tail;
 ```
 
 We have all the info we need. We can translate our code into, approximately,
 the previous reference version:
 
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: T) {
     let mut new_tail = Box::new(Node {
         elem: elem,
@@ -140,7 +140,7 @@ Rust is kinda a jerk when you use raw pointers. To access the contents of a
 raw pointer, it insists that we manually deref them, because it's such an unsafe
 operation. So let's do that:
 
-```rust ,ignore
+```rust
 *self.tail.next = Some(new_tail);
 ```
 
@@ -159,7 +159,7 @@ error[E0609]: no field `next` on type `*mut fifth::Node<T>`
 
 Uuuugh operator precedence.
 
-```rust ,ignore
+```rust
 (*self.tail).next = Some(new_tail);
 ```
 
@@ -189,8 +189,7 @@ context. This isn't great, because we want our list to be safe to use. Second,
 we can write an `unsafe` block inside our function, to delimit the FFI boundary.
 This declares the overall function to be safe. Let's do that one:
 
-
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: T) {
     let mut new_tail = Box::new(Node {
         elem: elem,
@@ -246,10 +245,10 @@ safe.
 Super. Pedantic. But technically correct.
 
 > **NARRATOR:** Somewhere on the other side of the world, a hardware engineer
-feels a shiver down her spine &mdash; someone must be insisting pointers
+feels a shiver down her spine — someone must be insisting pointers
 are just integers again. She looks down at her proposal for a new hardware
 pointer authentication scheme and sheds a single tear. The compiler engineer
-next door feels nothing &mdash; they long ago learned to always wear a heavy
+next door feels nothing — they long ago learned to always wear a heavy
 sweater.
 
 Having only some of the pointer operations be *actually* unsafe raises an
@@ -272,7 +271,7 @@ interface.
 Anyway, let's move on to `pop`, which is pretty much verbatim the reference
 version:
 
-```rust ,ignore
+```rust
 pub fn pop(&mut self) -> Option<T> {
     self.head.take().map(|head| {
         let head = *head;
@@ -293,7 +292,7 @@ subsequent calls to `push` will start writing to the dangling tail!
 
 Let's test it out:
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::List;

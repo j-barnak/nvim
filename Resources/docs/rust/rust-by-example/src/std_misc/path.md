@@ -18,7 +18,7 @@ is *not* free and may fail (an `Option` is returned). However, a `Path` can be
 freely converted to an `OsString` or `&OsStr` using `into_os_string` and
 `as_os_str`, respectively.
 
-```rust,editable
+```rust
 use std::path::Path;
 
 fn main() {
@@ -49,7 +49,7 @@ fn main() {
 
 Be sure to check other `Path` methods and the `Metadata` struct.
 
-### See also:
+## See also:
 
 [OsStr][1] and [Metadata][2].
 

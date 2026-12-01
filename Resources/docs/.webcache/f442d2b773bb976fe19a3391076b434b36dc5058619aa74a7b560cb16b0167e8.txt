@@ -38,15 +38,17 @@ The key registers and functions:
     {
         int ret;
 
-        kernel_neon_begin();
+  ```
+    kernel_neon_begin();
 
-        ret = validate_header(rq);
-        if (ret < 0)
-            return ret;   /* BUG: kernel_neon_end() not called */
+    ret = validate_header(rq);
+    if (ret < 0)
+        return ret;   /* BUG: kernel_neon_end() not called */
 
-        do_neon_checksum(rq);
-        kernel_neon_end();
-        return 0;
+    do_neon_checksum(rq);
+    kernel_neon_end();
+    return 0;
+  ```
     }
 
     /* CORRECT: every return path calls kernel_neon_end() */
@@ -54,13 +56,15 @@ The key registers and functions:
     {
         int ret;
 
-        kernel_neon_begin();
+  ```
+    kernel_neon_begin();
 
-        ret = validate_header(rq);
-        if (ret < 0)
-            goto out;
+    ret = validate_header(rq);
+    if (ret < 0)
+        goto out;
 
-        do_neon_checksum(rq);
+    do_neon_checksum(rq);
+  ```
     out:
         kernel_neon_end();
         return ret;
@@ -103,39 +107,43 @@ ARM64 has a **weak memory model**. A store to a PTE is a normal memory write. Th
 
 The required sequence for a PTE update on ARM64 is:
 
-    1. Write the new PTE to memory                 (str  x1, [x0])
-    2. DSB ISHST — Inner Shareable Store barrier    (dsb  ishst)
-       Ensures the PTE store is globally visible
-       to all MMU page table walkers before TLBI
-    3. Issue TLBI for the affected VA range         (TLBI ASIDE1IS / VAAE1IS / etc.)
-    4. DSB ISH — Inner Shareable barrier            (dsb  ish)
-       Ensures the TLBI has completed on all CPUs
-    5. ISB — Instruction Synchronization Barrier    (isb)
-       Ensures subsequent instructions fetch from
-       updated mappings
+```
+1. Write the new PTE to memory                 (str  x1, [x0])
+2. DSB ISHST — Inner Shareable Store barrier    (dsb  ishst)
+   Ensures the PTE store is globally visible
+   to all MMU page table walkers before TLBI
+3. Issue TLBI for the affected VA range         (TLBI ASIDE1IS / VAAE1IS / etc.)
+4. DSB ISH — Inner Shareable barrier            (dsb  ish)
+   Ensures the TLBI has completed on all CPUs
+5. ISB — Instruction Synchronization Barrier    (isb)
+   Ensures subsequent instructions fetch from
+   updated mappings
+```
 
 The driver's code, expressed at the C level:
 
-    /* WRONG: no DSB between PTE write and TLB flush */
-    static void remap_buffer(struct my_dev *dev, unsigned long va,
-                             phys_addr_t new_pa)
-    {
-        pte_t *ptep = lookup_pte(dev, va);
-        set_pte(ptep, pfn_pte(new_pa >> PAGE_SHIFT, PAGE_KERNEL));
-        /* Missing: dsb(ishst) here */
-        flush_tlb_range(&dev->vma, va, va + PAGE_SIZE);
-    }
+```
+/* WRONG: no DSB between PTE write and TLB flush */
+static void remap_buffer(struct my_dev *dev, unsigned long va,
+                         phys_addr_t new_pa)
+{
+    pte_t *ptep = lookup_pte(dev, va);
+    set_pte(ptep, pfn_pte(new_pa >> PAGE_SHIFT, PAGE_KERNEL));
+    /* Missing: dsb(ishst) here */
+    flush_tlb_range(&dev->vma, va, va + PAGE_SIZE);
+}
 
-    /* CORRECT: barrier ensures PTE store is visible before TLBI */
-    static void remap_buffer(struct my_dev *dev, unsigned long va,
-                             phys_addr_t new_pa)
-    {
-        pte_t *ptep = lookup_pte(dev, va);
-        set_pte(ptep, pfn_pte(new_pa >> PAGE_SHIFT, PAGE_KERNEL));
-        dsb(ishst);   /* ARM64: store barrier before TLBI broadcast */
-        flush_tlb_range(&dev->vma, va, va + PAGE_SIZE);
-        /* flush_tlb_range issues dsb(ish) + isb internally on ARM64 */
-    }
+/* CORRECT: barrier ensures PTE store is visible before TLBI */
+static void remap_buffer(struct my_dev *dev, unsigned long va,
+                         phys_addr_t new_pa)
+{
+    pte_t *ptep = lookup_pte(dev, va);
+    set_pte(ptep, pfn_pte(new_pa >> PAGE_SHIFT, PAGE_KERNEL));
+    dsb(ishst);   /* ARM64: store barrier before TLBI broadcast */
+    flush_tlb_range(&dev->vma, va, va + PAGE_SIZE);
+    /* flush_tlb_range issues dsb(ish) + isb internally on ARM64 */
+}
+```
 
 Why did it work on x86? x86 uses **Total Store Order (TSO)**: all store operations are visible to other processors in program order before any subsequent serializing instruction (like the `INVLPG` or IPI used for TLB shootdown). TSO gives the DSB-equivalent for free. ARM64's relaxed model does not.
 
@@ -177,44 +185,48 @@ The sequence:
 
 The fix the DMA API provides:
 
-    /* WRONG: using kmalloc buffer directly for non-coherent DMA */
-    static int bad_driver_tx(struct my_dev *dev, void *data, size_t len)
-    {
-        void *buf = kmalloc(len, GFP_KERNEL);
-        memcpy(buf, data, len);
-        /* CPU writes are in cache; device will read stale DRAM */
-        program_dma(dev, virt_to_phys(buf), len, DMA_TO_DEVICE);
-        return 0;
+```
+/* WRONG: using kmalloc buffer directly for non-coherent DMA */
+static int bad_driver_tx(struct my_dev *dev, void *data, size_t len)
+{
+    void *buf = kmalloc(len, GFP_KERNEL);
+    memcpy(buf, data, len);
+    /* CPU writes are in cache; device will read stale DRAM */
+    program_dma(dev, virt_to_phys(buf), len, DMA_TO_DEVICE);
+    return 0;
+}
+
+/* CORRECT: use dma_map_single() which flushes cache on non-coherent arches */
+static int good_driver_tx(struct my_dev *dev, void *data, size_t len)
+{
+    void *buf = kmalloc(len, GFP_KERNEL);
+    dma_addr_t dma_addr;
+
+    memcpy(buf, data, len);
+
+    dma_addr = dma_map_single(dev->dev, buf, len, DMA_TO_DEVICE);
+    if (dma_mapping_error(dev->dev, dma_addr)) {
+        kfree(buf);
+        return -EIO;
     }
-
-    /* CORRECT: use dma_map_single() which flushes cache on non-coherent arches */
-    static int good_driver_tx(struct my_dev *dev, void *data, size_t len)
-    {
-        void *buf = kmalloc(len, GFP_KERNEL);
-        dma_addr_t dma_addr;
-
-        memcpy(buf, data, len);
-
-        dma_addr = dma_map_single(dev->dev, buf, len, DMA_TO_DEVICE);
-        if (dma_mapping_error(dev->dev, dma_addr)) {
-            kfree(buf);
-            return -EIO;
-        }
-        /* dma_map_single() with DMA_TO_DEVICE cleans (but does not invalidate)
-         * the affected cache lines on non-coherent platforms.
-         * On ARM64 this issues: dc cvac (Data Cache Clean by VA to PoC)
-         * for each cache line in the buffer — clean only, not clean+invalidate. */
-        program_dma(dev, dma_addr, len, DMA_TO_DEVICE);
-        return 0;
-    }
+    /* dma_map_single() with DMA_TO_DEVICE cleans (but does not invalidate)
+     * the affected cache lines on non-coherent platforms.
+     * On ARM64 this issues: dc cvac (Data Cache Clean by VA to PoC)
+     * for each cache line in the buffer — clean only, not clean+invalidate. */
+    program_dma(dev, dma_addr, len, DMA_TO_DEVICE);
+    return 0;
+}
+```
 
 For buffers that the **device writes** and the **CPU reads** (`DMA_FROM_DEVICE`), the inverse applies: after DMA completes, `dma_unmap_single()` (or `dma_sync_single_for_cpu()`) must invalidate the cache lines so the CPU does not read stale cached data instead of what the device wrote to DRAM.
 
 For frequently used shared buffers, `dma_alloc_coherent()` is the right tool — it allocates memory mapped as non-cacheable (or with cache-bypassing attributes), so neither side needs explicit flush/invalidate calls:
 
-    /* Best for rings/descriptors: allocate as coherent from the start */
-    buf = dma_alloc_coherent(dev->dev, size, &dma_addr, GFP_KERNEL);
-    /* CPU and device both see a consistent view; no flush needed */
+```
+/* Best for rings/descriptors: allocate as coherent from the start */
+buf = dma_alloc_coherent(dev->dev, size, &dma_addr, GFP_KERNEL);
+/* CPU and device both see a consistent view; no flush needed */
+```
 
 Whether a device requires explicit cache management depends on `dev->dma_coherent` (set from DT or ACPI describing the platform's coherency fabric) or the presence of an IOMMU that provides snooping. On platforms with a fully coherent interconnect, `dma_map_single()` is a no-op for cache management; on non-coherent platforms it does the necessary `dc cvac` sequence.
 
@@ -246,7 +258,9 @@ A language runtime embedded in a container orchestration agent generated native 
 
 The runtime crashed with a signal, `dmesg` showed:
 
-    [12345.678] traps: agent[4321] proc violation BTI pc=0x7f3a0000 addr=0x7f3a0000
+```
+[12345.678] traps: agent[4321] proc violation BTI pc=0x7f3a0000 addr=0x7f3a0000
+```
 
 The crash occurred precisely when the runtime invoked the JIT-compiled function pointer. BTI (ARMv8.5-A) protection was rejecting the indirect branch into the JIT code.
 
@@ -269,28 +283,32 @@ If the landing address does not have the correct `BTI` instruction, the CPU rais
 
 The kernel enables BTI for a process when the ELF binary has the `GNU_PROPERTY_AARCH64_FEATURE_1_BTI` bit set in its `.note.gnu.property` section. You can check this:
 
-    readelf -n /usr/bin/agent | grep -A2 "AArch64 Instruction Set Architecture"
-    # Output shows: BTI enabled
+```
+readelf -n /usr/bin/agent | grep -A2 "AArch64 Instruction Set Architecture"
+# Output shows: BTI enabled
+```
 
 The language runtime's main binary had BTI declared and enabled. Its JIT emitter, however, generated raw ARM64 instructions without any `BTI` preamble:
 
-    /* WRONG: JIT prologue missing BTI landing pad */
-    static void emit_function_prologue(struct jit_ctx *ctx)
-    {
-        /* First instruction emitted is the actual function body */
-        emit(ctx, STP_X29_X30_SP_M16);  /* stp x29, x30, [sp, #-16]! */
-        emit(ctx, MOV_X29_SP);          /* mov x29, sp                 */
-        /* ... rest of function */
-    }
+```
+/* WRONG: JIT prologue missing BTI landing pad */
+static void emit_function_prologue(struct jit_ctx *ctx)
+{
+    /* First instruction emitted is the actual function body */
+    emit(ctx, STP_X29_X30_SP_M16);  /* stp x29, x30, [sp, #-16]! */
+    emit(ctx, MOV_X29_SP);          /* mov x29, sp                 */
+    /* ... rest of function */
+}
 
-    /* CORRECT: emit BTI c as first instruction */
-    static void emit_function_prologue(struct jit_ctx *ctx)
-    {
-        emit(ctx, BTI_C);               /* bti c  — call landing pad   */
-        emit(ctx, STP_X29_X30_SP_M16); /* stp x29, x30, [sp, #-16]!   */
-        emit(ctx, MOV_X29_SP);          /* mov x29, sp                  */
-        /* ... rest of function */
-    }
+/* CORRECT: emit BTI c as first instruction */
+static void emit_function_prologue(struct jit_ctx *ctx)
+{
+    emit(ctx, BTI_C);               /* bti c  — call landing pad   */
+    emit(ctx, STP_X29_X30_SP_M16); /* stp x29, x30, [sp, #-16]!   */
+    emit(ctx, MOV_X29_SP);          /* mov x29, sp                  */
+    /* ... rest of function */
+}
+```
 
 The encoding of `BTI c` is `0xd503245f` (a hint-space instruction). `BTI j` is `0xd503249f`. `BTI jc` is `0xd50324df`.
 
@@ -332,40 +350,48 @@ Production devices, which shipped with r0p2 silicon, hit spurious kernel faults 
 
 **The MIDR_EL1 register format:**
 
-    Bits [31:24] — Implementer  (e.g., 0x41 = ARM)
-    Bits [23:20] — Variant      (major revision, e.g., 0 = r0)
-    Bits [19:16] — Architecture (0xf = ARMv8)
-    Bits [15:4]  — Part number  (e.g., 0xD05 = Cortex-A55)
-    Bits [3:0]   — Revision     (minor revision, e.g., 2 = p2)
+```
+Bits [31:24] — Implementer  (e.g., 0x41 = ARM)
+Bits [23:20] — Variant      (major revision, e.g., 0 = r0)
+Bits [19:16] — Architecture (0xf = ARMv8)
+Bits [15:4]  — Part number  (e.g., 0xD05 = Cortex-A55)
+Bits [3:0]   — Revision     (minor revision, e.g., 2 = p2)
+```
 
 The `MIDR_CPU_MODEL()` macro matches on implementer and part number. The errata entry in the `arm64_errata[]` table specifies a revision range via the `midr_range` structure (first and last MIDR values, encoding variant and revision). The incorrect backport:
 
-    /* WRONG: range ends at r0p1 (revision = 1), misses r0p2 */
-    static const struct midr_range affected_range[] = {
-        MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 1),
-        /* variant_min=0, revision_min=0, variant_max=0, revision_max=1 */
-    };
+```
+/* WRONG: range ends at r0p1 (revision = 1), misses r0p2 */
+static const struct midr_range affected_range[] = {
+    MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 1),
+    /* variant_min=0, revision_min=0, variant_max=0, revision_max=1 */
+};
 
-    /* CORRECT: range must include r0p2 (revision = 2) */
-    static const struct midr_range affected_range[] = {
-        MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 2),
-        /* variant_min=0, revision_min=0, variant_max=0, revision_max=2 */
-    };
+/* CORRECT: range must include r0p2 (revision = 2) */
+static const struct midr_range affected_range[] = {
+    MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 2),
+    /* variant_min=0, revision_min=0, variant_max=0, revision_max=2 */
+};
+```
 
 At boot, the kernel iterates `arm64_errata[]` and calls the `matches` function for each entry. If the current CPU's MIDR falls within the declared range, the erratum is applied and a boot message is printed:
 
-    [    0.000000] CPU features: detected: Workaround for Cortex-A55 erratum 1530923
+```
+[    0.000000] CPU features: detected: Workaround for Cortex-A55 erratum 1530923
+```
 
 On the affected r0p2 devices, no such message appeared — a clear sign the workaround was not active.
 
 To read the MIDR of a running system:
 
-    cat /sys/devices/system/cpu/cpu0/regs/identification/midr_el1
-    # e.g., 0x0000000041AF5402
-    #               ^^ ^^^^ ^^
-    #               |  |    |--- revision (2 = p2)
-    #               |  |-------- part (D05 = Cortex-A55, stored as 0xd05 in bits 15:4)
-    #               |------------ implementer (0x41 = ARM)
+```
+cat /sys/devices/system/cpu/cpu0/regs/identification/midr_el1
+# e.g., 0x0000000041AF5402
+#               ^^ ^^^^ ^^
+#               |  |    |--- revision (2 = p2)
+#               |  |-------- part (D05 = Cortex-A55, stored as 0xd05 in bits 15:4)
+#               |------------ implementer (0x41 = ARM)
+```
 
 The revision field (`bits[3:0]`) read as `2` (p2), but the erratum table's range only went to `1` (p1) — a one-off error.
 
@@ -382,12 +408,14 @@ The revision field (`bits[3:0]`) read as `2` (p2), but the erratum table's range
 
 Widen the MIDR revision range to include all affected silicon revisions. After the fix, verify with a production r0p2 device that the boot message appears. Add a comment referencing the errata ID and the affected revision range explicitly so future backports are easier to audit:
 
-    /* Workaround for Cortex-A55 erratum NNNNNN.
-     * Affected: r0p0, r0p1, r0p2.
-     * See ARM erratum document ID NNNNNN, revision C. */
-    static const struct midr_range affected_range[] = {
-        MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 2),
-    };
+```
+/* Workaround for Cortex-A55 erratum NNNNNN.
+ * Affected: r0p0, r0p1, r0p2.
+ * See ARM erratum document ID NNNNNN, revision C. */
+static const struct midr_range affected_range[] = {
+    MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 0, 2),
+};
+```
 
 ### Lesson
 
@@ -397,13 +425,13 @@ Errata workarounds are safety-critical: an off-by-one in a MIDR revision range s
 
 ## Summary
 
-| \#  | Bug                            | Root cause                                                     | Detection method                                         | ARM64-specific?                                                               |
-|-----|--------------------------------|----------------------------------------------------------------|----------------------------------------------------------|-------------------------------------------------------------------------------|
-| 1   | SVE context switch corruption  | Unmatched kernel_neon_begin/end breaks lazy FP save accounting | Userspace numerical errors; ftrace on fpsimd paths       | Yes — lazy FPSIMD/SVE save is ARM64-specific                                  |
-| 2   | Stale PTE after TLBI           | Missing dsb(ishst) before TLB invalidate                       | Intermittent translation faults on recently remapped VA  | Yes — ARM64 weak ordering; x86 TSO hides this                                 |
-| 3   | Device reads stale DMA data    | Non-coherent DMA without cache flush                           | Device transmits zeros; confirmed with pgprot_noncached  | Partly — non-coherent DMA exists on other arches but common on embedded ARM64 |
-| 4   | BTI enforcement crash          | JIT code missing BTI c landing pad instruction                 | SIGSEGV with ESR EC=0x0D (ESR_ELx_EC_BTI)                | Yes — ARMv8.5 BTI is ARM64-specific                                           |
-| 5   | Erratum workaround not applied | MIDR revision range off-by-one in errata table                 | Spurious faults; no erratum boot message; midr_el1 sysfs | Yes — ARM64 MIDR-based errata infrastructure                                  |
+| # | Bug                            | Root cause                                                     | Detection method                                         | ARM64-specific?                                                               |
+|---|--------------------------------|----------------------------------------------------------------|----------------------------------------------------------|-------------------------------------------------------------------------------|
+| 1 | SVE context switch corruption  | Unmatched kernel_neon_begin/end breaks lazy FP save accounting | Userspace numerical errors; ftrace on fpsimd paths       | Yes — lazy FPSIMD/SVE save is ARM64-specific                                  |
+| 2 | Stale PTE after TLBI           | Missing dsb(ishst) before TLB invalidate                       | Intermittent translation faults on recently remapped VA  | Yes — ARM64 weak ordering; x86 TSO hides this                                 |
+| 3 | Device reads stale DMA data    | Non-coherent DMA without cache flush                           | Device transmits zeros; confirmed with pgprot_noncached  | Partly — non-coherent DMA exists on other arches but common on embedded ARM64 |
+| 4 | BTI enforcement crash          | JIT code missing BTI c landing pad instruction                 | SIGSEGV with ESR EC=0x0D (ESR_ELx_EC_BTI)                | Yes — ARMv8.5 BTI is ARM64-specific                                           |
+| 5 | Erratum workaround not applied | MIDR revision range off-by-one in errata table                 | Spurious faults; no erratum boot message; midr_el1 sysfs | Yes — ARM64 MIDR-based errata infrastructure                                  |
 
 ------------------------------------------------------------------------
 

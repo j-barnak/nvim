@@ -62,7 +62,7 @@ forward, which is easy.
 
 Let's try that:
 
-```rust ,ignore
+```rust
 use std::mem;
 
 pub struct List<T> {
@@ -142,7 +142,7 @@ push. Yikes! 🙀
 
 Alright, well we know how to make a non-owning pointer. That's just a reference!
 
-```rust ,ignore
+```rust
 pub struct List<T> {
     head: Link<T>,
     tail: Option<&mut Node<T>>, // NEW!
@@ -204,7 +204,7 @@ Oh right, we need to give lifetimes to references in types. Hmm... what's the
 lifetime of this reference? Well, this seems like IterMut, right? Let's try
 what we did for IterMut, and just add a generic `'a`:
 
-```rust ,ignore
+```rust
 pub struct List<'a, T> {
     head: Link<T>,
     tail: Option<&'a mut Node<T>>, // NEW!
@@ -293,7 +293,7 @@ suggests we're doing something really messed up. Here's an interesting part:
 We're borrowing from `self`, but the compiler wants us to last as long as `'a`,
 what if we tell it `self` *does* last that long..?
 
-```rust ,ignore
+```rust
     pub fn push(&'a mut self, elem: T) {
 ```
 
@@ -313,7 +313,7 @@ Oh, hey, that worked! Great!
 
 Let's just do `pop` too:
 
-```rust ,ignore
+```rust
 pub fn pop(&'a mut self) -> Option<T> {
     // Grab the list's current head
     self.head.take().map(|head| {
@@ -332,7 +332,7 @@ pub fn pop(&'a mut self) -> Option<T> {
 
 And write a quick test for that:
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::List;
@@ -423,20 +423,20 @@ Oh my goodness.
 The compiler's not wrong for vomiting all over us. We just committed a
 cardinal Rust sin: we stored a reference to ourselves *inside ourselves*.
 Somehow, we managed to convince Rust that this totally made sense in our
-`push` and `pop` implementations (I was legitimately shocked we did). 
+`push` and `pop` implementations (I was legitimately shocked we did).
 
 The reason this *sort of* works is that Rust doesn't really have the notion
 of a pointer into yourself at all. Each part of the code is *technically* correct
 in isolation (we *can* call push and pop *once*) but then the absurdity of what
-we created takes affect and everything just *locks up*. 
+we created takes affect and everything just *locks up*.
 
 I'm sure there is *some* use for what we've written, but as far as *I'm* concerned it's
 just syntatically valid *gibberish*. We're saying we contain something with
-lifetime `'a`,  and that `push` and `pop` borrows *self* for that lifetime. 
+lifetime `'a`,  and that `push` and `pop` borrows *self* for that lifetime.
 That's *weird* but Rust can look at each part of our code *individually* and
 it doesn't see any rules being broken.
 
-But as soon as we try to actually *use* the list, the compiler quickly goes 
+But as soon as we try to actually *use* the list, the compiler quickly goes
 "yep you've borrowed `self` mutably for `'a`, so you can't use `self` anymore
 until the end of `'a`" but *also* "because you contain `'a`, it must be valid
 for the entire list's existence".
@@ -446,13 +446,13 @@ or `pop`, the list "pins" itself in place and can't be accessed anymore. It has
 swallowed its own proverbial tail, and ascended to a world of dreams.
 
 > **NARRATOR**: it didn't exist when this book was first written, but Rust
-> actually [formalized the notion of a *pin* into something useful][pin]! 
-> This was probably the most complex addition to the language since 
+> actually [formalized the notion of a *pin* into something useful][pin]!
+> This was probably the most complex addition to the language since
 > *the borrowchecker*. We don't *want* our list to be pinned though!
 >
 > Pins *are* necessary and useful for async-await/futures/coroutines because
 > the compiler needs to be able to bundle up all the local variables of a
-> function into some kind of struct and store them somewhere until the 
+> function into some kind of struct and store them somewhere until the
 > future/coroutine is ready to be resumed. Since local variables can reference
 > other local variables, and we want that to *work*, these structs can end
 > up containing references to themselves!
@@ -467,12 +467,12 @@ swallowed its own proverbial tail, and ascended to a world of dreams.
 > We will not be implementing an async runtime in this book. I know my friends
 > know all sorts of "cool" (messed up) *tricks* you can do with `Pin`,
 > but from what I can tell, I'd be happier to just not know them. I will
-> continue to tell myself that Pinned types aren't real and they can't hurt me. 
+> continue to tell myself that Pinned types aren't real and they can't hurt me.
 
 Our `pop` implementation hints at why storing a reference to ourselves
 *inside* ourselves could be really dangerous:
 
-```rust ,ignore
+```rust
 // ...
 if self.head.is_none() {
     self.tail = None;
@@ -493,7 +493,7 @@ Please. No.
 No, instead we're going to go off the rails and use *raw pointers*.
 Our layout is going to look like this:
 
-```rust ,ignore
+```rust
 pub struct List<T> {
     head: Link<T>,
     tail: *mut Node<T>, // DANGER DANGER
@@ -507,7 +507,6 @@ struct Node<T> {
 }
 ```
 
-
 And that's that. None of this wimpy reference-counted-dynamic-borrow-checking
 nonsense! Real. Hard. Unchecked. Pointers.
 
@@ -520,6 +519,5 @@ I'm home. I'm ready.
 Hello `unsafe`.
 
 > **NARRATOR:** Wow, just incredible hubris from the author here.
-
 
 [pin]: https://doc.rust-lang.org/std/pin/index.html

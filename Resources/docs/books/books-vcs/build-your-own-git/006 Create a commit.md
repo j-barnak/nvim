@@ -4,7 +4,7 @@
 
 In this stage, you'll implement the `git commit-tree` command, which creates a commit object.
 
-### Commits
+## Commits
 
 The last git object we'll be dealing with in this challenge is the [commit object](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects#_git_commit_objects).
 
@@ -27,6 +27,7 @@ committer <name> <<email>> <timestamp> <timezone>
 - The timestamp format is: `<seconds_since_epoch> <timezone_offset>` (e.g., `1234567890 +0000`).
 
 Here's an example of a commit object:
+
 ```
 commit 177\0tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904
 parent 3b18e512dba79e4c8300dd08aeb37f8e728b8dad
@@ -38,7 +39,7 @@ Initial commit
 
 You can read more about the commit object format [here](https://stackoverflow.com/questions/22968856/what-is-the-file-format-of-a-git-commit-object-data-structure).
 
-### The `git commit-tree` Command
+## The `git commit-tree` Command
 
 The `git commit-tree` command creates a commit object.
 
@@ -72,7 +73,7 @@ $ git commit-tree 5b825dc642cb6eb9a060e54bf8d69288fbee4904 -p 3b18e512dba79e4c83
 
 The output of `git commit-tree` is the 40-character SHA-1 hash of the commit object that was written to `.git/objects`.
 
-### Tests
+## Tests
 
 Your program will be invoked like this:
 
@@ -90,6 +91,6 @@ To keep things simple:
 
 The tester will verify your changes by reading the commit object from the `.git` directory using the `git show` command.
 
-### Notes
+## Notes
 
 - The author and committer lines are usually the same for simple commits. You can hardcode values like `John Doe <john@example.com> 1234567890 +0000`.

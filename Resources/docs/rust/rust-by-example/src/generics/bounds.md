@@ -5,7 +5,7 @@ stipulate what functionality a type implements. For example, the following
 example uses the trait `Display` to print and so it requires `T` to be bound
 by `Display`; that is, `T` *must* implement `Display`.
 
-```rust,ignore
+```rust
 // Define a function `printer` that takes a generic type `T` which
 // must implement trait `Display`.
 fn printer<T: Display>(t: T) {
@@ -15,7 +15,7 @@ fn printer<T: Display>(t: T) {
 
 Bounding restricts the generic to types that conform to the bounds. That is:
 
-```rust,ignore
+```rust
 struct S<T: Display>(T);
 
 // Error! `Vec<T>` does not implement `Display`. This
@@ -26,7 +26,7 @@ let s = S(vec![1]);
 Another effect of bounding is that generic instances are allowed to access the
 [methods] of traits specified in the bounds. For example:
 
-```rust,editable
+```rust
 // A trait which implements the print marker: `{:?}`.
 use std::fmt::Debug;
 
@@ -70,7 +70,7 @@ fn main() {
 As an additional note, [`where`][where] clauses can also be used to apply bounds in
 some cases to be more expressive.
 
-### See also:
+## See also:
 
 [`std::fmt`][fmt], [`struct`s][structs], and [`trait`s][traits]
 

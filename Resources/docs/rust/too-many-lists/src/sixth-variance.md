@@ -10,7 +10,7 @@ There are five terrible horsemen of making unsafe Rust collections:
 4. [The isize::MAX Allocation Rule](https://doc.rust-lang.org/nightly/nomicon/vec/vec-alloc.html)
 5. [Zero-Sized Types](https://doc.rust-lang.org/nightly/nomicon/vec/vec-zsts.html)
 
-Mercifully, the last 2 aren't going to be a problem for us. 
+Mercifully, the last 2 aren't going to be a problem for us.
 
 The third we *could* make into our problem but it's more trouble than it's worth -- if you've opted into a LinkedList you've already given up the battle on memory-effeciency 100-fold already.
 
@@ -22,7 +22,7 @@ So, surprise: Rust has subtyping. In particular, `&'big T` is a *subtype* of `&'
 
 Why is this important? Well imagine some code that takes two values with the same type:
 
-```rust ,ignore
+```rust
 fn take_two<T>(_val1: T, _val2: T) { }
 ```
 
@@ -43,7 +43,7 @@ Yep, that compiles fine!
 
 Now let's have some fun and wrap it in, oh, I don't know, `std::cell::Cell`:
 
-```rust ,compilefail
+```rust
 use std::cell::Cell;
 
 fn two_refs<'big: 'small, 'small>(
@@ -152,7 +152,6 @@ The solution to all your problems is to use NonNull, and then if you want to hav
 
 Yep! It sucks, but we're making *production grade linked lists* so we're going to eat all our vegetables and do things the hard way (we could just use bare `*const T` and cast everywhere, but I genuinely want to see how painful this is... for Ergonomics Science).
 
-
 So here's our final type definitions:
 
 ```rust
@@ -176,7 +175,7 @@ struct Node<T> {
 
 ...wait nope, one last thing. Any time you do raw pointer stuff, you should add a Ghost to protect your pointers:
 
-```rust ,ignore
+```rust
 use std::marker::PhantomData;
 
 pub struct LinkedList<T> {

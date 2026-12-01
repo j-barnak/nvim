@@ -1,6 +1,6 @@
 # Linux kernel initialization - Part 1
 
-The previous [post](https://github.com/0xAX/linux-insides/blob/master/Booting/linux-bootstrap-6.md) was the final part of the chapter describing the [Linux kernel boot process](https://github.com/0xAX/linux-insides/tree/master/Booting). In that chapter, we looked at the kernel boot process step by step, starting from the very first actions and instructions executed after the system powers on, through the bootloader, and finally into the Linux kernel setup code.
+The previous [post](007%20Booting%20-%20Kernel%20load%20address%20randomization.md) was the final part of the chapter describing the [Linux kernel boot process](001%20Booting%20-%20Overview.md). In that chapter, we looked at the kernel boot process step by step, starting from the very first actions and instructions executed after the system powers on, through the bootloader, and finally into the Linux kernel setup code.
 
 Now we are entering the next stage of the journey - the initialization of the Linux kernel. The CPU has switched modes, the temporary page tables have been built, the kernel image has been decompressed, placed at its final location in memory, and control has been passed to it. For now, the kernel is in a very early state. It is running on simple identity-mapped page tables and a temporary GDT inherited from the early setup code. It must rebuild all of these structures before it can continue.
 
@@ -18,8 +18,7 @@ Let's get started.
 
 At the end of the previous chapter, we reached the moment when the kernel decompressor finished its job. The kernel image was decompressed and the `extract_kernel` function from [arch/x86/boot/compressed/misc.c](https://github.com/torvalds/linux/blob/master/arch/x86/boot/compressed/misc.c) returned the address of the kernel's entry point. This address was put in the `rax` register, and execution flow switched directly to it in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/compressed/head_64.S#L473-L479 -->
-```assembly
+```asm
 	call	extract_kernel		/* returns kernel entry point in %rax */
 
 /*
@@ -33,8 +32,7 @@ In other words, we have finally arrived at the actual kernel code.
 
 The x86_64 Linux kernel entry point is `startup_64` defined in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L36-L38 -->
-```assembly
+```asm
 	__INIT
 	.code64
 SYM_CODE_START_NOALIGN(startup_64)
@@ -60,8 +58,7 @@ The addresses match, so `startup_64` is indeed the entry point.
 
 Now that we know where the kernel entry point is, let's follow its very first instructions. First, the kernel saves the pointer to the `boot_params` structure for later use:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L59-L59 -->
-```assembly
+```asm
 	mov	%rsi, %r15
 ```
 
@@ -69,15 +66,13 @@ The decompressor passed this pointer in the `rsi` register because the kernel wi
 
 But before the kernel can call any function, it needs a valid stack. Without it, `push`, `pop`, and `call` instructions would read and write unpredictable memory, making any function call impossible. So the kernel sets up the stack:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L62-L62 -->
-```assembly
+```asm
 	leaq	__top_init_kernel_stack(%rip), %rsp
 ```
 
 The stack pointer is set to `__top_init_kernel_stack`. This is the stack of the init task which will eventually become the idle process with PID 0. The stack is `16384` bytes in size, and its top is defined in the kernel image by the [linker script](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/vmlinux.lds.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/vmlinux.lds.S#L189-L189 -->
-```linker-script
+```ld
 		__top_init_kernel_stack = __end_init_stack - TOP_OF_KERNEL_STACK_PADDING - PTREGS_SIZE;
 ```
 
@@ -90,8 +85,7 @@ With the stack ready, the kernel can now safely use stack operations and call fu
 
 The next few instructions deal with the `gs` register. The kernel uses it to access [per-CPU data structures](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md), but right now it may still hold whatever value the early kernel setup code left. If that garbage value is used as a base for a per-CPU access, the kernel would read from or write to the wrong memory location. So the kernel zeroes it out:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L69-L72 -->
-```assembly
+```asm
 	movl	$MSR_GS_BASE, %ecx
 	xorl	%eax, %eax
 	xorl	%edx, %edx
@@ -108,6 +102,8 @@ In the code snippet above, the `wrmsr` instruction writes a 64-bit value to the 
 You might wonder why the kernel doesn't just load `gs` with a regular `mov` instruction. According to the [Intel® 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), in long mode, the CPU manages the `gs` base using the MSR rather than using a GDT descriptor:
 
 > The hidden descriptor register fields for FS.base and GS.base are physically mapped to MSRs in order to load all address bits supported by a 64-bit implementation. Software with CPL = 0 (privileged software) can load all supported linear-address bits into FS.base or GS.base using WRMSR.
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 3A, section 3.4.4, "Segment Loading Instructions in IA-32e Mode"
 
 With the `gs` register zeroed out, the kernel can now turn its attention to another piece inherited from the previous stages - the Global Descriptor Table.
 
@@ -120,6 +116,8 @@ The Global Descriptor Table (specified by the `gdt64` symbol) that we saw in the
 According to the [Intel® 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html):
 
 > In 64-bit mode, segmentation is generally (but not completely) disabled, creating a flat 64-bit linear-address space. The processor treats the segment base of CS, DS, ES, SS as zero, creating a linear address that is equal to the effective address.
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 3A, section 3.2.4, "Segmentation in IA-32e Mode"
 
 Despite this, the kernel still loads the following segment descriptors:
 
@@ -134,8 +132,7 @@ The main reason to load these descriptors is how they are used in long mode. Alt
 
 The following call loads the new Global Descriptor Table:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L74-L74 -->
-```assembly
+```asm
 	call	__pi_startup_64_setup_gdt_idt
 ```
 
@@ -149,14 +146,12 @@ arch/x86/kernel/head_64.S
 
 We can find the actual definition of this function in [arch/x86/boot/startup/gdt_idt.c](https://github.com/torvalds/linux/blob/master/arch/x86/boot/startup/gdt_idt.c), but it will be without the `__pi_` prefix:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/gdt_idt.c#L49-L49 -->
-```C
+```c
 void __init startup_64_setup_gdt_idt(void)
 ```
 
 All symbols from the [arch/x86/boot/startup](https://github.com/torvalds/linux/tree/master/arch/x86/boot/startup) directory are prefixed with `__pi_` using `objcopy`:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/Makefile#L39-L49 -->
 ```make
 $(pi-objs): objtool-args	= $(if $(delay-objtool),--dry-run,$(objtool-args-y)) --noabs
 
@@ -183,8 +178,7 @@ Now that we know where and why the new GDT should be loaded, let's take a look a
 
 Notice how `rip_rel_ptr` is used to get the runtime address of `gdt_page`. This is the position-independent technique in action. Since the kernel is still running at low identity-mapped addresses, it cannot use the link-time virtual address of `gdt_page` directly:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/gdt_idt.c#L49-L71 -->
-```C
+```c
 void __init startup_64_setup_gdt_idt(void)
 {
 	struct gdt_page *gp = rip_rel_ptr((void *)(__force unsigned long)&gdt_page);
@@ -212,8 +206,7 @@ void __init startup_64_setup_gdt_idt(void)
 
 The `gdt_page` itself is defined in [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/common.c) and contains the segment descriptors we mentioned above:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/cpu/common.c#L211-L226 -->
-```C
+```c
 DEFINE_PER_CPU_PAGE_ALIGNED(struct gdt_page, gdt_page) = { .gdt = {
 #ifdef CONFIG_X86_64
 	/*
@@ -234,8 +227,7 @@ DEFINE_PER_CPU_PAGE_ALIGNED(struct gdt_page, gdt_page) = { .gdt = {
 
 With the new Global Descriptor Table in place, the kernel reloads the code segment register to use the `__KERNEL_CS` selector from the new GDT:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L77-L80 -->
-```assembly
+```asm
 	pushq	$__KERNEL_CS
 	leaq	.Lon_kernel_cs(%rip), %rax
 	pushq	%rax
@@ -275,8 +267,7 @@ The modern Linux kernel actually defines a fifth level called P4D (Page Level 4 
 
 The answer is a trick called **page table folding**. When 5-level paging is disabled, the P4D level is folded into the PGD. The kernel defines `p4d_t` as a wrapper around `pgd_t`:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/asm-generic/pgtable-nop4d.h#L9-L9 -->
-```C
+```c
 typedef struct { pgd_t pgd; } p4d_t;
 ```
 
@@ -318,26 +309,24 @@ This is the main reason the kernel must build new page tables. Right now it is s
 
 Right now the page tables have the following structure:
 
-![early-page-tables](media/65832f81b1fd16ca093fc33142b8bc93560ba074.svg)
+![early-page-table-identity-mapping](media/3db8a9084069c76c49863e1adafce3db42add507.svg)
 
 After the new page tables are built, the structure looks like this:
 
-![early-page-tables-on-init](media/8b149be76473eee684adca92da5f1a4e88eaa2ec.svg)
+![early-page-tables-on-init](media/6a02707d9fe176ce7de017a31ab0578257b0fbef.svg)
 
 ### Building the page tables
 
 Now that we have a picture of what will happen, we can take a look at the code. The new page tables are built in the `__startup_64` function defined in [arch/x86/boot/startup/map_kernel.c](https://github.com/torvalds/linux/blob/master/arch/x86/boot/startup/map_kernel.c). Let's look at the definition of this function. It takes two arguments:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L87-L88 -->
-```C
+```c
 unsigned long __init __startup_64(unsigned long p2v_offset,
 				  struct boot_params *bp)
 ```
 
 The second argument is well known to us from the previous chapter. It is a pointer to the data structure which contains information that the bootloader and early kernel code collected during boot. The first parameter is more interesting. Its value is computed right before the call to `__startup_64` in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L104-L105 -->
-```assembly
+```asm
 	leaq	common_startup_64(%rip), %rdi
 	subq	.Lcommon_startup_64(%rip), %rdi
 ```
@@ -400,8 +389,7 @@ The conversion between physical and virtual addresses of this symbol using the o
 
 This is exactly the technique used at the beginning of the `__startup_64` function. `__START_KERNEL_map` is the base of the kernel text mapping, so adding `p2v_offset` converts it to the corresponding physical address:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L112-L112 -->
-```C
+```c
 	phys_base = load_delta = __START_KERNEL_map + p2v_offset;
 ```
 
@@ -412,8 +400,7 @@ Both `phys_base` and `load_delta` have the same value, but later they will serve
 
 The same technique gives the virtual addresses of the kernel image boundaries. `physaddr` is the runtime address of `_text`, obtained earlier via `rip_rel_ptr`:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L118-L119 -->
-```C
+```c
 	va_text = physaddr - p2v_offset;
 	va_end  = (unsigned long)rip_rel_ptr(_end) - p2v_offset;
 ```
@@ -422,8 +409,7 @@ Now that we understand what `load_delta` means, we can see how the kernel builds
 
 The base of the new page table is `early_top_pgt`. This structure is defined in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L603-L608 -->
-```assembly
+```asm
 SYM_DATA_START_PTI_ALIGNED(early_top_pgt)
 	.fill	511,8,0
 	.quad	level3_kernel_pgt - __START_KERNEL_map + _PAGE_TABLE_NOENC
@@ -434,8 +420,7 @@ SYM_PIC_ALIAS(early_top_pgt)
 
 The first `511` entries of the top level page table are empty, and only the last one points to `level3_kernel_pgt`. At first glance, you may think that the single entry is not enough, but this makes perfect sense. Each PGD entry covers 512 GB of memory, and the kernel is mapped in the very last 2 GB of the virtual address space. Entry `511` is the one that covers that memory region. The remaining entries are empty for now, but will be filled in the `__startup_64` function with the identity mapping pages needed for the `cr3` register switch. We will see that a little later, but first comes the adjusting of the top-level page entry:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L126-L127 -->
-```C
+```c
 	pgd = rip_rel_ptr(early_top_pgt);
 	pgd[pgd_index(__START_KERNEL_map)] += load_delta;
 ```
@@ -444,7 +429,7 @@ The first line uses `rip_rel_ptr` to obtain the physical address of the top-leve
 
 To understand this better, let's take one more look at how entry `511` is defined:
 
-```assembly
+```asm
 	.quad	level3_kernel_pgt - __START_KERNEL_map + _PAGE_TABLE_NOENC
 ```
 
@@ -466,8 +451,7 @@ This is the physical address of `level3_kernel_pgt` together with its flags. It 
 
 Now the kernel moves on to the next level - `level3_kernel_pgt`, defined in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L630-L635 -->
-```assembly
+```asm
 SYM_DATA_START_PAGE_ALIGNED(level3_kernel_pgt)
 	.fill	L3_START_KERNEL,8,0
 	/* (2^48-(2*1024*1024*1024)-((2^39)*511))/(2^30) = 510 */
@@ -483,16 +467,14 @@ The first 510 entries of this page table are empty and the last two are special:
 
 Both entries use the same `symbol - __START_KERNEL_map` pattern we already saw, so they need the same adjustment with `load_delta`:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L136-L137 -->
-```C
+```c
 	level3_kernel_pgt[PTRS_PER_PUD - 2].pud += load_delta;
 	level3_kernel_pgt[PTRS_PER_PUD - 1].pud += load_delta;
 ```
 
 We reached the bottom level of the current page table hierarchy. Here the kernel only adjusts entries that actually cover the kernel image and invalidates everything else:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L201-L214 -->
-```C
+```c
 	pmd = rip_rel_ptr(level2_kernel_pgt);
 
 	/* invalidate pages before the kernel image */
@@ -511,8 +493,7 @@ We reached the bottom level of the current page table hierarchy. Here the kernel
 
 The kernel image mappings are not the only entries that need fixing. As we have seen above, the early page tables also contain the fixmap region. So the entries related to it must be adjusted by `load_delta` as well:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L139-L140 -->
-```C
+```c
 	for (i = FIXMAP_PMD_TOP; i > FIXMAP_PMD_TOP - FIXMAP_PMD_NUM; i--)
 		level2_fixmap_pgt[i].pmd += load_delta;
 ```
@@ -523,8 +504,7 @@ To avoid this problem, the kernel needs to build temporary identity-mapping page
 
 To build the temporary identity mapping page tables, the kernel uses the `early_dynamic_pgts` array defined in [arch/x86/kernel/head_64.S](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/head_64.S):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L610-L612 -->
-```assembly
+```asm
 SYM_DATA_START_PAGE_ALIGNED(early_dynamic_pgts)
 	.fill	512*EARLY_DYNAMIC_PAGE_TABLES,8,0
 SYM_DATA_END(early_dynamic_pgts)
@@ -532,8 +512,7 @@ SYM_DATA_END(early_dynamic_pgts)
 
 The kernel fills two top-level page table entries, both pointing to the same PUD page from the `early_dynamic_pgts` array:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L166-L168 -->
-```C
+```c
 		i = (physaddr >> PGDIR_SHIFT) % PTRS_PER_PGD;
 		pgd[i + 0] = (pgdval_t)pud + pgtable_flags;
 		pgd[i + 1] = (pgdval_t)pud + pgtable_flags;
@@ -541,8 +520,7 @@ The kernel fills two top-level page table entries, both pointing to the same PUD
 
 Two adjacent entries are filled with the same pointer. Each PGD entry covers 512 GB, so if the kernel is loaded near a region boundary, both entries need to be valid. The kernel uses the same approach at the PUD level. At the bottom, it fills PMD entries with 2 MB large pages covering the physical range of the kernel image:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/startup/map_kernel.c#L171-L183 -->
-```C
+```c
 	i = physaddr >> PUD_SHIFT;
 	pud[(i + 0) % PTRS_PER_PUD] = (pudval_t)pmd + pgtable_flags;
 	pud[(i + 1) % PTRS_PER_PUD] = (pudval_t)pmd + pgtable_flags;
@@ -567,17 +545,18 @@ With the new kernel page tables ready, the `__startup_64` function returns and w
 After switching to the new page tables, some old [TLB](https://en.wikipedia.org/wiki/Translation_lookaside_buffer) entries may still survive. According to the [Intel® 64 and IA-32 Architectures Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), reloading the `cr3` register flushes most TLB entries, but global entries survive:
 
 > Global pages are not flushed from the translation-lookaside buffer (TLB) on a task switch or a write to register CR3.
+>
+> -- *Intel® 64 and IA-32 Architectures Software Developer's Manual*, vol. 3A, section 2.5, "Control Registers"
 
 So the kernel still needs an additional TLB flush. To flush those entries, the kernel clears the `PGE` ([Page Global Enable](https://en.wikipedia.org/wiki/Control_register)) bit in the `cr4` register. Changing this bit invalidates all global TLB entries, and setting it back re-enables global translations with fresh entries from the new page tables. But `cr4` contains many other important bits, so the kernel cannot just zero the whole register. It first builds a mask of the bits that must survive the flush. These bits are:
 
-- [`PAE`](https://en.wikipedia.org/wiki/Physical_Address_Extension) 
+- [`PAE`](https://en.wikipedia.org/wiki/Physical_Address_Extension)
 - [`LA57`](https://en.wikipedia.org/wiki/Intel_5-level_paging)
 - [`MCE`](https://en.wikipedia.org/wiki/Machine-check_exception)
 
 The code below does this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L211-L221 -->
-```assembly
+```asm
 	movl	$(X86_CR4_PAE | X86_CR4_LA57), %edx
 #ifdef CONFIG_X86_MCE
 	/*
@@ -593,8 +572,7 @@ The code below does this:
 
 Then, the kernel performs the actual flush. It reads `cr4`, masks it to keep only the preserved bits, adds [`PSE`](https://en.wikipedia.org/wiki/Page_Size_Extension), and writes it back. This first write clears `PGE`, which flushes the global TLB entries that survived the `cr3` reload. Then a second write sets `PGE` again, re-enabling global pages with fresh TLB entries:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L222-L233 -->
-```assembly
+```asm
 	movq	%cr4, %rcx
 	andl	%edx, %ecx
 
@@ -615,15 +593,13 @@ The stack pointer is updated to a proper kernel stack. On the current boot CPU, 
 
 With all of that done, the kernel is ready to make the jump:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L418-L418 -->
-```assembly
+```asm
 	callq	*initial_code(%rip)
 ```
 
 The `initial_code` is defined like this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head_64.S#L479-L479 -->
-```assembly
+```asm
 SYM_DATA(initial_code,	.quad x86_64_start_kernel)
 ```
 
@@ -639,7 +615,7 @@ In the next part, we will continue to dive into this interesting process and see
 
 Here is the list of the links that you may find useful when reading this chapter:
 
-- [Linux kernel boot process](https://github.com/0xAX/linux-insides/tree/master/Booting)
+- [Linux kernel boot process](001%20Booting%20-%20Overview.md)
 - [Real mode](https://en.wikipedia.org/wiki/Real_mode)
 - [Protected mode](https://en.wikipedia.org/wiki/Protected_mode)
 - [Long mode](https://en.wikipedia.org/wiki/Long_mode)

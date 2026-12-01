@@ -2,7 +2,7 @@
 
 The `use` declaration can be used to avoid typing the full module path to access a name:
 
-```rust,editable
+```rust
 // An attribute to hide warnings for unused code.
 #![allow(dead_code)]
 
@@ -42,7 +42,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [`match`][match] and [`use`][use]
 

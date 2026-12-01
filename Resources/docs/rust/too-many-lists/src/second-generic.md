@@ -7,7 +7,7 @@ over arbitrary elements.
 It turns out that's actually really easy. Let's make all of our types generic
 right now:
 
-```rust ,ignore
+```rust
 pub struct List<T> {
     head: Link<T>,
 }
@@ -23,7 +23,6 @@ struct Node<T> {
 You just make everything a little more pointy, and suddenly your code is
 generic. Of course, we can't *just* do this, or else the compiler's going
 to be Super Mad.
-
 
 ```text
 > cargo test
@@ -50,8 +49,7 @@ But what's the Something we use in all these impls? Just like List, we want our
 implementations to work with *all* the T's. So, just like List, let's make our
 `impl`s pointy:
 
-
-```rust ,ignore
+```rust
 impl<T> List<T> {
     pub fn new() -> Self {
         List { head: None }
@@ -86,7 +84,6 @@ impl<T> Drop for List<T> {
 
 ...and that's it!
 
-
 ```text
 > cargo test
 
@@ -104,7 +101,7 @@ All of our code is now completely generic over arbitrary values of T. Dang,
 Rust is *easy*. I'd like to make a particular shout-out to `new` which didn't
 even change:
 
-```rust ,ignore
+```rust
 pub fn new() -> Self {
     List { head: None }
 }

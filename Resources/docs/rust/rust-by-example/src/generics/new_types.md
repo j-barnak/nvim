@@ -6,7 +6,7 @@ to a program.
 For example, a function that measures distance in miles, *must* be given
 a value of type `Miles`.
 
-```rust, editable
+```rust
 struct Miles(f64);
 
 struct Kilometers(f64);
@@ -40,7 +40,7 @@ Uncomment the last print statement to observe that the type supplied must be `Mi
 
 To obtain the `newtype`'s value as the base type, you may use the tuple or destructuring syntax like so:
 
-```rust, editable
+```rust
 struct Miles(f64);
 
 fn main() {
@@ -50,7 +50,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [`structs`][struct]
 

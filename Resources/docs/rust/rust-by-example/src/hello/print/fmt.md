@@ -13,7 +13,7 @@ This formatting functionality is implemented via traits, and there is one trait
 for each argument type. The most common formatting trait is `Display`, which
 handles cases where the argument type is left unspecified: `{}` for instance.
 
-```rust,editable
+```rust
 use std::fmt::{self, Formatter, Display};
 
 struct City {
@@ -67,7 +67,7 @@ fn main() {
 You can view a [full list of formatting traits][fmt_traits] and their argument
 types in the [`std::fmt`][fmt] documentation.
 
-### Activity
+## Activity
 
 Add an implementation of the `fmt::Display` trait for the `Color` struct above
 so that the output displays as:
@@ -91,7 +91,7 @@ the formula for [calculating a color in the RGB color space][rgb_color] is
 `RGB = (R * 65_536) + (G * 256) + B`, where `R is RED, G is GREEN, and B is BLUE`.
 An unsigned 8-bit integer (`u8`) can only hold numbers up to 255. To cast `u8` to `u32`, you can write `variable_name as u32`.
 
-### See also:
+## See also:
 
 [`std::fmt`][fmt]
 

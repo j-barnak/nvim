@@ -7,7 +7,7 @@ resources *owned* by the thread by calling the destructor of all its objects.
 Since we are dealing with programs with only one thread, `panic!` will cause the
 program to report the panic message and exit.
 
-```rust,editable,ignore,mdbook-runnable
+```rust
 // Re-implementation of integer division (/)
 fn division(dividend: i32, divisor: i32) -> i32 {
     if divisor == 0 {
@@ -34,9 +34,7 @@ fn main() {
 
 Let's check that `panic!` doesn't leak memory.
 
-<!-- REUSE-IgnoreStart -->
-<!-- Prevent REUSE from parsing the copyright statement in the sample code -->
-```shell
+```bash
 $ rustc panic.rs && valgrind ./panic
 ==4401== Memcheck, a memory error detector
 ==4401== Copyright (C) 2002-2013, and GNU GPL'd, by Julian Seward et al.
@@ -54,4 +52,3 @@ thread '<main>' panicked at 'division by zero', panic.rs:5
 ==4401== For counts of detected and suppressed errors, rerun with: -v
 ==4401== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
-<!-- REUSE-IgnoreEnd -->

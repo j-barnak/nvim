@@ -78,10 +78,7 @@ If you're the type of person who wants maximally information-dense, serious, and
 formal content, this book is not for you. Nothing I will ever make is for you.
 You are wrong.
 
-
-
-
-# An Obligatory Public Service Announcement
+## An Obligatory Public Service Announcement
 
 Just so we're totally 100% clear: I hate linked lists. With
 a passion. Linked lists are terrible data structures. Now of course there's
@@ -121,10 +118,7 @@ Just so I can link directly to a detailed argument, here are several attempts
 at counter-arguments I have seen, and my response to them. Feel free to skip
 to [the first chapter](first.md) if you just want to learn some Rust!
 
-
-
-
-## Performance doesn't always matter
+### Performance doesn't always matter
 
 Yes! Maybe your application is I/O-bound or the code in question is in some
 cold case that just doesn't matter. But this isn't even an argument for using
@@ -134,11 +128,7 @@ a linked list? Use a linked hash map!
 If performance doesn't matter, then it's *surely* fine to apply the natural
 default of an array.
 
-
-
-
-
-## They have O(1) split-append-insert-remove if you have a pointer there
+### They have O(1) split-append-insert-remove if you have a pointer there
 
 Yep! Although as [Bjarne Stroustrup notes][bjarne] *this doesn't actually
 matter* if the time it takes to get that pointer completely dwarfs the
@@ -152,11 +142,7 @@ complexity will eliminate any theoretical gains.
 *But yes, if you're profiling your application to spend a lot of time in
 splitting and merging, you may have gains in a linked list*.
 
-
-
-
-
-## I can't afford amortization
+### I can't afford amortization
 
 You've already entered a pretty niche space -- most can afford amortization.
 Still, arrays are amortized *in the worst case*. Just because you're using an
@@ -176,11 +162,7 @@ How's that for low latency?
 *But yes, if you can't predict your load, there are worst-case
 latency savings to be had!*
 
-
-
-
-
-## Linked lists waste less space
+### Linked lists waste less space
 
 Well, this is complicated. A "standard" array resizing strategy is to grow
 or shrink so that at most half the array is empty. This is indeed a lot of
@@ -208,11 +190,7 @@ fragmentation.
 *But yes, if you have huge elements, can't predict your load, and have a
 decent allocator, there are memory savings to be had!*
 
-
-
-
-
-## I use linked lists all the time in &lt;functional language&gt;
+### I use linked lists all the time in `<functional language>`
 
 Great! Linked lists are super elegant to use in functional languages
 because you can manipulate them without any mutation, can describe them
@@ -221,7 +199,7 @@ recursively, and also work with infinite lists due to the magic of laziness.
 Specifically, linked lists are nice because they represent an iteration without
 the need for any mutable state. The next step is just visiting the next sublist.
 
-Rust mostly does this kind of thing with [iterators][]. They can be infinite 
+Rust mostly does this kind of thing with [iterators][]. They can be infinite
 and you can map, filter, reverse, and concatenate them just like a functional list,
 and it will all be done just as lazily!
 
@@ -249,8 +227,7 @@ structure for the job when you actually need a data structure. Yes,
 singly-linked lists are your primary tool for control flow, but they're a
 really poor way to actually store a bunch of data and query it.
 
-
-## Linked lists are great for building concurrent data structures!
+### Linked lists are great for building concurrent data structures!
 
 Yes! Although writing a concurrent data structure is really a whole different
 beast, and isn't something that should be taken lightly. Certainly not something
@@ -261,10 +238,7 @@ whatever. The implementation strategy is pretty far removed in this case!
 *But yes, linked lists are the defacto heroes of the dark world of lock-free
 concurrency.*
 
-
-
-
-## Mumble mumble kernel embedded something something intrusive.
+### Mumble mumble kernel embedded something something intrusive.
 
 It's niche. You're talking about a situation where you're not even using
 your language's *runtime*. Is that not a red flag that you're doing something
@@ -274,11 +248,7 @@ It's also wildly unsafe.
 
 *But sure. Build your awesome zero-allocation lists on the stack.*
 
-
-
-
-
-## Iterators don't get invalidated by unrelated insertions/removals
+### Iterators don't get invalidated by unrelated insertions/removals
 
 That's a delicate dance you're playing. Especially if you don't have
 a garbage collector. I might argue that your control flow and ownership
@@ -286,25 +256,17 @@ patterns are probably a bit too tangled, depending on the details.
 
 *But yes, you can do some really cool crazy stuff with cursors.*
 
-
-
-
-
-## They're simple and great for teaching!
+### They're simple and great for teaching!
 
 Well, yeah. You're reading a book dedicated to that premise.
 Well, singly-linked lists are pretty simple. Doubly-linked lists
 can get kinda gnarly, as we'll see.
 
-
-
-
-# Take a Breath
+## Take a Breath
 
 Ok. That's out of the way. Let's write a bajillion linked lists.
 
 [On to the first chapter!](first.md)
-
 
 [rust-std-list]: https://doc.rust-lang.org/std/collections/struct.LinkedList.html
 [cpp-std-list]: http://en.cppreference.com/w/cpp/container/list

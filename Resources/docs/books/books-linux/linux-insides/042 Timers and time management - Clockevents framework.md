@@ -1,10 +1,8 @@
-Timers and time management in the Linux kernel. Part 5.
-================================================================================
+# Timers and time management in the Linux kernel. Part 5.
 
-Introduction to the `clockevents` framework
---------------------------------------------------------------------------------
+## Introduction to the `clockevents` framework
 
-This is fifth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/timers/) which describes timers and time management related stuff in the Linux kernel. As you might noted from the title of this part, the `clockevents` framework will be discussed. We already saw one framework in the [second](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-2) part of this chapter. It was `clocksource` framework. Both of these frameworks represent timekeeping abstractions in the Linux kernel.
+This is fifth part of the [chapter](037%20Timers%20and%20time%20management%20-%20Overview.md) which describes timers and time management related stuff in the Linux kernel. As you might noted from the title of this part, the `clockevents` framework will be discussed. We already saw one framework in the [second](039%20Timers%20and%20time%20management%20-%20Clocksource%20framework.md) part of this chapter. It was `clocksource` framework. Both of these frameworks represent timekeeping abstractions in the Linux kernel.
 
 At first let's refresh your memory and try to remember what is it `clocksource` framework and and what its purpose. The main goal of the `clocksource` framework is to provide `timeline`. As described in the [documentation](https://github.com/0xAX/linux/blob/0a07b238e5f488b459b6113a62e06b6aab017f71/Documentation/timers/timekeeping.txt):
 
@@ -24,14 +22,14 @@ ns ~= (clocksource * mult) >> shift
 
 As we already know, besides the `clocksource` structure, the `clocksource` framework provides an API for registration of clock source with different frequency scale factor:
 
-```C
+```c
 static inline int clocksource_register_hz(struct clocksource *cs, u32 hz)
 static inline int clocksource_register_khz(struct clocksource *cs, u32 khz)
 ```
 
 A clock source unregistration:
 
-```C
+```c
 int clocksource_unregister(struct clocksource *cs)
 ```
 
@@ -45,12 +43,11 @@ Main goal of the is to manage clock event devices or in other words - to manage 
 
 Now we know a little about the `clockevents` framework in the Linux kernel, and now time is to see on it [API](https://en.wikipedia.org/wiki/Application_programming_interface).
 
-API of `clockevents` framework
--------------------------------------------------------------------------------
+## API of `clockevents` framework
 
 The main structure which described a clock event device is `clock_event_device` structure. This structure is defined in the [include/linux/clockchips.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/clockchips.h) header file and contains a huge set of fields. as well as the `clocksource` structure it has `name` fields which contains human readable name of a clock event device, for example [local APIC](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller) timer:
 
-```C
+```c
 static struct clock_event_device lapic_clockevent = {
     .name                   = "lapic",
     ...
@@ -61,14 +58,14 @@ static struct clock_event_device lapic_clockevent = {
 
 Addresses of the `event_handler`, `set_next_event`, `next_event` functions for a certain clock event device which are an [interrupt handler](https://en.wikipedia.org/wiki/Interrupt_handler), setter of next event and local storage for next event respectively. Yet another field of the `clock_event_device` structure is - `features` field. Its value maybe on of the following generic features:
 
-```C
+```c
 #define CLOCK_EVT_FEAT_PERIODIC	0x000001
 #define CLOCK_EVT_FEAT_ONESHOT		0x000002
 ```
 
 Where the `CLOCK_EVT_FEAT_PERIODIC` represents device which may be programmed to generate events periodically. The `CLOCK_EVT_FEAT_ONESHOT` represents device which may generate an event only once. Besides these two features, there are also architecture-specific features. For example [x86_64](https://en.wikipedia.org/wiki/X86-64) supports two additional features:
 
-```C
+```c
 #define CLOCK_EVT_FEAT_C3STOP		0x000008
 ```
 
@@ -76,7 +73,7 @@ The first `CLOCK_EVT_FEAT_C3STOP` means that a clock event device will be stoppe
 
 After we considered part of the `clock_event_device` structure, time is to look at the `API` of the `clockevents` framework. To work with a clock event device, first of all we need to initialize `clock_event_device` structure and register a clock events device. The `clockevents` framework provides following `API` for registration of clock event devices:
 
-```C
+```c
 void clockevents_register_device(struct clock_event_device *dev)
 {
    ...
@@ -93,7 +90,7 @@ So, to register a clock event device, at first we need to initialize `clock_even
 
 First of all let's look at initialization of the `clock_event_device` structure. This occurs in the `at91sam926x_pit_common_init` function:
 
-```C
+```c
 struct pit_data {
     ...
     ...
@@ -126,27 +123,27 @@ Here we can see that `at91sam926x_pit_common_init` takes one parameter - pointer
 
 The next two fields `shift` and `mult` are familiar to us. They will be used to translate counter of our timer to nanoseconds. After this we set rating of the timer  to `100`. This means if there will not be timers with higher rating in the system, this timer will be used for timekeeping. The next field - `cpumask` indicates for which processors in the system the device will work. In our case, the device will work for the first processor. The `cpumask_of` macro defined in the [include/linux/cpumask.h](https://github.com/torvalds/linux/tree/master/include/linux/cpumask.h) header file and just expands to the call of the:
 
-```C
+```c
 #define cpumask_of(cpu) (get_cpu_mask(cpu))
 ```
 
-Where the `get_cpu_mask` returns the cpumask containing just a given `cpu` number. More about `cpumasks` concept you may read in the [CPU masks in the Linux kernel](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-2) part. In the last four lines of code we set callbacks for the clock event device suspend/resume, device shutdown and update of the clock event device state.
+Where the `get_cpu_mask` returns the cpumask containing just a given `cpu` number. More about `cpumasks` concept you may read in the [CPU masks in the Linux kernel](060%20Kernel%20mechanisms%20-%20Cpumasks.md) part. In the last four lines of code we set callbacks for the clock event device suspend/resume, device shutdown and update of the clock event device state.
 
 After we finished with the initialization of the `at91sam926x` periodic timer, we can register it by the call of the following functions:
 
-```C
+```c
 clockevents_register_device(&data->clkevt);
 ```
 
 Now we can consider implementation of the `clockevent_register_device` function. As I already wrote above, this function is defined in the [kernel/time/clockevents.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/clockevents.c) source code file and starts from the initialization of the initial event device state:
 
-```C
+```c
 clockevent_set_state(dev, CLOCK_EVT_STATE_DETACHED);
 ```
 
 Actually, an event device may be in one of this states:
 
-```C
+```c
 enum clock_event_state {
 	CLOCK_EVT_STATE_DETACHED,
 	CLOCK_EVT_STATE_SHUTDOWN,
@@ -166,7 +163,7 @@ Where:
 
 The implementation of the `clock_event_set_state` function is pretty easy:
 
-```C
+```c
 static inline void clockevent_set_state(struct clock_event_device *dev,
 					enum clock_event_state state)
 {
@@ -178,18 +175,18 @@ As we can see, it just fills the `state_use_accessors` field of the given `clock
 
 After we have set initial state of the given `clock_event_device` structure we check that the `cpumask` of the given clock event device is not zero:
 
-```C
+```c
 if (!dev->cpumask) {
 	WARN_ON(num_possible_cpus() > 1);
 	dev->cpumask = cpumask_of(smp_processor_id());
 }
 ```
 
-Remember that we have set the `cpumask` of the `at91sam926x` periodic timer to first processor. If the `cpumask` field is zero, we check the number of possible processors in the system and print warning message if it is less than on. Additionally we set the `cpumask` of the given clock event device to the current processor. If you are interested in how the `smp_processor_id` macro is implemented, you can read more about it in the fourth [part](https://0xax.gitbook.io/linux-insides/summary/initialization/linux-initialization-4) of the Linux kernel initialization process chapter.
+Remember that we have set the `cpumask` of the `at91sam926x` periodic timer to first processor. If the `cpumask` field is zero, we check the number of possible processors in the system and print warning message if it is less than on. Additionally we set the `cpumask` of the given clock event device to the current processor. If you are interested in how the `smp_processor_id` macro is implemented, you can read more about it in the fourth [part](012%20Initialization%20-%20Kernel%20entry%20point.md) of the Linux kernel initialization process chapter.
 
 After this check we lock the actual code of the clock event device registration by the call following macros:
 
-```C
+```c
 raw_spin_lock_irqsave(&clockevents_lock, flags);
 ...
 ...
@@ -201,7 +198,7 @@ Additionally the `raw_spin_lock_irqsave` and the `raw_spin_unlock_irqrestore` ma
 
 We can see following code of clock event device registration between the `raw_spin_lock_irqsave` and `raw_spin_unlock_irqrestore` macros:
 
-```C
+```c
 list_add(&dev->list, &clockevent_devices);
 tick_check_new_device(dev);
 clockevents_notify_released();
@@ -209,13 +206,13 @@ clockevents_notify_released();
 
 First of all we add the given clock event device to the list of clock event devices which is represented by the `clockevent_devices`:
 
-```C
+```c
 static LIST_HEAD(clockevent_devices);
 ```
 
 At the next step we call the `tick_check_new_device` function which is defined in the [kernel/time/tick-common.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/time/tick-common.c) source code file and checks do the new registered clock event device should be used or not. The `tick_check_new_device` function checks the given `clock_event_device` gets the current registered tick device which is represented by the `tick_device` structure and compares their ratings and features. Actually `CLOCK_EVT_STATE_ONESHOT` is preferred:
 
-```C
+```c
 static bool tick_check_preferred(struct clock_event_device *curdev,
 				 struct clock_event_device *newdev)
 {
@@ -234,14 +231,14 @@ static bool tick_check_preferred(struct clock_event_device *curdev,
 
 If the new registered clock event device is more preferred than old tick device, we exchange old and new registered devices and install new device:
 
-```C
+```c
 clockevents_exchange_device(curdev, newdev);
 tick_setup_device(td, newdev, cpu, cpumask_of(cpu));
 ```
 
 The `clockevents_exchange_device` function releases or in other words deleted the old clock event device from the `clockevent_devices` list. The next function - `tick_setup_device` as we may understand from its name, setups new tick device. This function check the mode of the new registered clock event device and call the `tick_setup_periodic` function or the `tick_setup_oneshot` depends on the tick device mode:
 
-```C
+```c
 if (td->mode == TICKDEV_MODE_PERIODIC)
 	tick_setup_periodic(newdev, 0);
 else
@@ -250,21 +247,21 @@ else
 
 Both of this functions calls the `clockevents_switch_state` to change state of the clock event device and the `clockevents_program_event` function to set next event of clock event device based on delta between the maximum and minimum difference current time and time for the next event. The `tick_setup_periodic`:
 
-```C
+```c
 clockevents_switch_state(dev, CLOCK_EVT_STATE_PERIODIC);
 clockevents_program_event(dev, next, false))
 ```
 
 and the `tick_setup_oneshot_periodic`:
 
-```C
+```c
 clockevents_switch_state(newdev, CLOCK_EVT_STATE_ONESHOT);
 clockevents_program_event(newdev, next_event, true);
 ```
 
 The `clockevents_switch_state` function checks that the clock event device is not in the given state and calls the `__clockevents_switch_state` function from the same source code file:
 
-```C
+```c
 if (clockevent_get_state(dev) != state) {
 	if (__clockevents_switch_state(dev, state))
 		return;
@@ -272,7 +269,7 @@ if (clockevent_get_state(dev) != state) {
 
 The `__clockevents_switch_state` function just makes a call of the certain callback depends on the given state:
 
-```C
+```c
 static int __clockevents_switch_state(struct clock_event_device *dev,
 				      enum clock_event_state state)
 {
@@ -299,7 +296,7 @@ static int __clockevents_switch_state(struct clock_event_device *dev,
 
 In our case for `at91sam926x` periodic timer, the state is the `CLOCK_EVT_FEAT_PERIODIC`:
 
-```C
+```c
 data->clkevt.features = CLOCK_EVT_FEAT_PERIODIC;
 data->clkevt.set_state_periodic = pit_clkevt_set_periodic;
 ```
@@ -329,7 +326,7 @@ It looks like:
 
 Where `PIV` or `Periodic Interval Value` - defines the value compared with the primary `20-bit` counter of the Periodic Interval Timer. The `PITEN` or `Period Interval Timer Enabled` if the bit is `1` and the `PITIEN` or `Periodic Interval Timer Interrupt Enable` if the bit is `1`. So, to set periodic mode, we need to set `24`, `25` bits in the `Periodic Interval Timer Mode Register`. And we are doing it in the `pit_clkevt_set_periodic` function:
 
-```C
+```c
 static int pit_clkevt_set_periodic(struct clock_event_device *dev)
 {
         struct pit_data *data = clkevt_to_pit_data(dev);
@@ -345,7 +342,7 @@ static int pit_clkevt_set_periodic(struct clock_event_device *dev)
 
 Where the `AT91_PT_MR`, `AT91_PT_PITEN` and the `AT91_PIT_PITIEN` are declared as:
 
-```C
+```c
 #define AT91_PIT_MR             0x00
 #define AT91_PIT_PITIEN       BIT(25)
 #define AT91_PIT_PITEN        BIT(24)
@@ -353,13 +350,13 @@ Where the `AT91_PT_MR`, `AT91_PT_PITEN` and the `AT91_PIT_PITIEN` are declared a
 
 After the setup of the new clock event device is finished, we can return to the `clockevents_register_device` function. The last function in the `clockevents_register_device` function is:
 
-```C
+```c
 clockevents_notify_released();
 ```
 
 This function checks the `clockevents_released` list which contains released clock event devices (remember that they may occur after the call of the ` clockevents_exchange_device` function). If this list is not empty, we go through clock event devices from the `clock_events_released` list and delete it from the `clockevent_devices`:
 
-```C
+```c
 static void clockevents_notify_released(void)
 {
 	struct clock_event_device *dev;
@@ -382,17 +379,15 @@ If you want to know more about `clockevents` API you can start to research follo
 
 That's all.
 
-Conclusion
--------------------------------------------------------------------------------
+## Conclusion
 
-This is the end of the fifth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/timers/) that describes timers and timer management related stuff in the Linux kernel. In the previous part got acquainted with the `timers` concept. In this part we continued to learn time management related stuff in the Linux kernel and saw a little about yet another framework - `clockevents`.
+This is the end of the fifth part of the [chapter](037%20Timers%20and%20time%20management%20-%20Overview.md) that describes timers and timer management related stuff in the Linux kernel. In the previous part got acquainted with the `timers` concept. In this part we continued to learn time management related stuff in the Linux kernel and saw a little about yet another framework - `clockevents`.
 
 If you have questions or suggestions, feel free to ping me in twitter [0xAX](https://twitter.com/0xAX), drop me [email](mailto:anotherworldofworld@gmail.com) or just create [issue](https://github.com/0xAX/linux-insides/issues/new).
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
--------------------------------------------------------------------------------
+## Links
 
 * [timekeeping documentation](https://github.com/0xAX/linux/blob/0a07b238e5f488b459b6113a62e06b6aab017f71/Documentation/timers/timekeeping.txt)
 * [Intel 8253](https://en.wikipedia.org/wiki/Intel_8253)
@@ -407,9 +402,9 @@ Links
 * [interrupt](https://en.wikipedia.org/wiki/Interrupt)
 * [interrupt handler](https://en.wikipedia.org/wiki/Interrupt_handler)
 * [local APIC](https://en.wikipedia.org/wiki/Advanced_Programmable_Interrupt_Controller)
-* [C3 state](https://en.wikipedia.org/wiki/Advanced_Configuration_and_Power_Interface#Device_states) 
+* [C3 state](https://en.wikipedia.org/wiki/Advanced_Configuration_and_Power_Interface#Device_states)
 * [Periodic Interval Timer (PIT) for at91sam926x](http://www.atmel.com/Images/doc6062.pdf)
-* [CPU masks in the Linux kernel](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-2)
+* [CPU masks in the Linux kernel](060%20Kernel%20mechanisms%20-%20Cpumasks.md)
 * [deadlock](https://en.wikipedia.org/wiki/Deadlock)
 * [CPU hotplug](https://www.kernel.org/doc/Documentation/cpu-hotplug.txt)
-* [previous part](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-3)
+* [previous part](040%20Timers%20and%20time%20management%20-%20The%20tick%20broadcast%20framework%20and%20dyntick.md)

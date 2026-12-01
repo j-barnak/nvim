@@ -1,16 +1,14 @@
-Program startup process in userspace
-================================================================================
+# Program startup process in userspace
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
 Despite the [linux-insides](https://www.gitbook.com/book/0xax/linux-insides/details) described mostly Linux kernel related stuff, I have decided to write this one part which mostly relates to userspace.
 
-There is already fourth [part](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-4) of [System calls](https://en.wikipedia.org/wiki/System_call) chapter which describes what the Linux kernel does when we want to start a program. In this part I want to explore what happens when we run a program on a Linux machine from userspace perspective.
+There is already fourth [part](034%20System%20calls%20-%20How%20the%20Linux%20kernel%20runs%20a%20program.md) of [System calls](https://en.wikipedia.org/wiki/System_call) chapter which describes what the Linux kernel does when we want to start a program. In this part I want to explore what happens when we run a program on a Linux machine from userspace perspective.
 
 I don't know how about you, but in my university I learn that a `C` program starts executing from the function which is called `main`. And that's partly true. Whenever we are starting to write new program, we start our program from the following lines of code:
 
-```C
+```c
 int main(int argc, char *argv[]) {
 	// Entry point is here
 }
@@ -18,7 +16,7 @@ int main(int argc, char *argv[]) {
 
 But if you are interested in low-level programming, you may already know that the `main` function isn't the actual entry point of a program. You will believe it's true after you look at this simple program in debugger:
 
-```C
+```c
 int main(int argc, char *argv[]) {
 	return 0;
 }
@@ -26,7 +24,7 @@ int main(int argc, char *argv[]) {
 
 Let's compile this and run in [gdb](https://www.gnu.org/software/gdb/):
 
-```
+```console
 $ gcc -ggdb program.c -o program
 $ gdb ./program
 The target architecture is assumed to be i386:x86-64:intel
@@ -82,12 +80,11 @@ Breakpoint 1, 0x0000000000400430 in _start ()
 
 Interesting. We don't see execution of the `main` function here, but we have seen that another function is called. This function is `_start` and as our debugger shows us, it is the actual entry point of our program. Where is this function from? Who does call `main` and when is it called? I will try to answer all these questions in the following post.
 
-How the kernel starts a new program
---------------------------------------------------------------------------------
+## How the kernel starts a new program
 
 First of all, let's take a look at the following simple `C` program:
 
-```C
+```c
 // program.c
 
 #include <stdlib.h>
@@ -108,24 +105,24 @@ int main(int argc, char *argv[]) {
 
 We can be sure that this program works as we expect. Let's compile it:
 
-```
+```console
 $ gcc -Wall program.c -o sum
 ```
 
 and run:
 
-```
+```console
 $ ./sum
 x + y + z = 6
 ```
 
-Ok, everything looks pretty good up to now. You may already know that there is a special family of functions - [exec*](http://man7.org/linux/man-pages/man3/execl.3.html). As we read in the man page:
+Ok, everything looks pretty good up to now. You may already know that there is a special family of functions - [exec*](https://man.archlinux.org/man/execl.3). As we read in the man page:
 
 > The exec() family of functions replaces the current process image with a new process image.
 
-All the `exec*` functions are simple frontends to the [execve](http://man7.org/linux/man-pages/man2/execve.2.html) system call. If you have read the fourth [part](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-4) of the chapter which describes [system calls](https://en.wikipedia.org/wiki/System_call), you may know that the [execve](http://linux.die.net/man/2/execve) system call is defined in the [files/exec.c](https://github.com/torvalds/linux/blob/08e4e0d0456d0ca8427b2d1ddffa30f1c3e774d7/fs/exec.c#L1888) source code file and looks like:
+All the `exec*` functions are simple frontends to the [execve](https://man.archlinux.org/man/execve.2) system call. If you have read the fourth [part](034%20System%20calls%20-%20How%20the%20Linux%20kernel%20runs%20a%20program.md) of the chapter which describes [system calls](https://en.wikipedia.org/wiki/System_call), you may know that the [execve](https://man.archlinux.org/man/execve.2) system call is defined in the [files/exec.c](https://github.com/torvalds/linux/blob/08e4e0d0456d0ca8427b2d1ddffa30f1c3e774d7/fs/exec.c#L1888) source code file and looks like:
 
-```C
+```c
 SYSCALL_DEFINE3(execve,
 		const char __user *, filename,
 		const char __user *const __user *, argv,
@@ -135,18 +132,17 @@ SYSCALL_DEFINE3(execve,
 }
 ```
 
-It takes an executable file name, set of command line arguments, and set of environment variables. As you may guess, everything is done by the `do_execve` function. I will not describe the implementation of the `do_execve` function in detail because you can read about this in [here](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-4). But in short words, the `do_execve` function does many checks like `filename` is valid, limit of launched processes is not exceeded in our system and etc. After all of these checks, this function parses our executable file which is represented in [ELF](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format) format, creates memory descriptor for newly executed executable file and fills it with the appropriate values like area for the stack, heap and etc. When the setup of new binary image is done, the `start_thread` function will set up one new process. This function is architecture-specific and for the [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture, its definition will be located in the [arch/x86/kernel/process_64.c](https://github.com/torvalds/linux/blob/08e4e0d0456d0ca8427b2d1ddffa30f1c3e774d7/arch/x86/kernel/process_64.c#L239) source code file.
+It takes an executable file name, set of command line arguments, and set of environment variables. As you may guess, everything is done by the `do_execve` function. I will not describe the implementation of the `do_execve` function in detail because you can read about this in [here](034%20System%20calls%20-%20How%20the%20Linux%20kernel%20runs%20a%20program.md). But in short words, the `do_execve` function does many checks like `filename` is valid, limit of launched processes is not exceeded in our system and etc. After all of these checks, this function parses our executable file which is represented in [ELF](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format) format, creates memory descriptor for newly executed executable file and fills it with the appropriate values like area for the stack, heap and etc. When the setup of new binary image is done, the `start_thread` function will set up one new process. This function is architecture-specific and for the [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture, its definition will be located in the [arch/x86/kernel/process_64.c](https://github.com/torvalds/linux/blob/08e4e0d0456d0ca8427b2d1ddffa30f1c3e774d7/arch/x86/kernel/process_64.c#L239) source code file.
 
 The `start_thread` function sets new value to [segment registers](https://en.wikipedia.org/wiki/X86_memory_segmentation) and program execution address. From this point, our new process is ready to start. Once the [context switch](https://en.wikipedia.org/wiki/Context_switch) will be done, control will be returned to userspace with new values of registers and the new executable will be started to execute.
 
 That's all from the kernel side. The Linux kernel prepares the binary image for execution and its execution starts right after the context switch and returns control to userspace when it is finished. But it does not answer our questions like where does `_start` come from and others. Let's try to answer these questions in the next paragraph.
 
-How does a program start in userspace
---------------------------------------------------------------------------------
+## How does a program start in userspace
 
 In the previous paragraph we saw how an executable file is prepared to run by the Linux kernel. Let's look at the same, but from userspace side. We already know that the entry point of each program is its `_start` function. But where is this function from? It may come from a library. But if you remember correctly we didn't link our program with any libraries during compilation of our program:
 
-```
+```console
 $ gcc -Wall program.c -o sum
 ```
 
@@ -154,7 +150,7 @@ You may guess that `_start` comes from the [standard library](https://en.wikiped
 
 First of all, our program should be compiled with `gcc`:
 
-```
+```console
 $ gcc -v -ggdb program.c -o sum
 ...
 ...
@@ -167,7 +163,7 @@ $ gcc -v -ggdb program.c -o sum
 
 The `cc1` compiler will compile our `C` source code and an produce assembly named `/tmp/ccvUWZkF.s` file. After this we can see that our assembly file will be compiled into object file with the `GNU as` assembler:
 
-```
+```console
 $ gcc -v -ggdb program.c -o sum
 ...
 ...
@@ -180,7 +176,7 @@ as -v --64 -o /tmp/cc79wZSU.o /tmp/ccvUWZkF.s
 
 In the end our object file will be linked by `collect2`:
 
-```
+```console
 $ gcc -v -ggdb program.c -o sum
 ...
 ...
@@ -193,7 +189,7 @@ $ gcc -v -ggdb program.c -o sum
 
 Yes, we can see a long set of command line options which are passed to the linker. Let's go from another way. We know that our program depends on `stdlib`:
 
-```
+```console
 $ ldd program
 	linux-vdso.so.1 (0x00007ffc9afd2000)
 	libc.so.6 => /lib64/libc.so.6 (0x00007f56b389b000)
@@ -202,7 +198,7 @@ $ ldd program
 
 as we use some stuff from there like `printf` and etc. But not only. That's why we will get an error when we pass `-nostdlib` option to the compiler:
 
-```
+```console
 $ gcc -nostdlib program.c -o program
 /usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 000000000040017c
 /tmp/cc02msGW.o: In function `main':
@@ -212,14 +208,14 @@ collect2: error: ld returned 1 exit status
 
 Besides other errors, we also see that `_start` symbol is undefined. So now we are sure that the `_start` function comes from standard library. But even if we link it with the standard library, it will not be compiled successfully anyway:
 
-```
+```console
 $ gcc -nostdlib -lc -ggdb program.c -o program
 /usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 0000000000400350
 ```
 
 Ok, the compiler does not complain about undefined reference of standard library functions anymore as we linked our program with `/usr/lib64/libc.so.6`, but the `_start` symbol isn't resolved yet. Let's return to the verbose output of `gcc` and look at the parameters of `collect2`. The most important thing that we may see is that our program is linked not only with the standard library, but also with some object files. The first object file is: `/lib64/crt1.o`. And if we look inside this object file with `objdump`, we will see the `_start` symbol:
 
-```
+```console
 $ objdump -d /lib64/crt1.o
 
 /lib64/crt1.o:     file format elf64-x86-64
@@ -246,13 +242,13 @@ As `crt1.o` is a shared object file, we see only stubs here instead of real call
 
 The `_start` starts from the clearing of `ebp` register as [ABI](https://software.intel.com/sites/default/files/article/402129/mpx-linux64-abi.pdf) suggests.
 
-```assembly
+```asm
 xorl %ebp, %ebp
 ```
 
 And after this we put the address of termination function to the `r9` register:
 
-```assembly
+```asm
 mov %RDX_LP, %R9_LP
 ```
 
@@ -268,7 +264,7 @@ So we need to put the address of the termination function to the `r9` register a
 
 The signature of the `__libc_start_main` function is located in the [csu/libc-start.c](https://sourceware.org/git/?p=glibc.git;a=blob;f=csu/libc-start.c;h=9a56dcbbaeb7ef85c495b4df9ab1d0b13454c043;hb=HEAD#l107) source code file. Let's look on it:
 
-```C
+```c
 STATIC int LIBC_START_MAIN (int (*main) (int, char **, char **),
  			                int argc,
 			                char **argv,
@@ -320,14 +316,14 @@ After we cleared `ebp` register and saved the address of the termination functio
 
 After this we move the address of the `argv` array to the `rdx` register
 
-```assembly
+```asm
 popq %rsi
 mov %RSP_LP, %RDX_LP
 ```
 
 From this moment we have `argc` and `argv`. We still need to put pointers to the constructor, destructor in appropriate registers and pass pointer to the stack. At the first following three lines we align stack to `16` bytes boundary as suggested in [ABI](https://software.intel.com/sites/default/files/article/402129/mpx-linux64-abi.pdf) and push `rax` which contains garbage:
 
-```assembly
+```asm
 and  $~15, %RSP_LP
 pushq %rax
 
@@ -341,7 +337,7 @@ After stack aligning we push the address of the stack, move the addresses of con
 
 Before we look at the `__libc_start_main` function, let's add the `/lib64/crt1.o` and try to compile our program again:
 
-```
+```console
 $ gcc -nostdlib /lib64/crt1.o -lc -ggdb program.c -o program
 /lib64/crt1.o: In function `_start':
 (.text+0x12): undefined reference to `__libc_csu_fini'
@@ -365,7 +361,7 @@ So the linker creates two special sections besides usual sections like `.text`, 
 
 We can find them with the `readelf` util:
 
-```
+```console
 $ readelf -e test | grep init
   [11] .init             PROGBITS         00000000004003c8  000003c8
 
@@ -373,24 +369,24 @@ $ readelf -e test | grep fini
   [15] .fini             PROGBITS         0000000000400504  00000504
 ```
 
-Both of these sections will be placed at the start and end of the binary image and contain routines which are called constructor and destructor respectively. The main point of these routines is to do some initialization/finalization like initialization of global variables, such as [errno](http://man7.org/linux/man-pages/man3/errno.3.html), allocation and deallocation of memory for system routines and etc., before the actual code of a program is executed.
+Both of these sections will be placed at the start and end of the binary image and contain routines which are called constructor and destructor respectively. The main point of these routines is to do some initialization/finalization like initialization of global variables, such as [errno](https://man.archlinux.org/man/errno.3), allocation and deallocation of memory for system routines and etc., before the actual code of a program is executed.
 
 You may infer from the names of these functions, they will be called before the `main` function and after the `main` function. Definitions of `.init` and `.fini` sections are located in the `/lib64/crti.o` and if we add this object file:
 
-```
+```console
 $ gcc -nostdlib /lib64/crt1.o /lib64/crti.o  -lc -ggdb program.c -o program
 ```
 
 we will not get any errors. But let's try to run our program and see what happens:
 
-```
+```console
 $ ./program
 Segmentation fault (core dumped)
 ```
 
 Yeah, we got segmentation fault. Let's look inside of the `lib64/crti.o` with `objdump`:
 
-```
+```console
 $ objdump -D /lib64/crti.o
 
 /lib64/crti.o:     file format elf64-x86-64
@@ -413,7 +409,7 @@ Disassembly of section .fini:
 
 As I wrote above, the `/lib64/crti.o` object file contains definition of the `.init` and `.fini` section, but also we can see here the stub for function. Let's look at the source code which is placed in the [sysdeps/x86_64/crti.S](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/crti.S;h=e9d86ed08ab134a540e3dae5f97a9afb82cdb993;hb=HEAD) source code file:
 
-```assembly
+```asm
 	.section .init,"ax",@progbits
 	.p2align 2
 	.globl _init
@@ -430,7 +426,7 @@ _init:
 
 It contains the definition of the `.init` section and assembly code does 16-byte stack alignment and next we move address of the `PREINIT_FUNCTION` and if it is zero we don't call it:
 
-```
+```asm
 00000000004003c8 <_init>:
   4003c8:       48 83 ec 08             sub    $0x8,%rsp
   4003cc:       48 8b 05 25 0c 20 00    mov    0x200c25(%rip),%rax        # 600ff8 <_DYNAMIC+0x1d0>
@@ -443,7 +439,7 @@ It contains the definition of the `.init` section and assembly code does 16-byte
 
 where the `PREINIT_FUNCTION` is the `__gmon_start__` which does setup for profiling. You may note that we have no return instruction in the [sysdeps/x86_64/crti.S](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/crti.S;h=e9d86ed08ab134a540e3dae5f97a9afb82cdb993;hb=HEAD). Actually that's why we got a segmentation fault. Prolog of `_init` and `_fini` is placed in the [sysdeps/x86_64/crtn.S](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/crtn.S;h=e9d86ed08ab134a540e3dae5f97a9afb82cdb993;hb=HEAD) assembly file:
 
-```assembly
+```asm
 .section .init,"ax",@progbits
 addq $8, %rsp
 ret
@@ -455,40 +451,38 @@ ret
 
 and if we will add it to the compilation, our program will be successfully compiled and run!
 
-```
+```console
 $ gcc -nostdlib /lib64/crt1.o /lib64/crti.o /lib64/crtn.o  -lc -ggdb program.c -o program
 
 $ ./program
 x + y + z = 6
 ```
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 Now let's return to the `_start` function and try to go through a full chain of calls before the `main` of our program will be called.
 
 The `_start` is always placed at the beginning of the `.text` section in our programs by the linked which is used default `ld` script:
 
-```
+```console
 $ ld --verbose | grep ENTRY
 ENTRY(_start)
 ```
 
 The `_start` function is defined in the [sysdeps/x86_64/start.S](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/start.S;h=f1b961f5ba2d6a1ebffee0005f43123c4352fbf4;hb=HEAD) assembly file and does preparation like getting `argc/argv` from the stack, stack preparation and etc., before the `__libc_start_main` function will be called. The `__libc_start_main` function from the [csu/libc-start.c](https://sourceware.org/git/?p=glibc.git;a=blob;f=csu/libc-start.c;h=0fb98f1606bab475ab5ba2d0fe08c64f83cce9df;hb=HEAD) source code file does a registration of the constructor and destructor of application which are will be called before `main` and after it, starts up threading, does some security related actions like setting stack canary if need, calls initialization related routines and in the end it calls `main` function of our application and exits with its result:
 
-```C
+```c
 result = main (argc, argv, __environ MAIN_AUXVEC_PARAM);
 exit (result);
 ```
 
 That's all.
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [system call](https://en.wikipedia.org/wiki/System_call)
 * [gdb](https://www.gnu.org/software/gdb/)
-* [execve](http://linux.die.net/man/2/execve)
+* [execve](https://man.archlinux.org/man/execve.2)
 * [ELF](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format)
 * [x86_64](https://en.wikipedia.org/wiki/X86-64)
 * [segment registers](https://en.wikipedia.org/wiki/X86_memory_segmentation)

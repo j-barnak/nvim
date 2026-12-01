@@ -31,16 +31,18 @@ BPF has 32-bit conditional jumps (`jmp32`, generated when LLVM is asked for `-mc
 
 The verifier tracks each scalar register two ways: as a numeric interval (`umin_value` … `umax_value`) and as a **tnum** — a `(value, mask)` pair recording which individual bits are known and which are not. `581738a681b6` added a helper to refine the tnum after a 32-bit comparison:
 
-    static void __reg_bound_offset32(struct bpf_reg_state *reg)
-    {
-        u64 mask = 0xffffFFFF;
-        struct tnum range = tnum_range(reg->umin_value & mask,
-                           reg->umax_value & mask);
-        struct tnum lo32 = tnum_cast(reg->var_off, 4);
-        struct tnum hi32 = tnum_lshift(tnum_rshift(reg->var_off, 32), 32);
+```
+static void __reg_bound_offset32(struct bpf_reg_state *reg)
+{
+    u64 mask = 0xffffFFFF;
+    struct tnum range = tnum_range(reg->umin_value & mask,
+                       reg->umax_value & mask);
+    struct tnum lo32 = tnum_cast(reg->var_off, 4);
+    struct tnum hi32 = tnum_lshift(tnum_rshift(reg->var_off, 32), 32);
 
-        reg->var_off = tnum_or(hi32, tnum_intersect(lo32, range));
-    }
+    reg->var_off = tnum_or(hi32, tnum_intersect(lo32, range));
+}
+```
 
 Read the first two statements. It takes the register's 64-bit bounds, masks both endpoints down to their low 32 bits, and treats the result as the register's 32-bit range.
 
@@ -54,12 +56,14 @@ Take a register bounded by `umin = 0x2000000000` and `umax = 0x4000000000`. Mask
 
 The fix commit walks through it register-state by register-state. After bounding r1 with two 64-bit jumps and then two 32-bit jumps:
 
-    Thus, after knowing r1 <= 0x4000000000 and r1 >= 0x2000000000 and
-                        w1 <= 0x400        and w1 >= 0x200:
+```
+Thus, after knowing r1 <= 0x4000000000 and r1 >= 0x2000000000 and
+                    w1 <= 0x400        and w1 >= 0x200:
 
-      max: 0b100000000000000000000000000000000000000 / 0x4000000000
-      var: 0b111111100000000000000000000000000000000 / 0x7f00000000
-      min: 0b010000000000000000000000000000000000000 / 0x2000000000
+  max: 0b100000000000000000000000000000000000000 / 0x4000000000
+  var: 0b111111100000000000000000000000000000000 / 0x7f00000000
+  min: 0b010000000000000000000000000000000000000 / 0x2000000000
+```
 
 Borkmann's verdict on that `var` line:
 
@@ -79,7 +83,7 @@ That is the mildest possible manifestation of the bug. The verifier's dead-code 
 
 The severe manifestation is what Manfred Paul demonstrated. The oss-security announcement by Steve Beattie, published the same day as the fix:
 
-> Manfred Paul, as part of the ZDI pwn2own competition, demonstrated that a flaw existed in the bpf verifier for 32bit operations. \[...\] The result is that register bounds were improperly calculated, allowing out-of-bounds reads and writes to occur.
+> Manfred Paul, as part of the ZDI pwn2own competition, demonstrated that a flaw existed in the bpf verifier for 32bit operations. [...] The result is that register bounds were improperly calculated, allowing out-of-bounds reads and writes to occur.
 
 And the reachability, from the same announcement: "This bpf functionality is available to unprivileged users unless the `kernel.unprivileged_bpf_disabled` sysctl is set to 1." At the time, the default was 0.
 
@@ -103,11 +107,11 @@ The chosen fix was **revert, not repair** — and the reasoning is spelled out f
 
 Borkmann first tried to repair it. He documents the attempt in the commit message: move the register into a temporary, run `coerce_reg_to_size(&tmp, 4)` on the temp to get a correctly-derived 32-bit range, and build the tnum range from that. Then he explains why he abandoned it:
 
-> However, above new `__reg_bound_offset32()` has no effect on refining the knowledge of the register contents. Meaning, if the bounds in hi32 range mismatch we'll get the identity function \[...\] Likewise, if the bounds in hi32 range match, then we mask both bounds with `0xffffffff` \[...\] However, *prior* called `__reg_bound_offset()` did already such intersection on the full reg and we therefore would only repeat the same operation on the lo32 part twice.
+> However, above new `__reg_bound_offset32()` has no effect on refining the knowledge of the register contents. Meaning, if the bounds in hi32 range mismatch we'll get the identity function [...] Likewise, if the bounds in hi32 range match, then we mask both bounds with `0xffffffff` [...] However, *prior* called `__reg_bound_offset()` did already such intersection on the full reg and we therefore would only repeat the same operation on the lo32 part twice.
 
 The corrected version does nothing the verifier wasn't already doing. So [`f2d67fec0b43`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f2d67fec0b43edce8c416101cdc52e71145b5fef) ("bpf: Undo incorrect `__reg_bound_offset32` handling") deletes the helper and both pairs of call sites — a 19-line pure deletion — with an explicit stable-tree justification:
 
-> Given this has no effect and the original commit had false assumptions, this patch reverts the code entirely which is also more straight forward for stable trees \[...\] A proper bounds refinement would need a significantly more complex approach which is currently being worked, but no stable material. Hence revert is best option for stable.
+> Given this has no effect and the original commit had false assumptions, this patch reverts the code entirely which is also more straight forward for stable trees [...] A proper bounds refinement would need a significantly more complex approach which is currently being worked, but no stable material. Hence revert is best option for stable.
 
 The commit message even shows the reverted verifier correctly rejecting Trosinenko's reproducer.
 

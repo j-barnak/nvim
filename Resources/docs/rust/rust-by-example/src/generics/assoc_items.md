@@ -7,7 +7,7 @@ of various types. It is an extension to `trait` generics, and allows
 One such item is called an *associated type*, providing simpler usage
 patterns when the `trait` is generic over its container type.
 
-### See also:
+## See also:
 
 [RFC][RFC]
 

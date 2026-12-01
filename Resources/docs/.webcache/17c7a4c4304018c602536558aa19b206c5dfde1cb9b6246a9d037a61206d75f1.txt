@@ -23,15 +23,19 @@ Per-VMA locks (merged in Linux 6.4) give each `vm_area_struct` its own lightweig
 
 Two fields in `vm_area_struct` implement the per-VMA lock (guarded by `CONFIG_PER_VMA_LOCK`):
 
-    /* In vm_area_struct (include/linux/mm_types.h) */
+```
+/* In vm_area_struct (include/linux/mm_types.h) */
 
-    unsigned int vm_lock_seq;      /* sequence number, updated on each write-lock */
-    refcount_t vm_refcnt;          /* reference count + reader/writer state */
+unsigned int vm_lock_seq;      /* sequence number, updated on each write-lock */
+refcount_t vm_refcnt;          /* reference count + reader/writer state */
+```
 
 The per-`mm_struct` counterpart is:
 
-    /* In mm_struct */
-    int mm_lock_seq;               /* bumped every time mmap_lock is write-locked */
+```
+/* In mm_struct */
+int mm_lock_seq;               /* bumped every time mmap_lock is write-locked */
+```
 
 A VMA is considered **unlocked** when `vma->vm_lock_seq != mm->mm_lock_seq`. Whenever the mm is write-locked (e.g. for `mmap()`), `mm_lock_seq` is incremented, which invalidates all existing per-VMA read locks simultaneously — without touching each VMA.
 
@@ -47,30 +51,32 @@ VMA lookups during the fast fault path use the maple tree (`mm->mm_mt`, type `st
 
 `lock_vma_under_rcu()` in `mm/memory.c` is the entry point:
 
-    struct vm_area_struct *lock_vma_under_rcu(struct mm_struct *mm,
-                                              unsigned long address)
-    {
-        MA_STATE(mas, &mm->mm_mt, address, address);
-        struct vm_area_struct *vma;
+```
+struct vm_area_struct *lock_vma_under_rcu(struct mm_struct *mm,
+                                          unsigned long address)
+{
+    MA_STATE(mas, &mm->mm_mt, address, address);
+    struct vm_area_struct *vma;
 
-    retry:
-        rcu_read_lock();
-        vma = mas_walk(&mas);           /* RCU-protected maple tree walk */
-        if (!vma) { ... goto inval; }
+retry:
+    rcu_read_lock();
+    vma = mas_walk(&mas);           /* RCU-protected maple tree walk */
+    if (!vma) { ... goto inval; }
 
-        if (!vma_start_read(vma))       /* attempt per-VMA read lock */
-            goto inval;                 /* lock failed (VMA changed), fall back */
+    if (!vma_start_read(vma))       /* attempt per-VMA read lock */
+        goto inval;                 /* lock failed (VMA changed), fall back */
 
-        rcu_read_unlock();
+    rcu_read_unlock();
 
-        /* validate address range */
-        if (address < vma->vm_start || address >= vma->vm_end) {
-            vma_end_read(vma);
-            goto inval;
-        }
-        return vma;  /* stable locked VMA, no mmap_lock held */
-        ...
+    /* validate address range */
+    if (address < vma->vm_start || address >= vma->vm_end) {
+        vma_end_read(vma);
+        goto inval;
     }
+    return vma;  /* stable locked VMA, no mmap_lock held */
+    ...
+}
+```
 
 `vma_start_read()` checks `vma->vm_lock_seq == mm->mm_lock_seq`. If they match the VMA is currently write-locked and the function returns NULL (falls back to mmap_lock). If they don't match it increments `vm_refcnt` using an acquire fence and re-checks, establishing the read lock.
 
@@ -78,20 +84,22 @@ VMA lookups during the fast fault path use the maple tree (`mm->mm_mt`, type `st
 
 `handle_mm_fault()` in `mm/memory.c` is called by architecture fault handlers with either the VMA lock or `mmap_lock` held, indicated by the `FAULT_FLAG_VMA_LOCK` flag:
 
-    /* mm/memory.c */
-    vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
-                                unsigned int flags, struct pt_regs *regs)
-    {
-        /*
-         * By the time we get here, we already hold either the VMA lock
-         * or the mmap_lock (FAULT_FLAG_VMA_LOCK tells you which).
-         */
-        if (unlikely(is_vm_hugetlb_page(vma)))
-            ret = hugetlb_fault(vma->vm_mm, vma, address, flags);
-        else
-            ret = __handle_mm_fault(vma, address, flags);
-        ...
-    }
+```
+/* mm/memory.c */
+vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
+                            unsigned int flags, struct pt_regs *regs)
+{
+    /*
+     * By the time we get here, we already hold either the VMA lock
+     * or the mmap_lock (FAULT_FLAG_VMA_LOCK tells you which).
+     */
+    if (unlikely(is_vm_hugetlb_page(vma)))
+        ret = hugetlb_fault(vma->vm_mm, vma, address, flags);
+    else
+        ret = __handle_mm_fault(vma, address, flags);
+    ...
+}
+```
 
 The architecture-specific fault handler (e.g. `do_user_addr_fault()` on x86) first tries `lock_vma_under_rcu()`. On success it sets `FAULT_FLAG_VMA_LOCK` and calls `handle_mm_fault()`. If the RCU fast path fails (VMA modification in progress, VMA not found, or address range mismatch), it falls back to acquiring `mmap_lock` for read in the normal way.
 
@@ -101,8 +109,10 @@ If a fault handler inside `__handle_mm_fault()` determines it cannot proceed wit
 
 When a VMA must be modified (e.g. during `mprotect()`, split/merge during `mmap()`, or unmap during `munmap()`), the kernel calls `vma_start_write()`:
 
-    /* mm/mmap.c and mm/memory.c — callers */
-    vma_start_write(vma);
+```
+/* mm/mmap.c and mm/memory.c — callers */
+vma_start_write(vma);
+```
 
 `vma_start_write()` (in `mm/mmap_lock.c`) requires that `mmap_lock` is already held for write. It sets `vma->vm_lock_seq = mm->mm_lock_seq`, which makes `vma_start_read()` fail for this VMA until the write-lock is released and `mm_lock_seq` is bumped again.
 
@@ -125,7 +135,7 @@ Per-VMA locks only accelerate the **read** side of faults. The following operati
 
 ## Observability
 
-There are no sysfs knobs for per-VMA locks — the feature is always enabled when `CONFIG_PER_VMA_LOCK=y` (which is the default in kernels \>= 6.4 on supported architectures).
+There are no sysfs knobs for per-VMA locks — the feature is always enabled when `CONFIG_PER_VMA_LOCK=y` (which is the default in kernels >= 6.4 on supported architectures).
 
 Four vmstat-style counters track per-VMA lock activity (defined in `include/linux/vm_event_item.h`):
 
@@ -148,11 +158,13 @@ If `VMA_LOCK_ABORT` is high relative to `VMA_LOCK_SUCCESS`, the workload is freq
 
 **FAULT_FLAG_RETRY_NOWAIT** cannot be combined with `FAULT_FLAG_VMA_LOCK`. The kernel asserts this in `sanitize_fault_flags()`:
 
-    /* mm/memory.c */
-    if (WARN_ON_ONCE((*flags &
-            (FAULT_FLAG_VMA_LOCK | FAULT_FLAG_RETRY_NOWAIT)) ==
-            (FAULT_FLAG_VMA_LOCK | FAULT_FLAG_RETRY_NOWAIT)))
-        return VM_FAULT_SIGSEGV;
+```
+/* mm/memory.c */
+if (WARN_ON_ONCE((*flags &
+        (FAULT_FLAG_VMA_LOCK | FAULT_FLAG_RETRY_NOWAIT)) ==
+        (FAULT_FLAG_VMA_LOCK | FAULT_FLAG_RETRY_NOWAIT)))
+    return VM_FAULT_SIGSEGV;
+```
 
 The reason: `FAULT_FLAG_RETRY_NOWAIT` assumes the lock is not dropped on `VM_FAULT_RETRY`, but per-VMA lock protocol requires dropping it.
 

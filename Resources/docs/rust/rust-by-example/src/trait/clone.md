@@ -22,7 +22,7 @@ Not all types can implement `Copy`. A type can only be `Copy` if:
 - All of its components are `Copy`
 - It doesn't manage external resources (like heap memory, file handles, etc.)
 
-```rust,editable
+```rust
 // A unit struct without resources
 // Note: Copy requires Clone, so we must derive both
 #[derive(Debug, Clone, Copy)]

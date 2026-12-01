@@ -4,7 +4,7 @@
 
 In this stage, you’ll implement writing a tree to the `.git/objects` directory.
 
-### Tree Object Storage (recap)
+## Tree Object Storage (recap)
 
 As a recap, tree objects store directory structures and are saved in the `.git/objects` directory.
 
@@ -27,7 +27,7 @@ tree <size>\0
   * `\0` represents a null byte.
   * `<20_byte_sha>` is the 20-byte SHA-1 hash of the file or directory.
 
-### The `<mode>` Field
+## The `<mode>` Field
 
 The `<mode>` field shows the type and permissions for each entry. Some valid values include:
 
@@ -39,7 +39,7 @@ Note that directory mode is `40000`, not `040000`. Although Git commands like `g
 
 You can read more about the internal format of a tree object [here](https://stackoverflow.com/questions/14790681/what-is-the-internal-format-of-a-git-tree-object).
 
-### The `git write-tree` Command
+## The `git write-tree` Command
 
 The `git write-tree` command creates a tree object from the current state of the "staging area". The staging area is a place where changes go when you run `git add`.
 
@@ -71,7 +71,7 @@ To implement the `git write-tree` command, you'll need to:
 
 If you're testing this against `git` locally, make sure to run `git add .` before `git write-tree`, so that all files in the working directory are staged.
 
-### Tests
+## Tests
 
 The tester will initialize a new Git repository using your program:
 
@@ -101,7 +101,7 @@ You're expected to write the entire working directory as a tree object and print
 
 The tester will verify that the output of your program matches the SHA-1 hash of the tree object that the official `git` implementation would write.
 
-### Notes
+## Notes
 
 * Remember to ignore the `.git` directory when creating entries in the tree object and sort all entries alphabetically by name.
 * Your implementation of `git write-tree` will need to handle nested directories. A recursive implementation will help here, since you’ll need to create tree objects for each subdirectory to be able to create the parent directory’s tree object.

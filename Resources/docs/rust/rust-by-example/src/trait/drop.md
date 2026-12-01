@@ -11,7 +11,7 @@ manually implemented for any custom data type.
 The following example adds a print to console to the `drop` function to announce
 when it is called.
 
-```rust,editable
+```rust
 struct Droppable {
     name: &'static str,
 }
@@ -57,7 +57,7 @@ fn main() {
 For a more practical example, here's how the `Drop` trait can be used to automatically
 clean up temporary files when they're no longer needed:
 
-```rust,editable
+```rust
 use std::fs::File;
 use std::path::PathBuf;
 

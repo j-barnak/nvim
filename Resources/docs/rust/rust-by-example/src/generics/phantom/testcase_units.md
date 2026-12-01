@@ -3,7 +3,7 @@
 A useful method of unit conversions can be examined by implementing `Add`
 with a phantom type parameter. The `Add` `trait` is examined below:
 
-```rust,ignore
+```rust
 // This construction would impose: `Self + RHS = Output`
 // where RHS defaults to Self if not specified in the implementation.
 pub trait Add<RHS = Self> {
@@ -21,7 +21,7 @@ impl<U> Add for T<U> {
 
 The whole implementation:
 
-```rust,editable
+```rust
 use std::ops::Add;
 use std::marker::PhantomData;
 
@@ -72,7 +72,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [Borrowing (`&`)], [Bounds (`X: Y`)], [enum], [impl & self],
 [Overloading], [ref], [Traits (`X for Y`)], and [TupleStructs].

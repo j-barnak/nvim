@@ -11,7 +11,7 @@ In the following example, we combine [std::marker::PhantomData]
 with the phantom type parameter concept to create tuples containing
 different data types.
 
-```rust,editable
+```rust
 use std::marker::PhantomData;
 
 // A phantom tuple struct which is generic over `A` with hidden parameter `B`.
@@ -53,9 +53,9 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
-[Derive], [struct], and [tuple](../primitives/tuples.html).
+[Derive], [struct], and [tuple](../primitives/tuples.md).
 
 [Derive]: ../trait/derive.md
 [struct]: ../custom_types/structs.md

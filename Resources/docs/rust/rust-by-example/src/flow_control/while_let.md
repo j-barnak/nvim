@@ -30,7 +30,7 @@ loop {
 
 Using `while let` makes this sequence much nicer:
 
-```rust,editable
+```rust
 fn main() {
     // Make `optional` of type `Option<i32>`
     let mut optional = Some(0);
@@ -53,7 +53,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [`enum`][enum], [`Option`][option], and the [RFC][while_let_rfc]
 

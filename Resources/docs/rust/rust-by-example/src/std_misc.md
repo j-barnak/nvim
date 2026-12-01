@@ -9,7 +9,7 @@ things such as:
 
 These expand beyond what the [primitives] provide.
 
-### See also:
+## See also:
 
 [primitives] and [the std library][std]
 

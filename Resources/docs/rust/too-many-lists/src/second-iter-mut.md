@@ -8,7 +8,7 @@ that Iter is "trivial" while IterMut is Legit Wizard Magic.
 
 The key insight comes from our implementation of Iterator for Iter:
 
-```rust ,ignore
+```rust
 impl<'a, T> Iterator for Iter<'a, T> {
     type Item = &'a T;
 
@@ -18,7 +18,7 @@ impl<'a, T> Iterator for Iter<'a, T> {
 
 Which can be desugared to:
 
-```rust ,ignore
+```rust
 impl<'a, T> Iterator for Iter<'a, T> {
     type Item = &'a T;
 
@@ -30,8 +30,7 @@ The signature of `next` establishes *no* constraint between the lifetime
 of the input and the output! Why do we care? It means we can call `next`
 over and over unconditionally!
 
-
-```rust ,ignore
+```rust
 let mut list = List::new();
 list.push(1); list.push(2); list.push(3);
 
@@ -53,7 +52,7 @@ IterMut can actually be implemented for many structures completely safely!
 
 We'll start by just taking the Iter code and changing everything to be mutable:
 
-```rust ,ignore
+```rust
 pub struct IterMut<'a, T> {
     next: Option<&'a mut Node<T>>,
 }
@@ -97,7 +96,7 @@ Ok looks like we've got two different errors here. The first one looks really cl
 though, it even tells us how to fix it! You can't upgrade a shared reference to a mutable
 one, so `iter_mut` needs to take `&mut self`. Just a silly copy-paste error.
 
-```rust ,ignore
+```rust
 pub fn iter_mut(&mut self) -> IterMut<'_, T> {
     IterMut { next: self.head.as_deref_mut() }
 }
@@ -132,8 +131,7 @@ was fine because the Option was just copied. Now we can't do that, because
 location in memory, which is forbidden). Instead, we should properly `take`
 the Option to get it.
 
-
-```rust ,ignore
+```rust
 fn next(&mut self) -> Option<Self::Item> {
     self.next.take().map(|node| {
         self.next = node.next.as_deref_mut();
@@ -151,8 +149,7 @@ Uh... wow. Holy shit! IterMut Just Works!
 
 Let's test this:
 
-
-```rust ,ignore
+```rust
 #[test]
 fn iter_mut() {
     let mut list = List::new();

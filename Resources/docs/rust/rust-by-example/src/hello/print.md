@@ -14,7 +14,7 @@ Printing is handled by a series of [`macros`][macros] defined in
 All parse text in the same fashion. As a plus, Rust checks formatting
 correctness at compile time.
 
-```rust,editable,ignore,mdbook-runnable
+```rust
 fn main() {
     // In general, the `{}` will be automatically replaced with any
     // arguments. These will be stringified.
@@ -89,7 +89,7 @@ Implementing the `fmt::Display` trait automatically implements the
 
 In *line 43*, `#[allow(dead_code)]` is an [attribute] which only applies to the item after it.
 
-### Activities
+## Activities
 
 * Fix the issue in the above code (see FIXME) so that it runs without
   error.
@@ -100,7 +100,7 @@ In *line 43*, `#[allow(dead_code)]` is an [attribute] which only applies to the 
   `let pi = 3.141592` as an estimate for pi. (Hint: you may need to check the
   [`std::fmt`][fmt] documentation for setting the number of decimals to display)
 
-### See also:
+## See also:
 
 [`std::fmt`][fmt], [`macros`][macros], [`struct`][structs], [`traits`][traits], and [`dead_code`][dead_code]
 

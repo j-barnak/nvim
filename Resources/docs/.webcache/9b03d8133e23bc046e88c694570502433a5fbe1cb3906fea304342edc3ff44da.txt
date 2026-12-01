@@ -1,0 +1,63 @@
+### 26 USB Drivers
+
+USB is one of the biggest conceptual gaps between classic module tutorials and production driver work. The bus is hotpluggable by design, devices may appear and disappear at any time, configuration happens through descriptors rather than fixed wiring, and many drivers bind to interfaces rather than whole devices. That means USB code spends more effort on discovery, lifetime management, and I/O submission than on direct register access.
+
+#### 26.1 USB Device Model Basics
+
+The USB core enumerates each newly attached device, reads its descriptors, and creates kernel objects that represent the device and its interfaces. Most function drivers bind to a `struct usb_interface` rather than directly to `struct` `usb_device`. This matters because one physical USB device can expose multiple interfaces, such as a combined webcam and microphone or a composite gadget with separate control and data functions.
+
+A USB driver typically declares a `struct usb_driver` and an ID table of `struct usb_device_id` entries. Matching can be done on vendor/product identifiers, device class, interface class, or combinations of those fields. Once registered with `usb_register_driver()`, the driver is called via `probe` when a matching interface appears and `disconnect` when it goes away. The disconnect path is not optional bookkeeping; it is a normal and frequent event on USB systems.
+
+The minimal skeleton looks conceptually like this:
+
+```
+static const struct usb_device_id my_table[] = {
+    { USB_DEVICE(0x1234, 0x5678) },
+    { }
+};
+MODULE_DEVICE_TABLE(usb, my_table);
+
+static struct usb_driver my_driver = {
+    .name = "my_usb_driver",
+    .probe = my_probe,
+    .disconnect = my_disconnect,
+    .id_table = my_table,
+};
+```
+
+The `probe` callback usually stores per-interface state with `usb_set_intfdata()`, retrieves endpoint information from the current alternate setting, allocates transfer buffers, and registers whatever higher-level interface will be visible to userspace. The matching `disconnect` callback must stop new I/O, tear down submitted transfers, and release those resources without assuming that userspace already closed every file descriptor.
+
+#### 26.2 Endpoints, Pipes, and URBs
+
+USB communication is organized around endpoints. Descriptors tell the driver which endpoints exist, in which direction data flows, and whether each endpoint carries control, bulk, interrupt, or isochronous traffic. Drivers do not poke MMIO registers directly; instead they submit requests to the USB core, which hands them to a host-controller driver appropriate for the system’s hardware.
+
+The fundamental I/O object is the URB, or USB Request Block. A URB describes one transfer: the target pipe, a buffer, a length, a completion callback, and assorted flags. The driver allocates or initializes a URB, fills it with helper routines such as `usb_fill_bulk_urb()` or `usb_fill_int_urb()`, and submits it with `usb_submit_urb()`. Completion is asynchronous. That means the callback may run long after the initiating operation returned, and it may race with disconnect, timeout, suspend, or userspace shutdown.
+
+URB lifetime rules are therefore central. The completion handler must know whether the enclosing device object is still alive, and the disconnect path must cancel outstanding traffic with interfaces such as `usb_kill_urb()` or `usb_poison_urb()` before tearing down the state they reference. This is a place where reference counting and explicit ownership discipline are not optional style points; they are the difference between a robust driver and a use-after-free bug.
+
+Control transfers are often used for small device-specific commands and enumeration-time setup. Bulk transfers are the usual choice for throughput-oriented data such as storage or vendor-defined streams. Interrupt transfers are polled by the host at bounded intervals and are common for HID-style status traffic. Isochronous transfers exist for time-sensitive media streams, but they have more complex buffering and error behavior than a beginner guide usually needs to cover in detail.
+
+#### 26.3 USB and Userspace Interfaces
+
+One of the strengths of USB is that many common device classes already have generic kernel drivers. Keyboards and mice usually bind to HID. Mass-storage devices bind to the USB storage stack and appear as block devices. Serial adapters often bind to `usb-serial`. Before writing a custom driver, check whether the hardware really needs one or whether it should fit an existing class driver plus a tiny device-specific extension.
+
+When a custom driver is needed, it still has choices about its userspace ABI. Some USB drivers register a character device node. Others integrate with an existing subsystem such as input, tty, networking, video4linux, IIO, or sound. That subsystem-first approach is usually the right one because it gives the device a standard userspace contract instead of inventing a private control scheme from scratch.
+
+Sysfs also plays an important role in USB. Enumerated devices appear under `/sys/bus/usb/devices/`, where you can inspect descriptors, interface numbers, modalias strings, and power-management attributes. That is often the fastest way to confirm what the kernel thinks the hardware is before you write a line of driver code. For example:
+
+```
+ls /sys/bus/usb/devices/
+cat /sys/bus/usb/devices/1-1/idVendor
+cat /sys/bus/usb/devices/1-1/idProduct
+cat /sys/bus/usb/devices/1-1/modalias
+```
+
+The modalias matters because it is what allows udev and module autoloading to connect a newly attached device to the right driver module. This is one of the cleanest examples of the kernel device model, bus matching, and userspace policy working together.
+
+#### 26.4 Hotplug, Suspend, and Failure Modes
+
+USB drivers must assume surprise removal. Any blocking I/O may be interrupted because the cable was unplugged, a hub reset occurred, the device was power-cycled, or the bus suspended and resumed. This is why disconnect handling should flip an internal “device gone” state early, wake sleepers, and make future file operations fail cleanly instead of touching freed transport objects.
+
+Power management also matters more on USB than many beginners expect. Autosuspend is common on laptops and embedded systems, and a driver that keeps a device permanently active without need may waste power or interfere with system suspend. At the same time, a driver that ignores runtime PM interactions may find that its transfers fail unexpectedly after resume. The exact hooks depend on the class and kernel subsystem involved, but the general rule is stable: device presence and device usability are not the same thing on a hotpluggable bus.
+
+For Linux 5.10 and later, the safest mental model is to treat every submitted URB and every open userspace handle as potentially concurrent with disconnect. Once that assumption becomes part of the design, the rest of the driver tends to fall into a healthier shape.

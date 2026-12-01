@@ -3,7 +3,7 @@
 So let's write pushing a value onto a list. `push` *mutates* the list,
 so we'll want to take `&mut self`. We also need to take an i32 to push:
 
-```rust ,ignore
+```rust
 impl List {
     pub fn push(&mut self, elem: i32) {
         // TODO
@@ -13,7 +13,7 @@ impl List {
 
 First things first, we need to make a node to store our element in:
 
-```rust ,ignore
+```rust
     pub fn push(&mut self, elem: i32) {
         let new_node = Node {
             elem: elem,
@@ -24,7 +24,7 @@ First things first, we need to make a node to store our element in:
 
 What goes `next`? Well, the entire old list! Can we... just do that?
 
-```rust ,ignore
+```rust
 impl List {
     pub fn push(&mut self, elem: i32) {
         let new_node = Node {
@@ -58,8 +58,7 @@ and Rust is very polite (it would also be incredibly dangerous, but surely
 
 What if we put something back? Namely, the node that we're creating:
 
-
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: i32) {
     let new_node = Box::new(Node {
         elem: elem,
@@ -91,13 +90,13 @@ function lets us steal a value out of a borrow by *replacing* it with another
 value. Let's just pull in `std::mem` at the top of the file, so that `mem` is in
 local scope:
 
-```rust ,ignore
+```rust
 use std::mem;
 ```
 
 and use it appropriately:
 
-```rust ,ignore
+```rust
 pub fn push(&mut self, elem: i32) {
     let new_node = Box::new(Node {
         elem: elem,
@@ -115,9 +114,5 @@ thing to have to do. Sadly, we must (for now).
 But hey, that's `push` all done! Probably. We should probably test it, honestly.
 Right now the easiest way to do that is probably to write `pop`, and make sure
 that it produces the right results.
-
-
-
-
 
 [exception safety]: https://doc.rust-lang.org/nightly/nomicon/exception-safety.html

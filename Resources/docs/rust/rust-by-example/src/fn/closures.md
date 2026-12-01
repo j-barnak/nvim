@@ -3,7 +3,7 @@
 Closures are functions that can capture the enclosing environment. For
 example, a closure that captures the `x` variable:
 
-```Rust
+```rust
 |val| val + x
 ```
 
@@ -18,7 +18,7 @@ Other characteristics of closures include:
 * optional body delimitation (`{}`) for a single line expression (mandatory otherwise).
 * the ability to capture the outer environment variables.
 
-```rust,editable
+```rust
 fn main() {
     let outer_var = 42;
 

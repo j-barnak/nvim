@@ -5,7 +5,7 @@ using parentheses `()`, and each tuple itself is a value with type signature
 `(T1, T2, ...)`, where `T1`, `T2` are the types of its members. Functions can
 use tuples to return multiple values, as tuples can hold any number of values.
 
-```rust,editable
+```rust
 // Tuples can be used as function arguments and as return values.
 fn reverse(pair: (i32, bool)) -> (bool, i32) {
     // `let` can be used to bind the members of a tuple to variables.
@@ -61,7 +61,7 @@ fn main() {
 }
 ```
 
-### Activity
+## Activity
 
 1. *Recap*: Add the `fmt::Display` trait to the `Matrix` struct in the above
    example, so that if you switch from printing the debug format `{:?}` to the
@@ -77,7 +77,7 @@ fn main() {
    accepts a matrix as an argument, and returns a matrix in which two elements
    have been swapped. For example:
 
-   ```rust,ignore
+   ```rust
    println!("Matrix:\n{}", matrix);
    println!("Transpose:\n{}", transpose(matrix));
    ```

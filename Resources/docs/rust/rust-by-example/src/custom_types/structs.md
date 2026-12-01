@@ -7,7 +7,7 @@ There are three types of structures ("structs") that can be created using the
 * The classic [C structs][c_struct]
 * Unit structs, which are field-less, are useful for generics.
 
-```rust,editable
+```rust
 // An attribute to hide warnings for unused code.
 #![allow(dead_code)]
 
@@ -86,7 +86,7 @@ fn main() {
 }
 ```
 
-### Activity
+## Activity
 
 1. Add a function `rect_area` which calculates the area of a `Rectangle` (try
    using nested destructuring).
@@ -94,7 +94,7 @@ fn main() {
    returns a `Rectangle` with its top left corner on the point, and a width and
    height corresponding to the `f32`.
 
-### See also
+## See also
 
 [`attributes`][attributes], [raw identifiers][raw_identifiers] and [destructuring][destructuring]
 

@@ -4,7 +4,7 @@ The recent appearance of CVE-2022-0847 aka DirtyPipe made the topic of this seco
 
 DirtyCow was roughly 6 years ago, which feels ancient already since the last 3 years just flew by due to what happened in the world (so they don't really count do they x.x?)… Anyhow, what DirtyCow was all about was a **race condition** in the Linux kernel's **memory subsystem** handled the **copy-on-write** (COW) breakage of **private read-only memory mappings**. The bug fix itself happened in [this commit](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=19be0eaffa3ac7d8eb6784ad9bdbc7d67ed8e619&ref=0x434b.dev):
 
-> ***Note** This is an **ancient** **bug** that was actually* [*attempted to be fixed*](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=4ceb5db9757aaeadcf8fbbf97d76bd42aa4df0d6&ref=0x434b.dev) *once (badly) by me **eleven years ago** \[...\] but that was* [*then undone*](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f33ea7f404e5&ref=0x434b.dev) *due to problems on s390 \[...\]. \[...\] the s390 situation has long been fixed. \[...\] Also, the **VM has become more scalable, and what used a purely theoretical race back then has become easier to trigger**. To fix it, we introduce a new internal FOLL_COW flag to mark the "yes, we already did a COW" rather than play racy games with FOLL_WRITE \[...\], and then use the pte dirty flag to validate that the FOLL_COW flag is still valid.*
+> ***Note** This is an **ancient** **bug** that was actually* [*attempted to be fixed*](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=4ceb5db9757aaeadcf8fbbf97d76bd42aa4df0d6&ref=0x434b.dev) *once (badly) by me **eleven years ago** [...] but that was* [*then undone*](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f33ea7f404e5&ref=0x434b.dev) *due to problems on s390 [...]. [...] the s390 situation has long been fixed. [...] Also, the **VM has become more scalable, and what used a purely theoretical race back then has become easier to trigger**. To fix it, we introduce a new internal FOLL_COW flag to mark the "yes, we already did a COW" rather than play racy games with FOLL_WRITE [...], and then use the pte dirty flag to validate that the FOLL_COW flag is still valid.*
 
 The commit message is a rollercoaster of emotions. Apparently, this bug was known more than a decade before it was publicly disclosed. There was an attempted fix, which at the time didn't work for IBM resulting in that the original patch was reverted. They ended up patching IBM's s390 arch separately leaving the issue present on all other systems. Why was it handled the way it was handled? The comment about virtual memory having become "*more scalable"* gives some insight. A few years before this race condition seems to have been purely theoretical but with advancement in technology, especially computational speed in this case it no longer was a purely theoretical race. Let's take the [original PoC](https://github.com/dirtycow/dirtycow.github.io/blob/master/dirtyc0w.c?ref=0x434b.dev) and briefly walk through it:
 
@@ -96,7 +96,7 @@ This in turn means that any writing attempts (`PROT_READ` aside here) to the map
 
 #### PoC - madviseThread
 
-This small function takes the target file as its sole argument (which it doesn't end up using) and then establishes racer number one. All that is being done here is a call to `int madvise(void addr, size_t length, int advice)`*.* The man page defines the job of this system call as *“*…`madvise` is used to give advice or directions to the kernel about the \[given\] address range, \[…\] so that the kernel can choose appropriate read-ahead and caching techniques”. Back in the `madviseThread` function we can see that we're providing `madvise` with the mapped target file, a hard-coded length argument of 0x64 and the advice `MADV_DONTNEED`. This advice basically tells the kernel that we do **not** expect any memory accesses for the specified range in the near future. Hand in hand with that expectation the kernel is allowed to free any resources associated with this memory range! What's really relevant now is that we're still allowed to access this very memory and the behavior is by no means undefined. Any access will result in either repopulating the memory contents from the up-to-date contents of the underlying mapped file or zero-fill-on-demand pages for anonymous private mappings. To not be affected by optimizations we just add up the return codes of this system call.
+This small function takes the target file as its sole argument (which it doesn't end up using) and then establishes racer number one. All that is being done here is a call to `int madvise(void addr, size_t length, int advice)`*.* The man page defines the job of this system call as *“*…`madvise` is used to give advice or directions to the kernel about the [given] address range, […] so that the kernel can choose appropriate read-ahead and caching techniques”. Back in the `madviseThread` function we can see that we're providing `madvise` with the mapped target file, a hard-coded length argument of 0x64 and the advice `MADV_DONTNEED`. This advice basically tells the kernel that we do **not** expect any memory accesses for the specified range in the near future. Hand in hand with that expectation the kernel is allowed to free any resources associated with this memory range! What's really relevant now is that we're still allowed to access this very memory and the behavior is by no means undefined. Any access will result in either repopulating the memory contents from the up-to-date contents of the underlying mapped file or zero-fill-on-demand pages for anonymous private mappings. To not be affected by optimizations we just add up the return codes of this system call.
 
 #### PoC - procselfmemThread
 
@@ -184,7 +184,7 @@ As we can see, we have several userland virtual memory addresses mapped for the 
 
 ![](https://0x434b.dev/content/images/2022/03/image-8.png)
 
-PAGE_SIZE = 1 \<\< 12 == 4096
+PAGE_SIZE = 1 << 12 == 4096
 
 A simple page table may look like this:
 
@@ -351,7 +351,7 @@ As the above diagrams only depict the basics and page table walks are a rather e
 
 ##### Detour continued: TLB
 
-Due to the number of pages a system may need to manage is nowadays quite high the page table itself cannot fit on the physical chip anymore. Furthermore, looking up physical addresses with *n* (with 1\< *n* ≤ 5) page table translations would be rather awful with performance in mind. There is yet another core concept when it comes to address translation in the MMU. It's the **Translation Look aside Buffer**, or **TLB**. It serves as a hardware cache for pages. It is **not** caching any contents but only the mappings between physical ⇿ virtual memory. Adding yet another level of indirection to a physical address lookup may seem counterintuitive. It certainly can have a negative performance impact when the cache lookup misses, so the need for a high cache hit rate is a necessity for the caching to work efficiently. Referring to what we just learned above, the TLB sits in between the CPU and the first page table.
+Due to the number of pages a system may need to manage is nowadays quite high the page table itself cannot fit on the physical chip anymore. Furthermore, looking up physical addresses with *n* (with 1< *n* ≤ 5) page table translations would be rather awful with performance in mind. There is yet another core concept when it comes to address translation in the MMU. It's the **Translation Look aside Buffer**, or **TLB**. It serves as a hardware cache for pages. It is **not** caching any contents but only the mappings between physical ⇿ virtual memory. Adding yet another level of indirection to a physical address lookup may seem counterintuitive. It certainly can have a negative performance impact when the cache lookup misses, so the need for a high cache hit rate is a necessity for the caching to work efficiently. Referring to what we just learned above, the TLB sits in between the CPU and the first page table.
 
 ``` c
 +----------+                +----------+                     +----------+
@@ -524,7 +524,7 @@ Whichever system call we do from our userland program we can directly see that t
 
 ![](https://0x434b.dev/content/images/2022/03/image-17.png)
 
-The first thing that becomes obvious is that two [file structs](https://elixir.bootlin.com/linux/v5.16.10/source/include/linux/fs.h?ref=0x434b.dev#L962) are being instantiated. This is the first hint towards pipes being equal to any other file in the \*NIX context ([everything is a file](https://yarchive.net/comp/linux/everything_is_file.html?ref=0x434b.dev)™️). The next relevant function call is `__do_pipe_flags`, which is again rather straightforward and [concise](https://elixir.bootlin.com/linux/v5.16.10/source/fs/pipe.c?ref=0x434b.dev#L950):
+The first thing that becomes obvious is that two [file structs](https://elixir.bootlin.com/linux/v5.16.10/source/include/linux/fs.h?ref=0x434b.dev#L962) are being instantiated. This is the first hint towards pipes being equal to any other file in the *NIX context ([everything is a file](https://yarchive.net/comp/linux/everything_is_file.html?ref=0x434b.dev)™️). The next relevant function call is `__do_pipe_flags`, which is again rather straightforward and [concise](https://elixir.bootlin.com/linux/v5.16.10/source/fs/pipe.c?ref=0x434b.dev#L950):
 
 ![](https://0x434b.dev/content/images/2022/03/image-18.png)
 
@@ -603,40 +603,42 @@ Back in do_pipe2
 
 At this point `fd[2]` and `*files[2]` are both populated with file descriptors and file structs respectively, the only missing piece to the puzzle here is marrying these together, so a file descriptor is fully associated with an underlying file structure. This is done by two calls to `fd_install`. However, this is only done if our `copy_to_user` succeeds that copies the file descriptors created within the kernel context back to userland (hence us having to provide an `int pipefd[2]` when calling `pipe`). You can ignore the unlikely macro, since it's an [optimization feature](https://stackoverflow.com/questions/109710/how-do-the-likely-unlikely-macros-in-the-linux-kernel-work-and-what-is-their-ben?ref=0x434b.dev), specifically it's tied to the branch predictor. The affected line basically reads `if (!(copy_to_user(...)))`. With all the above in mind, our call chain can be depicted roughly like this:
 
-                    ┌────┐     ┌─────┐
-                    │pipe│     │pipe2│
-                    └┬───┘     └────┬┘
-                     │              │
-    int pipefd[2], 0 │              │ int pipefd[2], flags
-                     │  ┌────────┐  │
-                     └─►│do_pipe2│◄─┘
-                        └┬───────┘
-                         │
-                         │ int fd[2], file *files[2], flags
-                         ▼
-                     ┌───────────────┐ files, flags   ┌─────────────────┐
-                     │__do_pipe_flags├───────────────►│create_pipe_files│
-                     └───┬───────────┘                └─┬───────────────┘
-                         │                              │
-                         │ pipefd, fd, sizeof(fd)       ▼
-                         ▼                           ┌──────────────┐
-                     ┌────────────┐                  │get_pipe_inode│
-                     │copy_to_user│                  └──┬───────────┘
-                     └───┬────────┘                     │
-                         │                              ▼
-                         │ fd[n], files[n]           ┌─────────────────┐
-                         ▼                           │alloc_file_pseudo│
-                     ┌──────────┐                    └──┬──────────────┘
-                     │fd_install│                       │
-                     └──────────┘                       ▼
-                                                     ┌────────────────┐
-                                                     │alloc_file_clone│
-                                                     └──┬─────────────┘
-                                                        │
-                                                        ▼
-                                                     ┌───────────┐
-                                                     │stream_open│
-                                                     └───────────┘
+```
+                ┌────┐     ┌─────┐
+                │pipe│     │pipe2│
+                └┬───┘     └────┬┘
+                 │              │
+int pipefd[2], 0 │              │ int pipefd[2], flags
+                 │  ┌────────┐  │
+                 └─►│do_pipe2│◄─┘
+                    └┬───────┘
+                     │
+                     │ int fd[2], file *files[2], flags
+                     ▼
+                 ┌───────────────┐ files, flags   ┌─────────────────┐
+                 │__do_pipe_flags├───────────────►│create_pipe_files│
+                 └───┬───────────┘                └─┬───────────────┘
+                     │                              │
+                     │ pipefd, fd, sizeof(fd)       ▼
+                     ▼                           ┌──────────────┐
+                 ┌────────────┐                  │get_pipe_inode│
+                 │copy_to_user│                  └──┬───────────┘
+                 └───┬────────┘                     │
+                     │                              ▼
+                     │ fd[n], files[n]           ┌─────────────────┐
+                     ▼                           │alloc_file_pseudo│
+                 ┌──────────┐                    └──┬──────────────┘
+                 │fd_install│                       │
+                 └──────────┘                       ▼
+                                                 ┌────────────────┐
+                                                 │alloc_file_clone│
+                                                 └──┬─────────────┘
+                                                    │
+                                                    ▼
+                                                 ┌───────────┐
+                                                 │stream_open│
+                                                 └───────────┘
+```
 
 With that covered, we have the necessary knowledge base to dive deeper into the actual vulnerability.
 
@@ -802,7 +804,7 @@ The system call entry point is pretty straightforward, besides some sanity check
 
 First we check if either side of splicing is a pipe with two calls to `get_pipe_info`. The following two if-conditions that `return -ESPIPE;` are explained by looking at the man page for `splice`:
 
-> **Note** If `fd_in` refers to a pipe, then `off_in` must be NULL. \[...\]. Analogous statements apply for `fd_out` and `off_out`.
+> **Note** If `fd_in` refers to a pipe, then `off_in` must be NULL. [...]. Analogous statements apply for `fd_out` and `off_out`.
 
 Afterwards, if we have **no** pipe object for either of the two files we seek to the appropriate offset specified by the `off_in`/`off_out` offsets (which is now an ok operation since we already checked we're not dealing with pipes at this point). When this done (or skipped in our case), we're calling into `do_splice` next with roughly the same arguments we originally provided to `splice`. `do_splice`, depending on what kind of file type the two ends are, initiates the actual splicing. In our case, we splice from a file to a pipe:
 
@@ -852,7 +854,7 @@ As the doc-string highlights, we're straight in page cache territory where we at
 
 ![](https://0x434b.dev/content/images/2022/05/image-6.png)
 
-- `address_space` has nothing to do with ASLR but with this one keeps track of the contents of "a cacheable, \[and\] mappable object". In general, a page in the page cache can consist of multiple non-contiguous physical blocks on disk. This fact complicates checking whether some specific data has already been cached. This problem in addition to a few more legacy reasons on how caching has been done before, Linux tries to generalize what can be cached by incorporating it all into [this structure](https://elixir.bootlin.com/linux/v5.16.10/source/include/linux/fs.h?ref=0x434b.dev#L434). With that approach, underlying data is not tied to e.g. physical files or inodes on disk. Similar to how `vm_area_struct` aims at incorporating everything necessary for a chunk of virtual memory, `address_space` does this for physical memory. This means that we can map a single file into *n* different `vm_area_structs` but only ever a single `address_space` struct for it exists.
+- `address_space` has nothing to do with ASLR but with this one keeps track of the contents of "a cacheable, [and] mappable object". In general, a page in the page cache can consist of multiple non-contiguous physical blocks on disk. This fact complicates checking whether some specific data has already been cached. This problem in addition to a few more legacy reasons on how caching has been done before, Linux tries to generalize what can be cached by incorporating it all into [this structure](https://elixir.bootlin.com/linux/v5.16.10/source/include/linux/fs.h?ref=0x434b.dev#L434). With that approach, underlying data is not tied to e.g. physical files or inodes on disk. Similar to how `vm_area_struct` aims at incorporating everything necessary for a chunk of virtual memory, `address_space` does this for physical memory. This means that we can map a single file into *n* different `vm_area_structs` but only ever a single `address_space` struct for it exists.
 
 ![](https://0x434b.dev/content/images/2022/05/image-7.png)
 
@@ -879,74 +881,76 @@ We're right on the money here so let's quickly go through this last piece of cod
 
 This was a long journey until here to fully trace how `splice` writes data from a file to a pipe. Below is a summarized graph view an approximation of the control flow until this point:
 
-     │
-     │ int fd_in, loff_t off_in, int fd_out, loff_t off_out, size_t len, uint flags
-     │
-     ▼
-    ┌──────┐
-    │splice│
-    └┬─────┘
-     │
-     │ file *in, loff_t *off_in, file *out, loff_t *off_out, size_t len, uint flags
-     ▼
-    ┌───────────┐
-    │__do_splice│
-    └┬──────────┘
-     │
-     │ file *in, loff_t *off_in, file *out, loff_t *off_out, size_t len, uint flags
-     ▼
-    ┌─────────┐
-    │do_splice│
-    └┬────────┘
-     │
-     │ file *in, pipe_inode_info *opipe, loff_t *offset, size_t len, uint flags
-     ▼
-    ┌───────────────────┐
-    │splice_file_to_pipe│
-    └┬──────────────────┘
-     │
-     │ file *in, loff_t ppos, pipe_inode_info *pipe, size_t len, uint flags
-     ▼
-    ┌────────────┐
-    │do_splice_to│
-    └┬───────────┘
-     │
-     │ file *in, loff_t ppos, pipe_inode_info *pipe, size_t len, uint flags
-     ▼
-    ┌────────────────────────┐
-    │generic_file_splice_read│
-    └┬───────────────────────┘
-     │
-     │ file *file, kiocb *kio, iov_iter *iter
-     ▼
-    ┌──────────────┐ kiocb *iocb, iov_iter *iter             ┌──────────────────────┐
-    │call_read_iter├────────────────────────────────────────►│generic_file_read_iter│
-    └──────────────┘                                         └┬─────────────────────┘
-                                                              │
-       kiocb *iocb, iov_iter *iter, ssize_t already_read      │
-     ┌────────────────────────────────────────────────────────┘
-     ▼
-    ┌────────────┐
-    │filemap_read│
-    └┬───────────┘
-     │
-     │ page *page, size_t offset, size_t bytes, iov_iter *i
-     ▼
-    ┌─────────────────┐
-    │copy_page_to_iter│
-    └┬────────────────┘
-     │
-     │ page *page, size_t offset, size_t bytes, iov_iter *i
-     ▼
-    ┌───────────────────┐
-    │__copy_page_to_iter│
-    └┬──────────────────┘
-     │
-     │ page *page, size_t offset, size_t bytes, iov_iter *i
-     ▼
-    ┌──────────────────────┐
-    │copy_page_to_iter_pipe│
-    └──────────────────────┘
+```
+ │
+ │ int fd_in, loff_t off_in, int fd_out, loff_t off_out, size_t len, uint flags
+ │
+ ▼
+┌──────┐
+│splice│
+└┬─────┘
+ │
+ │ file *in, loff_t *off_in, file *out, loff_t *off_out, size_t len, uint flags
+ ▼
+┌───────────┐
+│__do_splice│
+└┬──────────┘
+ │
+ │ file *in, loff_t *off_in, file *out, loff_t *off_out, size_t len, uint flags
+ ▼
+┌─────────┐
+│do_splice│
+└┬────────┘
+ │
+ │ file *in, pipe_inode_info *opipe, loff_t *offset, size_t len, uint flags
+ ▼
+┌───────────────────┐
+│splice_file_to_pipe│
+└┬──────────────────┘
+ │
+ │ file *in, loff_t ppos, pipe_inode_info *pipe, size_t len, uint flags
+ ▼
+┌────────────┐
+│do_splice_to│
+└┬───────────┘
+ │
+ │ file *in, loff_t ppos, pipe_inode_info *pipe, size_t len, uint flags
+ ▼
+┌────────────────────────┐
+│generic_file_splice_read│
+└┬───────────────────────┘
+ │
+ │ file *file, kiocb *kio, iov_iter *iter
+ ▼
+┌──────────────┐ kiocb *iocb, iov_iter *iter             ┌──────────────────────┐
+│call_read_iter├────────────────────────────────────────►│generic_file_read_iter│
+└──────────────┘                                         └┬─────────────────────┘
+                                                          │
+   kiocb *iocb, iov_iter *iter, ssize_t already_read      │
+ ┌────────────────────────────────────────────────────────┘
+ ▼
+┌────────────┐
+│filemap_read│
+└┬───────────┘
+ │
+ │ page *page, size_t offset, size_t bytes, iov_iter *i
+ ▼
+┌─────────────────┐
+│copy_page_to_iter│
+└┬────────────────┘
+ │
+ │ page *page, size_t offset, size_t bytes, iov_iter *i
+ ▼
+┌───────────────────┐
+│__copy_page_to_iter│
+└┬──────────────────┘
+ │
+ │ page *page, size_t offset, size_t bytes, iov_iter *i
+ ▼
+┌──────────────────────┐
+│copy_page_to_iter_pipe│
+└──────────────────────┘
+```
 
 The question now is: Where's the issue in this control flow that causes the earlier malfunctioning? Up to here, we learned that writing to a file is done through page cache which is handled by the kernel. We also saw that when calling `splice` like we did above data is first loaded into the page cache, where it's then only loaded from in `filemap_read`. Now recall how our program from earlier looked like and how we set up splicing and writing to a pipe when it showed that weird behavior! There was a preparation routine called `prepare_pipe`. This one plays an essential role here:
 

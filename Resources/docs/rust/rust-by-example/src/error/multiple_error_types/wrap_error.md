@@ -2,7 +2,7 @@
 
 An alternative to boxing errors is to wrap them in your own error type.
 
-```rust,editable
+```rust
 use std::error;
 use std::error::Error;
 use std::num::ParseIntError;
@@ -88,7 +88,7 @@ This adds a bit more boilerplate for handling errors and might not be needed in
 all applications. There are some libraries that can take care of the boilerplate
 for you.
 
-### See also:
+## See also:
 
 [`From::from`][from] and [`Enums`][enums]
 

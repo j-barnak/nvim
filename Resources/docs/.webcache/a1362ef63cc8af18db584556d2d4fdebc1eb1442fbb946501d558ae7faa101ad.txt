@@ -1,0 +1,88 @@
+### 16 Memory Allocation and Ownership
+
+Dynamic allocation is where driver correctness starts to depend on execution context. The first question is not “how much memory do I need?” but “am I allowed to sleep right now?”. Allocations with `GFP_KERNEL` may sleep and are therefore appropriate for process context. Allocations from hard interrupt context, softirq context, or any region holding a raw spinlock must use non-sleeping flags such as `GFP_ATOMIC` and should be kept small. Using the wrong flag is one of the fastest ways to trigger “sleeping function called from invalid context” warnings.
+
+For most small and medium-sized objects, `kmalloc()` and its relatives are the starting point. `kzalloc()` is preferred when the object contains fields that should begin life zeroed, and `kcalloc()` avoids integer-overflow mistakes when allocating arrays. If the size can become large or highly variable, `kvmalloc()` is often the modern choice because it tries `kmalloc()` first and falls back to `vmalloc()` when needed. That keeps the common case fast without forcing the caller to maintain two code paths.
+
+`vmalloc()` has a different tradeoff profile. It provides virtually contiguous memory, not physically contiguous memory, and therefore has higher overhead and different cache/TLB behavior. It is useful for large software buffers, but it is not a substitute for memory that must be physically contiguous for DMA. Similarly, driver authors should resist the temptation to guess at allocator internals or to depend on low-level layout details that are not part of the API.
+
+When a module needs to frequently allocate and free objects of the same size—such as custom data structures, network packet descriptors, or state containers—using `kmalloc()` repeatedly can lead to memory fragmentation and unnecessary overhead. For these highly repetitive allocations, the slab allocator interface is the correct tool. Driver authors should use `kmem_cache_create()` during module initialization to set up a dedicated cache for their specific structure. Once the cache is created, `kmem_cache_alloc()` and `kmem_cache_free()` provide extremely fast, fragmentation-resistant memory management for those objects. It is crucial to symmetrically destroy the cache with `kmem_cache_destroy()` during module cleanup to prevent memory leaks.
+
+For a practical demonstration of creating a custom slab cache, allocating objects from it, and ensuring proper cleanup, see the following example.
+
+```
+/*
+ * kmem_cache.c - Demonstrates the use of the slab allocator.
+ */
+#include <linux/init.h>
+#include <linux/module.h>
+#include <linux/slab.h>
+
+struct my_custom_struct {
+    int id;
+    char name[32];
+};
+
+static struct kmem_cache *my_cachep;
+static struct my_custom_struct *obj1, *obj2;
+
+static int __init kmem_cache_example_init(void)
+{
+    pr_info("kmem_cache_example: Initializing module\n");
+
+    my_cachep =
+        kmem_cache_create("my_custom_cache", sizeof(struct my_custom_struct), 0,
+                          SLAB_HWCACHE_ALIGN, NULL);
+
+    if (!my_cachep) {
+        pr_err("kmem_cache_example: Failed to create cache\n");
+        return -ENOMEM;
+    }
+
+    obj1 = kmem_cache_alloc(my_cachep, GFP_KERNEL);
+    obj2 = kmem_cache_alloc(my_cachep, GFP_KERNEL);
+
+    if (!obj1 || !obj2) {
+        pr_err("kmem_cache_example: Failed to allocate objects\n");
+        if (obj1)
+            kmem_cache_free(my_cachep, obj1);
+        if (obj2)
+            kmem_cache_free(my_cachep, obj2);
+        kmem_cache_destroy(my_cachep);
+        return -ENOMEM;
+    }
+
+    obj1->id = 1;
+    obj2->id = 2;
+    pr_info("kmem_cache_example: Allocated obj1 at %p (id: %d)\n", obj1,
+            obj1->id);
+    pr_info("kmem_cache_example: Allocated obj2 at %p (id: %d)\n", obj2,
+            obj2->id);
+
+    return 0;
+}
+
+static void __exit kmem_cache_example_exit(void)
+{
+    if (obj1)
+        kmem_cache_free(my_cachep, obj1);
+    if (obj2)
+        kmem_cache_free(my_cachep, obj2);
+
+    if (my_cachep)
+        kmem_cache_destroy(my_cachep);
+
+    pr_info("kmem_cache_example: Cleaned up and exited\n");
+}
+
+module_init(kmem_cache_example_init);
+module_exit(kmem_cache_example_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Kuan-Wei Chiu <visitorckw@gmail.com>");
+MODULE_DESCRIPTION("A simple example of kmem_cache");
+```
+
+Ownership is just as important as allocation. In Linux 5.10 and later, many drivers benefit from managed-resource helpers such as `devm_kzalloc()` and friends when they are written as proper device-model drivers with a `struct device`. Managed allocation ties resource cleanup to device detach and simplifies error paths considerably. For standalone modules or global objects, explicit unwind paths are still required, and they should be structured so that every successful acquisition has exactly one matching release.
+
+Reference counting deserves dedicated attention. Do not use `atomic_t` as an ad hoc reference counter in new code. Use `refcount_t` or `kref` so overflow and misuse are easier to detect. When an object can outlive the operation that found it, the lifetime rules need to be stated clearly in code, not left as an implicit convention.

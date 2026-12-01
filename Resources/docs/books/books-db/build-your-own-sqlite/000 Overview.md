@@ -7,12 +7,12 @@ Along the way, you'll learn about the SQLite file format, SQL syntax and more.
 
 ## Stages
 
-1. Print page size  (very_easy)
-2. Print number of tables  (hard)
-3. Print table names  (hard)
-4. Count rows in a table  (medium)
-5. Read data from a single column  (hard)
-6. Read data from multiple columns  (hard)
-7. Filter data with a WHERE clause  (hard)
-8. Retrieve data using a full-table scan  (hard)
-9. Retrieve data using an index  (hard)
+1. [Print page size](001%20Print%20page%20size.md) (very easy)
+2. [Print number of tables](002%20Print%20number%20of%20tables.md) (hard)
+3. [Print table names](003%20Print%20table%20names.md) (hard)
+4. [Count rows in a table](004%20Count%20rows%20in%20a%20table.md) (medium)
+5. [Read data from a single column](005%20Read%20data%20from%20a%20single%20column.md) (hard)
+6. [Read data from multiple columns](006%20Read%20data%20from%20multiple%20columns.md) (hard)
+7. [Filter data with a WHERE clause](007%20Filter%20data%20with%20a%20WHERE%20clause.md) (hard)
+8. [Retrieve data using a full-table scan](008%20Retrieve%20data%20using%20a%20full-table%20scan.md) (hard)
+9. [Retrieve data using an index](009%20Retrieve%20data%20using%20an%20index.md) (hard)

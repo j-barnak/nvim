@@ -7,7 +7,7 @@ Rust code through a web interface.
 
 In [`mdbook`][mdbook], you can make code examples playable and editable.
 
-```rust,editable
+```rust
 fn main() {
     println!("Hello World!");
 }

@@ -6,7 +6,7 @@ code. Documentation comments are written in
 Rust takes care about correctness, so these code blocks are compiled and used
 as documentation tests.
 
-```rust,ignore
+```rust
 /// First line is a short summary describing function.
 ///
 /// The next lines present detailed documentation. Code blocks start with
@@ -53,7 +53,7 @@ pub fn div(a: i32, b: i32) -> i32 {
 Code blocks in documentation are automatically tested
 when running the regular `cargo test` command:
 
-```shell
+```bash
 $ cargo test
 running 0 tests
 
@@ -79,7 +79,7 @@ returns `unit`. The ability to hide some source lines from documentation comes
 to the rescue: one may write `fn try_main() -> Result<(), ErrorType>`, hide it
 and `unwrap` it in hidden `main`. Sounds complicated? Here's an example:
 
-```rust,ignore
+```rust
 /// Using hidden `try_main` in doc tests.
 ///
 /// ```

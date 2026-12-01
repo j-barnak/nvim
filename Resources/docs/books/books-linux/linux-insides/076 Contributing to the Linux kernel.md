@@ -1,14 +1,12 @@
-Linux kernel development
-================================================================================
+# Linux kernel development
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
 As you already may know, I've started a series of [blog posts](https://0xax.github.io/categories/assembler/) about assembler programming for `x86_64` architecture in the last year. I have never written a line of low-level code before this moment, except for a couple of toy `Hello World` examples in university. It was a long time ago and, as I already said, I didn't write low-level code at all. Some time ago I became interested in such things. I understood that I can write programs, but didn't actually understand how my program is arranged.
 
 After writing some assembler code I began to understand how my program looks after compilation, **approximately**. But anyway, I didn't understand many other things. For example: what occurs when the `syscall` instruction is executed in my assembler, what occurs when the `printf` function starts to work or how can my program talk with other computers via network. [Assembler](https://en.wikipedia.org/wiki/Assembly_language#Assembler) programming language didn't give me answers to my questions and I decided to go deeper in my research. I started to learn from the source code of the Linux kernel and tried to understand the things that I'm interested in. The source code of the Linux kernel didn't give me the answers to **all** of my questions, but now my knowledge about the Linux kernel and the processes around it is much better.
 
-I'm writing this part nine and a half months after I've started to learn from the source code of the Linux kernel and published the first [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-1) of this book. Now it contains forty parts and it is not the end. I decided to write this series about the Linux kernel mostly for myself. As you know the Linux kernel is very huge piece of code and it is easy to forget what does this or that part of the Linux kernel mean and how does it implement something. But soon the [linux-insides](https://github.com/0xAX/linux-insides) repo became popular and after nine months it has `9096` stars:
+I'm writing this part nine and a half months after I've started to learn from the source code of the Linux kernel and published the first [part](002%20Booting%20-%20From%20bootloader%20to%20kernel.md) of this book. Now it contains forty parts and it is not the end. I decided to write this series about the Linux kernel mostly for myself. As you know the Linux kernel is very huge piece of code and it is easy to forget what does this or that part of the Linux kernel mean and how does it implement something. But soon the [linux-insides](https://github.com/0xAX/linux-insides) repo became popular and after nine months it has `9096` stars:
 
 ![github](media/d760e72833af853d80012fb521ea87d8af703985.png)
 
@@ -20,8 +18,7 @@ So, it seems that people are interested in the Linux kernel development process.
 
 Let's start.
 
-How to start with Linux kernel
----------------------------------------------------------------------------------
+## How to start with Linux kernel
 
 First of all, let's see how to get, build, and run the Linux kernel. You can run your custom build of the Linux kernel in two ways:
 
@@ -32,20 +29,20 @@ I'll provide descriptions for both methods. Before we start doing anything with 
 
 In the first case you just need to download new version of the Linux kernel with the [package manager](https://en.wikipedia.org/wiki/Package_manager). For example, to upgrade the version of the Linux kernel to `4.1` for [Ubuntu (Vivid Vervet)](http://releases.ubuntu.com/15.04/), you will just need to execute the following commands:
 
-```
+```console
 $ sudo add-apt-repository ppa:kernel-ppa/ppa
 $ sudo apt-get update
 ```
 
 After this execute this command:
 
-```
+```console
 $ apt-cache showpkg linux-headers
 ```
 
 and choose the version of the Linux kernel in which you are interested. In the end execute the next command and replace `${version}` with the version that you chose in the output of the previous command:
 
-```
+```console
 $ sudo apt-get install linux-headers-${version} linux-headers-${version}-generic linux-image-${version}-generic --fix-missing
 ```
 
@@ -53,19 +50,19 @@ and reboot your system. After the reboot you will see the new kernel in the [gru
 
 In the other way if you are interested in the Linux kernel development, you will need to get the source code of the Linux kernel. You can find it on the [kernel.org](https://kernel.org/) website and download an archive with the Linux kernel source code. Actually the Linux kernel development process is fully built around `git` [version control system](https://en.wikipedia.org/wiki/Version_control). So you can get it with `git` from the `kernel.org`:
 
-```
+```console
 $ git clone git://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 ```
 
 I don't know how about you, but I prefer `github`. There is a [mirror](https://github.com/torvalds/linux) of the Linux kernel mainline repository, so you can clone it with:
 
-```
+```console
 $ git clone git@github.com:torvalds/linux.git
 ```
 
 I  use my own [fork](https://github.com/0xAX/linux) for development and when I want to pull updates from the main repository I just execute the following command:
 
-```
+```console
 $ git checkout master
 $ git pull upstream master
 ```
@@ -90,13 +87,13 @@ One is of your fork (`origin`) and the second is for the main repository (`upstr
 
 Now that we have a local copy of the Linux kernel source code, we need to configure and build it. The Linux kernel can be configured in different ways. The simplest way is to just copy the configuration file of the already installed kernel that is located in the `/boot` directory:
 
-```
+```console
 $ sudo cp /boot/config-$(uname -r) ~/dev/linux/.config
 ```
 
 If your current Linux kernel was built with the support for access to the `/proc/config.gz` file, you can copy your actual kernel configuration file with this command:
 
-```
+```console
 $ cat /proc/config.gz | gunzip > ~/dev/linux/.config
 ```
 
@@ -106,7 +103,7 @@ If you are not satisfied with the standard kernel configuration that is provided
 
 The `defconfig` argument generates the default kernel configuration file for the current architecture, for example [x86_64 defconfig](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/configs/x86_64_defconfig). You can pass the `ARCH` command line argument to `make` to build `defconfig` for the given architecture:
 
-```
+```console
 $ make ARCH=arm64 defconfig
 ```
 
@@ -118,7 +115,7 @@ And even `randconfig` to generate random Linux kernel configuration file. I will
 
 OK, we now have the source code of the Linux kernel and configured it. The next step is the compilation of the Linux kernel. The simplest way to compile Linux kernel is to just execute:
 
-```
+```console
 $ make
 scripts/kconfig/conf  --silentoldconfig Kconfig
 #
@@ -144,7 +141,7 @@ Kernel: arch/x86/boot/bzImage is ready  (#73)
 
 To increase the speed of kernel compilation you can pass `-jN` command line argument to `make`, where `N` specifies the number of commands to run simultaneously:
 
-```
+```console
 $ make -j8
 ```
 
@@ -155,15 +152,14 @@ If you want to build Linux kernel for an architecture that differs from your cur
 
 For example if we want to compile the Linux kernel for the [arm64](https://en.wikipedia.org/wiki/ARM_architecture#AArch64_features) with default kernel configuration file, we need to execute following command:
 
-```
+```console
 $ make -j4 ARCH=arm64 CROSS_COMPILER=aarch64-linux-gnu- defconfig
 $ make -j4 ARCH=arm64 CROSS_COMPILER=aarch64-linux-gnu-
 ```
 
 As result of compilation we can see the compressed kernel - `arch/x86/boot/bzImage`. Now that we have compiled the kernel, we can either install it on our computer or just run it in an emulator.
 
-Installing Linux kernel
---------------------------------------------------------------------------------
+## Installing Linux kernel
 
 As I already wrote we will consider two ways to launch new kernel: in the first case we can install and run the new version of the Linux kernel on the real hardware and the second is launch the Linux kernel on a virtual machine. In the previous paragraph we saw how to build the Linux kernel from source code and as a result we have got compressed image:
 
@@ -176,20 +172,20 @@ Kernel: arch/x86/boot/bzImage is ready  (#73)
 
 After we have got the [bzImage](https://en.wikipedia.org/wiki/Vmlinux#bzImage) we need to install `headers`, `modules` of the new Linux kernel with the:
 
-```
+```console
 $ sudo make headers_install
 $ sudo make modules_install
 ```
 
 and directly the kernel itself:
 
-```
+```console
 $ sudo make install
 ```
 
 From this moment we have installed new version of the Linux kernel and now we must tell the `bootloader` about it. Of course we can add it manually by the editing of the `/boot/grub2/grub.cfg` configuration file, but I prefer to use a script for this purpose. I'm using two different Linux distros: Fedora and Ubuntu. There are two different ways to update the [grub](https://en.wikipedia.org/wiki/GNU_GRUB) configuration file. I'm using following script for this purpose:
 
-```shell
+```bash
 #!/bin/bash
 
 source "term-colors"
@@ -213,7 +209,7 @@ The second case is to launch new Linux kernel in the virtual machine. I prefer [
 
 First of all we need to download [busybox](https://en.wikipedia.org/wiki/BusyBox) and run `menuconfig` for its configuration:
 
-```shell
+```bash
 $ mkdir initrd
 $ cd initrd
 $ curl http://busybox.net/downloads/busybox-1.23.2.tar.bz2 | tar xjf -
@@ -235,14 +231,14 @@ Busybox Settings
 
 After this we exit from the `busybox` configuration menu and execute following commands for building and installation of it:
 
-```
+```console
 $ make -j4
 $ sudo make install
 ```
 
 Now that `busybox` is installed, we can begin building our `initrd`. To do this, we go to the previous `initrd` directory and:
 
-```
+```console
 $ cd ..
 $ mkdir -p initramfs
 $ cd initramfs
@@ -252,7 +248,7 @@ $ cp -av ../busybox-1.23.2/_install/* .
 
 copy `busybox` fields to the `bin`, `sbin` and other directories. Now we need to create executable `init` file that will be executed as a first process in the system. My `init` file just mounts [procfs](https://en.wikipedia.org/wiki/Procfs) and [sysfs](https://en.wikipedia.org/wiki/Sysfs) filesystems and executed shell:
 
-```shell
+```bash
 #!/bin/sh
 
 mount -t proc none /proc
@@ -263,13 +259,13 @@ exec /bin/sh
 
 Now we can create an archive that will be our `initrd`:
 
-```
+```console
 $ find . -print0 | cpio --null -ov --format=newc | gzip -9 > ~/dev/initrd_x86_64.gz
 ```
 
 We can now run our kernel in the virtual machine. As I already wrote I prefer [qemu](https://en.wikipedia.org/wiki/QEMU) for this. We can run our kernel with the following command:
 
-```
+```console
 $ qemu-system-x86_64 -snapshot -m 8G -serial stdio -kernel ~/dev/linux/arch/x86_64/boot/bzImage -initrd ~/dev/initrd_x86_64.gz -append "root=/dev/sda1 ignore_loglevel"
 ```
 
@@ -279,14 +275,13 @@ From now we can run the Linux kernel in the virtual machine and this means that 
 
 Consider using [ivandaviov/minimal](https://github.com/ivandavidov/minimal) or [Buildroot](https://buildroot.org/) to automate the process of generating initrd.
 
-Getting started with the Linux Kernel Development
----------------------------------------------------------------------------------
+## Getting started with the Linux Kernel Development
 
 The main point of this paragraph is to answer two questions: what to do and what not to do before sending your first patch to the Linux kernel. Please, do not confuse this `to do` with `todo`. I have no answer what you can fix in the Linux kernel. I just want to tell you my workflow during experimenting with the Linux kernel source code.
 
 First of all I pull the latest updates from Linus's repo with the following commands:
 
-```
+```console
 $ git checkout master
 $ git pull upstream master
 ```
@@ -295,7 +290,7 @@ As soon as your local copy of the Linux kernel source code is in sync with the [
 
 If we look in the driver for the [Digi International EPCA PCI](https://github.com/torvalds/linux/tree/master/drivers/staging/dgap) based devices, we will see the `dgap_sindex` function on line 295:
 
-```C
+```c
 static char *dgap_sindex(char *string, char *group)
 {
 	char *ptr;
@@ -318,7 +313,7 @@ This function looks for a match of any character in the group and returns that p
 
 First of all let's create new `git` branch based on the current master that synced with the Linux kernel mainline repo:
 
-```
+```console
 $ git checkout -b "dgap-remove-dgap_sindex"
 ```
 
@@ -334,7 +329,7 @@ Device Drivers
 
 Now is time to make commit. I'm using following combination for this:
 
-```
+```console
 $ git add .
 $ git commit -s -v
 ```
@@ -358,20 +353,20 @@ And the `Sign-off-by` line in the end of the commit message. Note that each line
 
 After we have committed changes time to generate patch. We can do it with the `format-patch` command:
 
-```
+```console
 $ git format-patch master
 0001-staging-dgap-Use-strpbrk-instead-of-dgap_sindex.patch
 ```
 
 We've passed name of the branch (`master` in this case) to the `format-patch` command that will generate a patch with the last changes that are in the `dgap-remove-dgap_sindex` branch and not are in the `master` branch. As you can note, the `format-patch` command generates file that contains last changes and has name that is based on the commit short description. If you want to generate a patch with the custom name, you can use `--stdout` option:
 
-```
+```console
 $ git format-patch master --stdout > dgap-patch-1.patch
 ```
 
 The last step after we have generated our patch is to send it to the Linux kernel mailing list. Of course, you can use any email client, `git` provides a special command for this: `git send-email`. Before you send your patch, you need to know where to send it. Yes, you can just send it to the Linux kernel mailing list address which is `linux-kernel@vger.kernel.org`, but it is very likely that the patch will be ignored, because of the large flow of messages. The better choice would be to send the patch to the maintainers of the subsystem where you have made changes. To find the names of these maintainers use the `get_maintainer.pl` script. All you need to do is pass the file or directory where you wrote code.
 
-```
+```console
 $ ./scripts/get_maintainer.pl -f drivers/staging/dgap/dgap.c
 Lidza Louina <lidza.louina@gmail.com> (maintainer:DIGI EPCA PCI PRODUCTS)
 Mark Hounschell <markh@compro.net> (maintainer:DIGI EPCA PCI PRODUCTS)
@@ -384,7 +379,7 @@ linux-kernel@vger.kernel.org (open list)
 
 You will see the set of the names and related emails. Now we can send our patch with:
 
-```
+```console
 $ git send-email --to "Lidza Louina <lidza.louina@gmail.com>" \
   --cc "Mark Hounschell <markh@compro.net>"                   \
   --cc "Daeseok Youn <daeseok.youn@gmail.com>"                \
@@ -398,8 +393,7 @@ That's all. The patch is sent and now you only have to wait for feedback from th
 
 That's all.
 
-Some advice
---------------------------------------------------------------------------------
+## Some advice
 
 In the end of this part I want to give you some advice that will describe what to do and what not to do during development of the Linux kernel:
 
@@ -409,7 +403,7 @@ In the end of this part I want to give you some advice that will describe what t
 
 * The Linux kernel has a coding style [guide](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/CodingStyle) and you need to comply with it. There is great script which can help to check your changes. This script is - [scripts/checkpatch.pl](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/scripts/checkpatch.pl). Just pass source code file with changes to it and you will see:
 
-```
+```console
 $ ./scripts/checkpatch.pl -f drivers/staging/dgap/dgap.c
 WARNING: Block comments use * on subsequent lines
 #94: FILE: drivers/staging/dgap/dgap.c:94:
@@ -456,16 +450,14 @@ Also it must contain a changelog that describes all changes from previous patch 
 
 Happy Hacking!
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 I hope this will help others join the Linux kernel community!
 If you have any questions or suggestions, write me at [email](mailto:kuleshovmail@gmail.com) or ping [me](https://twitter.com/0xAX) on twitter.
 
 Please note that English is not my first language, and I am really sorry for any inconvenience. If you find any mistakes please let me know via email or send a PR.
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [blog posts about assembly programming for x86_64](https://0xax.github.io/categories/assembler/)
 * [Assembler](https://en.wikipedia.org/wiki/Assembly_language#Assembler)

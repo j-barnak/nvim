@@ -1,21 +1,18 @@
-Notification Chains in Linux Kernel
-================================================================================
+# Notification Chains in Linux Kernel
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
 The Linux kernel is huge piece of [C](https://en.wikipedia.org/wiki/C_%28programming_language%29) code which consists from many different subsystems. Each subsystem has its own purpose which is independent of other subsystems. But often one subsystem wants to know something from other subsystem(s). There is special mechanism in the Linux kernel which allows to solve this problem partly. The name of this mechanism is - `notification chains` and its main purpose to provide a way for different subsystems to subscribe on asynchronous events from other subsystems. Note that this mechanism is only for communication inside kernel, but there are other mechanisms for communication between kernel and userspace.
 
 Before we consider `notification chains` [API](https://en.wikipedia.org/wiki/Application_programming_interface) and implementation of this API, let's look at `Notification chains` mechanism from theoretical side as we did it in other parts of this book. Everything which is related to `notification chains` mechanism is located in the [include/linux/notifier.h](https://github.com/torvalds/linux/blob/master/include/linux/notifier.h) header file and [kernel/notifier.c](https://github.com/torvalds/linux/blob/master/kernel/notifier.c) source code file. So let's open them and start to dive.
 
-Notification Chains related data structures
---------------------------------------------------------------------------------
+## Notification Chains related data structures
 
 Let's start to consider `notification chains` mechanism from related data structures. As I wrote above, main data structures should be located in the [include/linux/notifier.h](https://github.com/torvalds/linux/blob/master/include/linux/notifier.h) header file, so the Linux kernel provides generic API which does not depend on certain architecture. In general, the `notification chains` mechanism represents a list (that's why it's named `chains`) of [callback](https://en.wikipedia.org/wiki/Callback_%28computer_programming%29) functions which are will be executed when an event will be occurred.
 
 All of these callback functions are represented as `notifier_fn_t` type in the Linux kernel:
 
-```C
+```c
 typedef	int (*notifier_fn_t)(struct notifier_block *nb, unsigned long action, void *data);
 ```
 
@@ -34,7 +31,7 @@ Additionally we may see that `notifier_fn_t` returns an integer value. This inte
 
 All of these results defined as macros in the [include/linux/notifier.h](https://github.com/torvalds/linux/blob/master/include/linux/notifier.h) header file:
 
-```C
+```c
 #define NOTIFY_DONE		0x0000
 #define NOTIFY_OK		0x0001
 #define NOTIFY_BAD		(NOTIFY_STOP_MASK|0x0002)
@@ -43,7 +40,7 @@ All of these results defined as macros in the [include/linux/notifier.h](https:/
 
 Where `NOTIFY_STOP_MASK` represented by the:
 
-```C
+```c
 #define NOTIFY_STOP_MASK	0x8000
 ```
 
@@ -53,7 +50,7 @@ Each part of the Linux kernel which wants to be notified on a certain event will
 
 The main building block of the `notification chains` mechanism is the `notifier_block` structure:
 
-```C
+```c
 struct notifier_block {
 	notifier_fn_t notifier_call;
 	struct notifier_block __rcu *next;
@@ -76,11 +73,11 @@ In the first case for the `blocking notifier chains`, callbacks will be called/e
 
 The second `SRCU notifier chains` represent alternative form of `blocking notifier chains`. In the first case, blocking notifier chains uses `rw_semaphore` synchronization primitive to protect chain links. `SRCU` notifier chains run in process context too, but uses special form of [RCU](https://en.wikipedia.org/wiki/Read-copy-update) mechanism which is permissible to block in an read-side critical section.
 
-In the third case for the `atomic notifier chains` runs in interrupt or atomic context and protected by [spinlock](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-1) synchronization primitive. The last `raw notifier chains` provides special type of notifier chains without any locking restrictions on callbacks. This means that protection rests on the shoulders of caller side. It is very useful when we want to protect our chain with very specific locking mechanism.
+In the third case for the `atomic notifier chains` runs in interrupt or atomic context and protected by [spinlock](046%20Synchronization%20primitives%20-%20Introduction%20to%20spinlocks.md) synchronization primitive. The last `raw notifier chains` provides special type of notifier chains without any locking restrictions on callbacks. This means that protection rests on the shoulders of caller side. It is very useful when we want to protect our chain with very specific locking mechanism.
 
 If we will look at the implementation of the `notifier_block` structure, we will see that it contains pointer to the `next` element from a notification chain list, but we have no head. Actually a head of such list is in separate structure depends on type of a notification chain. For example for the `blocking notifier chains`:
 
-```C
+```c
 struct blocking_notifier_head {
 	struct rw_semaphore rwsem;
 	struct notifier_block __rcu *head;
@@ -89,7 +86,7 @@ struct blocking_notifier_head {
 
 or for `atomic notification chains`:
 
-```C
+```c
 struct atomic_notifier_head {
 	spinlock_t lock;
 	struct notifier_block __rcu *head;
@@ -98,31 +95,30 @@ struct atomic_notifier_head {
 
 Now as we know a little about `notification chains` mechanism let's consider implementation of its API.
 
-Notification Chains
---------------------------------------------------------------------------------
+## Notification Chains
 
 Usually there are two sides in a publish/subscriber mechanisms. One side who wants to get notifications and other side(s) who generates these notifications. We will consider notification chains mechanism from both sides. We will consider `blocking notification chains` in this part, because of other types of notification chains are similar to it and differ mostly in protection mechanisms.
 
 Before a notification producer is able to produce notification, first of all it should initialize head of a notification chain. For example let's consider notification chains related to kernel [loadable modules](https://en.wikipedia.org/wiki/Loadable_kernel_module). If we will look in the [kernel/module.c](https://github.com/torvalds/linux/blob/master/kernel/module.c) source code file, we will see following definition:
 
-```C
+```c
 static BLOCKING_NOTIFIER_HEAD(module_notify_list);
 ```
 
 which defines head for loadable modules blocking notifier chain. The `BLOCKING_NOTIFIER_HEAD` macro is defined in the [include/linux/notifier.h](https://github.com/torvalds/linux/blob/master/include/linux/notifier.h) header file and expands to the following code:
 
-```C
+```c
 #define BLOCKING_INIT_NOTIFIER_HEAD(name) do {	\
 		init_rwsem(&(name)->rwsem);	                            \
 		(name)->head = NULL;		                            \
 	} while (0)
 ```
 
-So we may see that it takes name of a name of a head of a blocking notifier chain and initializes read/write [semaphore](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3) and set head to `NULL`. Besides the `BLOCKING_INIT_NOTIFIER_HEAD` macro, the Linux kernel additionally provides `ATOMIC_INIT_NOTIFIER_HEAD`, `RAW_INIT_NOTIFIER_HEAD` macros and `srcu_init_notifier` function for initialization atomic and other types of notification chains.
+So we may see that it takes name of a name of a head of a blocking notifier chain and initializes read/write [semaphore](048%20Synchronization%20primitives%20-%20Semaphores.md) and set head to `NULL`. Besides the `BLOCKING_INIT_NOTIFIER_HEAD` macro, the Linux kernel additionally provides `ATOMIC_INIT_NOTIFIER_HEAD`, `RAW_INIT_NOTIFIER_HEAD` macros and `srcu_init_notifier` function for initialization atomic and other types of notification chains.
 
 After initialization of a head of a notification chain, a subsystem which wants to receive notification from the given notification chain should register with certain function which depends on the type of notification. If you will look in the [include/linux/notifier.h](https://github.com/torvalds/linux/blob/master/include/linux/notifier.h) header file, you will see following four function for this:
 
-```C
+```c
 extern int atomic_notifier_chain_register(struct atomic_notifier_head *nh,
 		struct notifier_block *nb);
 
@@ -143,7 +139,7 @@ As I already wrote above, we will cover only blocking notification chains in the
 
 Now let's look at the implementation of the `blocking_notifier_chain_register` function:
 
-```C
+```c
 int raw_notifier_chain_register(struct raw_notifier_head *nh,
 		struct notifier_block *n)
 {
@@ -153,7 +149,7 @@ int raw_notifier_chain_register(struct raw_notifier_head *nh,
 
 As we may see it just returns result of the `notifier_chain_register` function from the same source code file and as we may understand this function does all job for us. Definition of the `notifier_chain_register` function looks:
 
-```C
+```c
 int blocking_notifier_chain_register(struct blocking_notifier_head *nh,
 		struct notifier_block *n)
 {
@@ -171,7 +167,7 @@ int blocking_notifier_chain_register(struct blocking_notifier_head *nh,
 
 As we may see implementation of the `blocking_notifier_chain_register` is pretty simple. First of all there is check which check current system state and if a system in rebooting state we just call the `notifier_chain_register`. In other way we do the same call of the `notifier_chain_register` but as you may see this call is protected with read/write semaphores. Now let's look at the implementation of the `notifier_chain_register` function:
 
-```C
+```c
 static int notifier_chain_register(struct notifier_block **nl,
 		struct notifier_block *n)
 {
@@ -188,7 +184,7 @@ static int notifier_chain_register(struct notifier_block **nl,
 
 This function just inserts new `notifier_block` (given by a subsystem which wants to get notifications) to the notification chain list. Besides subscribing on an event, subscriber may unsubscribe from a certain events with the set of `unsubscribe` functions:
 
-```C
+```c
 extern int atomic_notifier_chain_unregister(struct atomic_notifier_head *nh,
 		struct notifier_block *nb);
 
@@ -204,7 +200,7 @@ extern int srcu_notifier_chain_unregister(struct srcu_notifier_head *nh,
 
 When a producer of notifications wants to notify subscribers about an event, the `*.notifier_call_chain` function will be called. As you already may guess each type of notification chains provides own function to produce notification:
 
-```C
+```c
 extern int atomic_notifier_call_chain(struct atomic_notifier_head *nh,
 		unsigned long val, void *v);
 
@@ -220,7 +216,7 @@ extern int srcu_notifier_call_chain(struct srcu_notifier_head *nh,
 
 Let's consider implementation of the `blocking_notifier_call_chain` function. This function is defined in the [kernel/notifier.c](https://github.com/torvalds/linux/blob/master/kernel/notifier.c) source code file:
 
-```C
+```c
 int blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 		unsigned long val, void *v)
 {
@@ -236,7 +232,7 @@ and as we may see it just returns result of the `__blocking_notifier_call_chain`
 
 But the `__blocking_notifier_call_chain` function takes five parameters:
 
-```C
+```c
 int __blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 				   unsigned long val, void *v,
 				   int nr_to_call, int *nr_calls)
@@ -249,7 +245,7 @@ int __blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 
 Where `nr_to_call` and `nr_calls` are number of notifier functions to be called and number of sent notifications. As you may guess the main goal of the `__blocking_notifier_call_chain` function and other functions for other notification types is to call callback function when an event occurs. Implementation of the `__blocking_notifier_call_chain` is pretty simple, it just calls the `notifier_call_chain` function from the same source code file protected with read/write semaphore:
 
-```C
+```c
 int __blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 				   unsigned long val, void *v,
 				   int nr_to_call, int *nr_calls)
@@ -268,7 +264,7 @@ int __blocking_notifier_call_chain(struct blocking_notifier_head *nh,
 
 and returns its result. In this case all job is done by the `notifier_call_chain` function. Main purpose of this function is to inform registered notifiers about an asynchronous event:
 
-```C
+```c
 static int notifier_call_chain(struct notifier_block **nl,
 			       unsigned long val, void *v,
 			       int nr_to_call, int *nr_calls)
@@ -288,7 +284,7 @@ That's all. In general all looks pretty simple.
 
 Now let's consider on a simple example related to [loadable modules](https://en.wikipedia.org/wiki/Loadable_kernel_module). If we will look in the [kernel/module.c](https://github.com/torvalds/linux/blob/master/kernel/module.c). As we already saw in this part, there is:
 
-```C
+```c
 static BLOCKING_NOTIFIER_HEAD(module_notify_list);
 ```
 
@@ -300,7 +296,7 @@ definition of the `module_notify_list` in the [kernel/module.c](https://github.c
 
 in which maybe interested some subsystems of the Linux kernel. For example tracing of kernel modules states. Instead of direct call of the `atomic_notifier_chain_register`, `blocking_notifier_chain_register` and etc., most notification chains come with a set of wrappers used to register to them. Registration on these modules events is going with the help of such wrapper:
 
-```C
+```c
 int register_module_notifier(struct notifier_block *nb)
 {
 	return blocking_notifier_chain_register(&module_notify_list, nb);
@@ -309,7 +305,7 @@ int register_module_notifier(struct notifier_block *nb)
 
 If we will look in the [kernel/tracepoint.c](https://github.com/torvalds/linux/blob/master/kernel/tracepoint.c) source code file, we will see such registration during initialization of [tracepoints](https://www.kernel.org/doc/Documentation/trace/tracepoints.txt):
 
-```C
+```c
 static __init int init_tracepoints(void)
 {
 	int ret;
@@ -324,16 +320,16 @@ static __init int init_tracepoints(void)
 
 Where `tracepoint_module_nb` provides callback function:
 
-```C
+```c
 static struct notifier_block tracepoint_module_nb = {
 	.notifier_call = tracepoint_module_notify,
 	.priority = 0,
 };
 ```
 
-When one of the `MODULE_STATE_LIVE`, `MODULE_STATE_COMING` or `MODULE_STATE_GOING` events occurred. For example the `MODULE_STATE_LIVE` the `MODULE_STATE_COMING` notifications will be sent during execution of the [init_module](http://man7.org/linux/man-pages/man2/init_module.2.html) [system call](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-1). Or for example `MODULE_STATE_GOING` will be sent during execution of the [delete_module](http://man7.org/linux/man-pages/man2/delete_module.2.html) `system call`:
+When one of the `MODULE_STATE_LIVE`, `MODULE_STATE_COMING` or `MODULE_STATE_GOING` events occurred. For example the `MODULE_STATE_LIVE` the `MODULE_STATE_COMING` notifications will be sent during execution of the [init_module](https://man.archlinux.org/man/init_module.2) [system call](031%20System%20calls%20-%20Introduction%20to%20system%20calls.md). Or for example `MODULE_STATE_GOING` will be sent during execution of the [delete_module](https://man.archlinux.org/man/delete_module.2) `system call`:
 
-```C
+```c
 SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 		unsigned int, flags)
 {
@@ -352,18 +348,17 @@ Thus when one of these system call will be called from userspace, the Linux kern
 
 That's all.
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [C programming language](https://en.wikipedia.org/wiki/C_%28programming_language%29)
 * [API](https://en.wikipedia.org/wiki/Application_programming_interface)
 * [callback](https://en.wikipedia.org/wiki/Callback_%28computer_programming%29)
 * [RCU](https://en.wikipedia.org/wiki/Read-copy-update)
-* [spinlock](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-1)
+* [spinlock](046%20Synchronization%20primitives%20-%20Introduction%20to%20spinlocks.md)
 * [loadable modules](https://en.wikipedia.org/wiki/Loadable_kernel_module)
-* [semaphore](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-3)
+* [semaphore](048%20Synchronization%20primitives%20-%20Semaphores.md)
 * [tracepoints](https://www.kernel.org/doc/Documentation/trace/tracepoints.txt)
-* [system call](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-1)
-* [init_module system call](http://man7.org/linux/man-pages/man2/init_module.2.html)
-* [delete_module](http://man7.org/linux/man-pages/man2/delete_module.2.html)
-* [previous part](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-3)
+* [system call](031%20System%20calls%20-%20Introduction%20to%20system%20calls.md)
+* [init_module system call](https://man.archlinux.org/man/init_module.2)
+* [delete_module](https://man.archlinux.org/man/delete_module.2)
+* [previous part](061%20Kernel%20mechanisms%20-%20The%20initcall%20mechanism.md)

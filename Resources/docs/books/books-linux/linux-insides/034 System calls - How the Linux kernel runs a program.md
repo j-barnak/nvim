@@ -1,10 +1,8 @@
-System calls in the Linux kernel. Part 4.
-================================================================================
+# System calls in the Linux kernel. Part 4.
 
-How does the Linux kernel run a program
---------------------------------------------------------------------------------
+## How does the Linux kernel run a program
 
-This is the fourth part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/syscall) that describes [system calls](https://en.wikipedia.org/wiki/System_call) in the Linux kernel and as I wrote in the conclusion of the [previous](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-3) - this part will be last in this chapter. In the previous part we stopped at the two new concepts:
+This is the fourth part of the [chapter](030%20System%20calls%20-%20Overview.md) that describes [system calls](https://en.wikipedia.org/wiki/System_call) in the Linux kernel and as I wrote in the conclusion of the [previous](033%20System%20calls%20-%20vsyscall%20and%20vDSO.md) - this part will be last in this chapter. In the previous part we stopped at the two new concepts:
 
 * `vsyscall`;
 * `vDSO`;
@@ -13,8 +11,7 @@ that are related and very similar on system call concept.
 
 This part will be last part in this chapter and as you can understand from the part's title - we will see what does occur in the Linux kernel when we run our programs. So, let's start.
 
-how do we launch our programs?
---------------------------------------------------------------------------------
+## how do we launch our programs?
 
 There are many different ways to launch an application from a user perspective. For example we can run a program from the [shell](https://en.wikipedia.org/wiki/Unix_shell) or double-click on the application icon. It does not matter. The Linux kernel handles application launch regardless how we do launch this application.
 
@@ -45,7 +42,7 @@ execute_command
 
 makes different checks like do we need to start `subshell`, was it builtin `bash` function or not etc. As I already wrote above, we will not consider all details about things that are not related to the Linux kernel. In the end of this process, the `shell_execve` function calls the `execve` system call:
 
-```C
+```c
 execve (command, args, env);
 ```
 
@@ -57,7 +54,7 @@ int execve(const char *filename, char *const argv [], char *const envp[]);
 
 and executes a program by the given filename, with the given arguments and [environment variables](https://en.wikipedia.org/wiki/Environment_variable). This system call is the first in our case and only, for example:
 
-```
+```console
 $ strace ls
 execve("/bin/ls", ["ls"], [/* 62 vars */]) = 0
 
@@ -70,12 +67,11 @@ execve("/bin/uname", ["uname"], [/* 62 vars */]) = 0
 
 So, a user application (`bash` in our case) calls the system call and as we already know the next step is Linux kernel.
 
-execve system call
---------------------------------------------------------------------------------
+## execve system call
 
-We saw preparation before a system call called by a user application and after a system call handler finished its work in the second [part](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-2) of this chapter. We stopped at the call of the `execve` system call in the previous paragraph. This system call defined in the [fs/exec.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/fs/exec.c) source code file and as we already know it takes three arguments:
+We saw preparation before a system call called by a user application and after a system call handler finished its work in the second [part](032%20System%20calls%20-%20How%20the%20Linux%20kernel%20handles%20a%20system%20call.md) of this chapter. We stopped at the call of the `execve` system call in the previous paragraph. This system call defined in the [fs/exec.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/fs/exec.c) source code file and as we already know it takes three arguments:
 
-```
+```c
 SYSCALL_DEFINE3(execve,
 		const char __user *, filename,
 		const char __user *const __user *, argv,
@@ -92,7 +88,7 @@ Implementation of the `execve` is pretty simple here, as we can see it just retu
 
 We can see its implementation:
 
-```C
+```c
 struct user_arg_ptr argv = { .ptr.native = __argv };
 struct user_arg_ptr envp = { .ptr.native = __envp };
 return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);
@@ -102,7 +98,7 @@ The `do_execveat_common` function does main work - it executes a new program. Th
 
 First of all the `do_execveat_common` function checks the `filename` pointer and returns if it is `NULL`. After this we check flags of the current process that limit of running processes is not exceeded:
 
-```C
+```c
 if (IS_ERR(filename))
 	return PTR_ERR(filename);
 
@@ -117,7 +113,7 @@ current->flags &= ~PF_NPROC_EXCEEDED;
 
 If these two checks were successful we unset `PF_NPROC_EXCEEDED` flag in the flags of the current process to prevent fail of the `execve`. You can see that in the next step we call the `unshare_files` function that defined in the [kernel/fork.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/fork.c) and unshares the files of the current task and check the result of this function:
 
-```C
+```c
 retval = unshare_files(&displaced);
 if (retval)
 	goto out_ret;
@@ -127,7 +123,7 @@ We need to call this function to eliminate potential leak of the execve'd binary
 
 First of all we allocate memory for this structure with the `kzalloc` function and check the result of the allocation:
 
-```C
+```c
 bprm = kzalloc(sizeof(*bprm), GFP_KERNEL);
 if (!bprm)
 	goto out_files;
@@ -135,7 +131,7 @@ if (!bprm)
 
 After this we start to prepare the `binprm` credentials with the call of the `prepare_bprm_creds` function:
 
-```C
+```c
 retval = prepare_bprm_creds(bprm);
 	if (retval)
 		goto out_free;
@@ -148,7 +144,7 @@ Initialization of the `binprm` credentials in other words is initialization of t
 
 After all of these operations we call the `do_open_execat` function that checks the flags that we passed to the `do_execveat_common` function (remember that we have `0` in the `flags`) and searches and opens executable file on disk, checks that our we will load a binary file from `noexec` mount points (we need to avoid execute a binary from filesystems that do not contain executable binaries like [proc](https://en.wikipedia.org/wiki/Procfs) or [sysfs](https://en.wikipedia.org/wiki/Sysfs)), initializes `file` structure and returns pointer on this structure. Next we can see the call the `sched_exec` after this:
 
-```C
+```c
 file = do_open_execat(fd, filename, flags);
 retval = PTR_ERR(file);
 if (IS_ERR(file))
@@ -163,7 +159,7 @@ After this we need to check [file descriptor](https://en.wikipedia.org/wiki/File
 
 If one of these checks is successful we set the binary parameter filename:
 
-```C
+```c
 bprm->file = file;
 
 if (fd == AT_FDCWD || filename->name[0] == '/') {
@@ -173,7 +169,7 @@ if (fd == AT_FDCWD || filename->name[0] == '/') {
 
 Otherwise if the filename is empty we set the binary parameter filename to the `/dev/fd/%d` or `/dev/fd/%d/%s` depends on the filename of the given executable binary which means that we will execute the file to which the file descriptor refers:
 
-```C
+```c
 } else {
 	if (filename->name[0] == '\0')
 		pathbuf = kasprintf(GFP_TEMPORARY, "/dev/fd/%d", fd);
@@ -193,7 +189,7 @@ bprm->interp = bprm->filename;
 
 Note that we set not only the `bprm->filename` but also `bprm->interp` that will contain name of the program interpreter. For now we just write the same name there, but later it will be updated with the real name of the program interpreter depends on binary format of a program. You can read above that we already prepared `cred` for the `linux_binprm`. The next step is initialization of other fields of the `linux_binprm`.  First of all we call the `bprm_mm_init` function and pass the `bprm` to it:
 
-```C
+```c
 retval = bprm_mm_init(bprm);
 if (retval)
 	goto out_unmark;
@@ -203,7 +199,7 @@ The `bprm_mm_init` defined in the same source code file and as we can understand
 
 After this we calculate the count of the command line arguments which were passed to our executable binary, the count of the environment variables and set it to the `bprm->argc` and `bprm->envc` respectively:
 
-```C
+```c
 bprm->argc = count(argv, MAX_ARG_STRINGS);
 if ((retval = bprm->argc) < 0)
 	goto out;
@@ -215,13 +211,13 @@ if ((retval = bprm->envc) < 0)
 
 As you can see we do this operations with the help of the `count` function that defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/fs/exec.c) source code file and calculates the count of strings in the `argv` array. The `MAX_ARG_STRINGS` macro defined in the [include/uapi/linux/binfmts.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/uapi/linux/binfmts.h) header file and as we can understand from the macro's name, it represents maximum number of strings that were passed to the `execve` system call. The value of the `MAX_ARG_STRINGS`:
 
-```C
+```c
 #define MAX_ARG_STRINGS 0x7FFFFFFF
 ```
 
 After we calculated the number of the command line arguments and environment variables, we call the `prepare_binprm` function. We already call the function with the similar name before this moment. This function is called `prepare_binprm_cred` and we remember that this function initializes `cred` structure in the `linux_bprm`. Now the `prepare_binprm` function:
 
-```C
+```c
 retval = prepare_binprm(bprm);
 if (retval < 0)
 	goto out;
@@ -229,7 +225,7 @@ if (retval < 0)
 
 fills the `linux_binprm` structure with the `uid` from [inode](https://en.wikipedia.org/wiki/Inode) and read `128` bytes from the binary executable file. We read only first `128` from the executable file because we need to check a type of our executable. We will read the rest of the executable file in the later step. After the preparation of the `linux_bprm` structure we copy the filename of the executable binary file, command line arguments and environment variables to the `linux_bprm` with the call of the `copy_strings_kernel` function:
 
-```C
+```c
 retval = copy_strings_kernel(1, &bprm->filename, bprm);
 if (retval < 0)
 	goto out;
@@ -245,7 +241,7 @@ if (retval < 0)
 
 And set the pointer to the top of new program's stack that we set in the `bprm_mm_init` function:
 
-```C
+```c
 bprm->exec = bprm->p;
 ```
 
@@ -253,7 +249,7 @@ The top of the stack will contain the program filename and we store this filenam
 
 Now we have filled `linux_bprm` structure, we call the `exec_binprm` function:
 
-```C
+```c
 retval = exec_binprm(bprm);
 if (retval < 0)
 	goto out;
@@ -261,7 +257,7 @@ if (retval < 0)
 
 First of all we store the [pid](https://en.wikipedia.org/wiki/Process_identifier) and `pid` that seen from the [namespace](https://en.wikipedia.org/wiki/Cgroups) of the current task in the `exec_binprm`:
 
-```C
+```c
 old_pid = current->pid;
 rcu_read_lock();
 old_vpid = task_pid_nr_ns(current, task_active_pid_ns(current->parent));
@@ -270,7 +266,7 @@ rcu_read_unlock();
 
 and call the:
 
-```C
+```c
 search_binary_handler(bprm);
 ```
 
@@ -286,7 +282,7 @@ function. This function goes through the list of handlers that contains differen
 
 So, the `search_binary_handler` tries to call the `load_binary` function and pass `linux_binprm` to it. If the binary handler supports the given executable file format, it starts to prepare the executable binary for execution:
 
-```C
+```c
 int search_binary_handler(struct linux_binprm *bprm)
 {
 	...
@@ -305,7 +301,7 @@ int search_binary_handler(struct linux_binprm *bprm)
 
 Where the `load_binary` for example for the [elf](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format) checks the magic number (each `elf` binary file contains magic number in the header) in the `linux_bprm` buffer (remember that we read first `128` bytes from the executable binary file): and exit if it is not `elf` binary:
 
-```C
+```c
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	...
@@ -319,7 +315,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 
 If the given executable file is in `elf` format, the `load_elf_binary` continues to execute. The `load_elf_binary` does many different things to prepare on execution executable file. For example it checks the architecture and type of the executable file:
 
-```C
+```c
 if (loc->elf_ex.e_type != ET_EXEC && loc->elf_ex.e_type != ET_DYN)
 	goto out;
 if (!elf_check_arch(&loc->elf_ex))
@@ -328,17 +324,17 @@ if (!elf_check_arch(&loc->elf_ex))
 
 and exit if there is wrong architecture and executable file non executable non shared. Tries to load the `program header table`:
 
-```C
+```c
 elf_phdata = load_elf_phdrs(&loc->elf_ex, bprm->file);
 if (!elf_phdata)
 	goto out;
 ```
 
-that describes [segments](https://en.wikipedia.org/wiki/Memory_segmentation). Read the `program interpreter` and libraries that linked with the our executable binary file from disk and load it to memory. The `program interpreter` specified in the `.interp` section of the executable file and as you can read in the part that describes [Linkers](https://0xax.gitbook.io/linux-insides/summary/toolchain/linux-toolchain-2) it is - `/lib64/ld-linux-x86-64.so.2` for the `x86_64`. It setups the stack and map `elf` binary into the correct location in memory. It maps the [bss](https://en.wikipedia.org/wiki/.bss) and the [brk](http://man7.org/linux/man-pages/man2/sbrk.2.html) sections and does many many other different things to prepare executable file to execute.
+that describes [segments](https://en.wikipedia.org/wiki/Memory_segmentation). Read the `program interpreter` and libraries that linked with the our executable binary file from disk and load it to memory. The `program interpreter` specified in the `.interp` section of the executable file and as you can read in the part that describes [Linkers](072%20Toolchain%20and%20binaries%20-%20Linkers.md) it is - `/lib64/ld-linux-x86-64.so.2` for the `x86_64`. It setups the stack and map `elf` binary into the correct location in memory. It maps the [bss](https://en.wikipedia.org/wiki/.bss) and the [brk](https://man.archlinux.org/man/sbrk.2) sections and does many many other different things to prepare executable file to execute.
 
 In the end of the execution of the `load_elf_binary` we call the `start_thread` function and pass three arguments to it:
 
-```C
+```c
 	start_thread(regs, elf_entry, bprm->p);
 	retval = 0;
 out:
@@ -355,7 +351,7 @@ These arguments are:
 
 As we can understand from the function's name, it starts new thread, but it is not so. The `start_thread` function just prepares new task's registers to be ready to run. Let's look on the implementation of this function:
 
-```C
+```c
 void
 start_thread(struct pt_regs *regs, unsigned long new_ip, unsigned long new_sp)
 {
@@ -366,7 +362,7 @@ start_thread(struct pt_regs *regs, unsigned long new_ip, unsigned long new_sp)
 
 As we can see the `start_thread` function just makes a call of the `start_thread_common` function that will do all for us:
 
-```C
+```c
 static void
 start_thread_common(struct pt_regs *regs, unsigned long new_ip,
                     unsigned long new_sp,
@@ -391,8 +387,7 @@ After we returned from the `execve` system call handler, execution of our progra
 
 That's all. From this point our program will be executed.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the fourth part of the about the system calls concept in the Linux kernel. We saw almost all related stuff to the `system call` concept in these four parts. We started from the understanding of the `system call` concept, we have learned what is it and why do users applications need in this concept. Next we saw how does the Linux handle a system call from a user application. We met two similar concepts to the `system call` concept, they are `vsyscall` and `vDSO` and finally we saw how does Linux kernel run a user program.
 
@@ -400,8 +395,7 @@ If you have questions or suggestions, feel free to ping me in twitter [0xAX](htt
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [System call](https://en.wikipedia.org/wiki/System_call)
 * [shell](https://en.wikipedia.org/wiki/Unix_shell)
@@ -424,7 +418,7 @@ Links
 * [Alpha](https://en.wikipedia.org/wiki/DEC_Alpha)
 * [FDPIC](http://elinux.org/UClinux_Shared_Library#FDPIC_ELF)
 * [segments](https://en.wikipedia.org/wiki/Memory_segmentation)
-* [Linkers](https://0xax.gitbook.io/linux-insides/summary/toolchain/linux-toolchain-2)
+* [Linkers](072%20Toolchain%20and%20binaries%20-%20Linkers.md)
 * [Processor register](https://en.wikipedia.org/wiki/Processor_register)
 * [instruction pointer](https://en.wikipedia.org/wiki/Program_counter)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/syscall/linux-syscall-3)
+* [Previous part](033%20System%20calls%20-%20vsyscall%20and%20vDSO.md)

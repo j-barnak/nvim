@@ -1,10 +1,8 @@
-Paging
-================================================================================
+# Paging
 
-Introduction
---------------------------------------------------------------------------------
+## Introduction
 
-In the fifth [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-5) of the series `Linux kernel booting process` we learned about what the kernel does in its earliest stage. In the next step the kernel will initialize different things like `initrd` mounting, lockdep initialization, and many many other things, before we can see how the kernel runs the first init process.
+In the fifth [part](006%20Booting%20-%20Kernel%20decompression.md) of the series `Linux kernel booting process` we learned about what the kernel does in its earliest stage. In the next step the kernel will initialize different things like `initrd` mounting, lockdep initialization, and many many other things, before we can see how the kernel runs the first init process.
 
 Yeah, there will be many different things, but many many and once again many work with **memory**.
 
@@ -18,8 +16,7 @@ As the Intel manual says:
 
 So... In this post I will try to explain the theory behind paging. Of course it will be closely related to the `x86_64` version of the Linux kernel, but we will not go into too much details (at least in this post).
 
-Enabling paging
---------------------------------------------------------------------------------
+## Enabling paging
 
 There are three paging modes:
 
@@ -35,26 +32,25 @@ We will only explain the last mode here. To enable the `IA-32e paging` paging mo
 
 We already saw where those bits were set in [arch/x86/boot/compressed/head_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/boot/compressed/head_64.S):
 
-```assembly
+```asm
 movl	$(X86_CR0_PG | X86_CR0_PE), %eax
 movl	%eax, %cr0
 ```
 
 and
 
-```assembly
+```asm
 movl	$MSR_EFER, %ecx
 rdmsr
 btsl	$_EFER_LME, %eax
 wrmsr
 ```
 
-Paging structures
---------------------------------------------------------------------------------
+## Paging structures
 
 Paging divides the linear address space into fixed-size pages. Pages can be mapped into the physical address space or external storage. This fixed size is `4096` bytes for the `x86_64` Linux kernel. To perform the translation from linear address to physical address, special structures are used. Every structure is `4096` bytes and contains `512` entries (this only for `PAE` and `IA32_EFER.LME` modes). Paging structures are hierarchical and the Linux kernel uses 4 level of paging in the `x86_64` architecture. The CPU uses a part of linear addresses to identify the entry in another paging structure which is at the lower level, physical memory region (`page frame`) or physical address in this region (`page offset`). The address of the top level paging structure located in the `cr3` register. We have already seen this in [arch/x86/boot/compressed/head_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/boot/compressed/head_64.S):
 
-```assembly
+```asm
 leal	pgtable(%ebx), %eax
 movl	%eax, %cr3
 ```
@@ -128,8 +124,7 @@ Where:
 
 Ok, we know about the paging structures and their entries. Now let's see some details about 4-level paging in the Linux kernel.
 
-Paging structures in the Linux kernel
---------------------------------------------------------------------------------
+## Paging structures in the Linux kernel
 
 As we've seen, the Linux kernel in `x86_64` uses 4-level page tables. Their names are:
 
@@ -140,7 +135,7 @@ As we've seen, the Linux kernel in `x86_64` uses 4-level page tables. Their name
 
 After you've compiled and installed the Linux kernel, you can see the `System.map` file which stores the virtual addresses of the functions that are used by the kernel. For example:
 
-```
+```console
 $ grep "start_kernel" System.map
 ffffffff81efe497 T x86_64_start_kernel
 ffffffff81efeaa2 T start_kernel
@@ -195,7 +190,7 @@ ffffffffffe00000 - ffffffffffffffff (=2 MB) unused hole
 
 We can see here the memory map for user space, kernel space and the non-canonical area in-between them. The user space memory map is simple. Let's take a closer look at the kernel space. We can see that it starts from the guard hole which is reserved for the hypervisor. We can find the definition of this guard hole in [arch/x86/include/asm/page_64_types.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/page_64_types.h):
 
-```C
+```c
 #define __PAGE_OFFSET _AC(0xffff880000000000, UL)
 ```
 
@@ -203,11 +198,11 @@ Previously this guard hole and `__PAGE_OFFSET` was from `0xffff800000000000` to 
 
 Next is the lowest usable address in kernel space - `ffff880000000000`. This virtual memory region is for direct mapping of all the physical memory. After the memory space which maps all the physical addresses, the guard hole. It needs to be between the direct mapping of all the physical memory and the vmalloc area. After the virtual memory map for the first terabyte and the unused hole after it, we can see the `kasan` shadow memory. It was added by [commit](https://github.com/torvalds/linux/commit/ef7f0d6a6ca8c9e4b27d78895af86c2fbfaeedb2) and provides the kernel address sanitizer. After the next unused hole we can see the `esp` fixup stacks (we will talk about it in other parts of this book) and the start of the kernel text mapping from the physical address - `0`. We can find the definition of this address in the same file as the `__PAGE_OFFSET`:
 
-```C
+```c
 #define __START_KERNEL_map      _AC(0xffffffff80000000, UL)
 ```
 
-Usually kernel's `.text` starts here with the `CONFIG_PHYSICAL_START` offset. We have seen it in the post about [ELF64](https://github.com/0xAX/linux-insides/blob/master/Toolchain/linux-toolchain-3.md):
+Usually kernel's `.text` starts here with the [`CONFIG_PHYSICAL_START`](https://github.com/torvalds/linux/blob/master/arch/x86/Kconfig) offset. We have seen it in the post about [ELF64](073%20Toolchain%20and%20binaries%20-%20Executable%20and%20Linkable%20Format.md):
 
 ```
 readelf -s vmlinux | grep ffffffff81000000
@@ -244,19 +239,17 @@ This virtual address is split in parts as described above:
 
 That is all. Now you know a little about theory of `paging` and we can go ahead in the kernel source code and see the first initialization steps.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 It's the end of this short part about paging theory. Of course this post doesn't cover every detail of paging, but soon we'll see in practice how the Linux kernel builds paging structures and works with them.
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you've found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [Paging on Wikipedia](http://en.wikipedia.org/wiki/Paging)
 * [Intel 64 and IA-32 architectures software developer's manual volume 3A](http://www.intel.com/content/www/us/en/processors/architectures-software-developer-manuals.html)
 * [MMU](http://en.wikipedia.org/wiki/Memory_management_unit)
-* [ELF64](https://github.com/0xAX/linux-insides/blob/master/Toolchain/linux-toolchain-3.md)
+* [ELF64](073%20Toolchain%20and%20binaries%20-%20Executable%20and%20Linkable%20Format.md)
 * [Documentation/x86/x86_64/mm.txt](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/x86/x86_64/mm.txt)
-* [Last part - Kernel booting process](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-5)
+* [Last part - Kernel booting process](006%20Booting%20-%20Kernel%20decompression.md)

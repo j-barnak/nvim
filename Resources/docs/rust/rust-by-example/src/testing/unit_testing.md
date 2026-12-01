@@ -15,7 +15,7 @@ helper [macros][macros]:
 * `assert_eq!(left, right)` and `assert_ne!(left, right)` - testing left and
   right expressions for equality and inequality respectively.
 
-```rust,ignore
+```rust
 pub fn add(a: i32, b: i32) -> i32 {
     a + b
 }
@@ -48,7 +48,7 @@ mod tests {
 
 Tests can be run with `cargo test`.
 
-```shell
+```bash
 $ cargo test
 
 running 2 tests
@@ -76,7 +76,7 @@ None of the previous unit test examples had a return type. But in Rust 2018,
 your unit tests can return `Result<()>`, which lets you use `?` in them! This
 can make them much more concise.
 
-```rust,editable
+```rust
 fn sqrt(number: f64) -> Result<f64, String> {
     if number >= 0.0 {
         Ok(number.powf(0.5))
@@ -111,7 +111,7 @@ make sure your test is testing the correct panic.
 exactly like `#[should_panic(expected = "message")]`. Both are valid; the latter is more commonly
 used and is considered more explicit.
 
-```rust,ignore
+```rust
 pub fn divide_non_zero_result(a: u32, b: u32) -> u32 {
     if b == 0 {
         panic!("Divide-by-zero error");
@@ -152,7 +152,7 @@ mod tests {
 
 Running these tests gives us:
 
-```shell
+```bash
 $ cargo test
 
 running 4 tests
@@ -174,7 +174,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 To run specific tests one may specify the test name to `cargo test` command.
 
-```shell
+```bash
 $ cargo test test_any_panic
 running 1 test
 test tests::test_any_panic ... ok
@@ -191,7 +191,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 To run multiple tests one may specify part of a test name that matches all the
 tests that should be run.
 
-```shell
+```bash
 $ cargo test panic
 running 3 tests
 test tests::test_any_panic ... ok
@@ -212,7 +212,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 Tests can be marked with the `#[ignore]` attribute to exclude some tests. Or to run
 them with command `cargo test -- --ignored`
 
-```rust,ignore
+```rust
 pub fn add(a: i32, b: i32) -> i32 {
     a + b
 }
@@ -240,7 +240,7 @@ mod tests {
 }
 ```
 
-```shell
+```bash
 $ cargo test
 running 3 tests
 test tests::ignored_test ... ignored

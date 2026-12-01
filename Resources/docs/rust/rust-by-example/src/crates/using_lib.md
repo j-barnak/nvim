@@ -4,7 +4,7 @@ To link a crate to this new library you may use `rustc`'s `--extern` flag. All
 of its items will then be imported under a module named the same as the library.
 This module generally behaves the same way as any other module.
 
-```rust,ignore
+```rust
 // extern crate rary; // May be required for Rust 2015 edition or earlier
 
 fn main() {
@@ -17,7 +17,7 @@ fn main() {
 }
 ```
 
-```txt
+```text
 # Where library.rlib is the path to the compiled library, assumed that it's
 # in the same directory here:
 $ rustc executable.rs --extern rary=library.rlib && ./executable

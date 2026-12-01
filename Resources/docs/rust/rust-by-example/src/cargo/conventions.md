@@ -2,7 +2,7 @@
 
 In the previous chapter, we saw the following directory hierarchy:
 
-```txt
+```text
 foo
 ├── Cargo.toml
 └── src
@@ -16,7 +16,7 @@ It turns out that `cargo` supports this. The default binary name is `main`, as
 we saw before, but you can add additional binaries by placing them in a `bin/`
 directory:
 
-```txt
+```text
 foo
 ├── Cargo.toml
 └── src

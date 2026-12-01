@@ -80,20 +80,22 @@ Each region is represented by a VMA ([Virtual Memory Area](https://kernel-intern
 
 Fork is implemented via the `clone()` system call internally:
 
-    // User calls fork()
-    pid_t child = fork();
+```
+// User calls fork()
+pid_t child = fork();
 
-    // glibc translates to:
-    clone(SIGCHLD, 0, NULL, NULL, 0);
+// glibc translates to:
+clone(SIGCHLD, 0, NULL, NULL, 0);
 
-    // Kernel entry point: kernel/fork.c
-    SYSCALL_DEFINE0(fork)
-    {
-        struct kernel_clone_args args = {
-            .exit_signal = SIGCHLD,
-        };
-        return kernel_clone(&args);
-    }
+// Kernel entry point: kernel/fork.c
+SYSCALL_DEFINE0(fork)
+{
+    struct kernel_clone_args args = {
+        .exit_signal = SIGCHLD,
+    };
+    return kernel_clone(&args);
+}
+```
 
 ### What gets copied
 
@@ -115,83 +117,89 @@ The critical insight: **page tables are copied, physical pages are not**.
 
 The memory copying happens in [`dup_mm()`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/fork.c):
 
-    // kernel/fork.c (simplified)
-    static struct mm_struct *dup_mm(struct task_struct *tsk,
-                                    struct mm_struct *oldmm)
-    {
-        struct mm_struct *mm;
+```
+// kernel/fork.c (simplified)
+static struct mm_struct *dup_mm(struct task_struct *tsk,
+                                struct mm_struct *oldmm)
+{
+    struct mm_struct *mm;
 
-        // 1. Allocate new mm_struct
-        mm = allocate_mm();
+    // 1. Allocate new mm_struct
+    mm = allocate_mm();
 
-        // 2. Copy mm_struct fields
-        memcpy(mm, oldmm, sizeof(*mm));
+    // 2. Copy mm_struct fields
+    memcpy(mm, oldmm, sizeof(*mm));
 
-        // 3. Allocate new page tables (PGD)
-        mm->pgd = pgd_alloc(mm);
+    // 3. Allocate new page tables (PGD)
+    mm->pgd = pgd_alloc(mm);
 
-        // 4. Copy VMAs and page tables
-        dup_mmap(mm, oldmm);
+    // 4. Copy VMAs and page tables
+    dup_mmap(mm, oldmm);
 
-        return mm;
-    }
+    return mm;
+}
+```
 
 ### VMA duplication
 
 Each VMA is duplicated, but the handling depends on its type:
 
-    // kernel/fork.c dup_mmap() (simplified)
-    static int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
-    {
-        struct vm_area_struct *mpnt, *tmp;
+```
+// kernel/fork.c dup_mmap() (simplified)
+static int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
+{
+    struct vm_area_struct *mpnt, *tmp;
 
-        for_each_vma(oldmm, mpnt) {
-            // Skip regions marked DONTFORK
-            if (mpnt->vm_flags & VM_DONTFORK)
-                continue;
+    for_each_vma(oldmm, mpnt) {
+        // Skip regions marked DONTFORK
+        if (mpnt->vm_flags & VM_DONTFORK)
+            continue;
 
-            // Create new VMA for child
-            tmp = vm_area_dup(mpnt);
+        // Create new VMA for child
+        tmp = vm_area_dup(mpnt);
 
-            // Handle special cases
-            if (mpnt->vm_flags & VM_WIPEONFORK) {
-                // Child sees zeros (security feature)
-                tmp->anon_vma = NULL;
-            }
-
-            // Copy page tables for this VMA
-            copy_page_range(mm, oldmm, tmp, mpnt);
-
-            // Add VMA to child's address space
-            insert_vm_struct(mm, tmp);
+        // Handle special cases
+        if (mpnt->vm_flags & VM_WIPEONFORK) {
+            // Child sees zeros (security feature)
+            tmp->anon_vma = NULL;
         }
+
+        // Copy page tables for this VMA
+        copy_page_range(mm, oldmm, tmp, mpnt);
+
+        // Add VMA to child's address space
+        insert_vm_struct(mm, tmp);
     }
+}
+```
 
 ### Page table copying and COW setup
 
 The key function is [`copy_page_range()`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/mm/memory.c), which walks the parent's page tables and creates corresponding entries in the child:
 
-    // mm/memory.c (simplified)
-    int copy_page_range(struct mm_struct *dst_mm, struct mm_struct *src_mm,
-                        struct vm_area_struct *dst_vma,
-                        struct vm_area_struct *src_vma)
-    {
-        // Walk page table levels: PGD → PUD → PMD → PTE
-        // For each valid PTE...
+```
+// mm/memory.c (simplified)
+int copy_page_range(struct mm_struct *dst_mm, struct mm_struct *src_mm,
+                    struct vm_area_struct *dst_vma,
+                    struct vm_area_struct *src_vma)
+{
+    // Walk page table levels: PGD → PUD → PMD → PTE
+    // For each valid PTE...
 
-        // If it's a private writable mapping:
-        if (is_cow_mapping(src_vma->vm_flags)) {
-            // Make BOTH parent and child PTEs read-only
-            ptep_set_wrprotect(src_mm, addr, src_pte);
-            pte = pte_wrprotect(pte);
-        }
-
-        // Copy the PTE to child (pointing to same physical page)
-        set_pte_at(dst_mm, addr, dst_pte, pte);
-
-        // Increment page reference count
-        page_dup_rmap(page);
+    // If it's a private writable mapping:
+    if (is_cow_mapping(src_vma->vm_flags)) {
+        // Make BOTH parent and child PTEs read-only
+        ptep_set_wrprotect(src_mm, addr, src_pte);
+        pte = pte_wrprotect(pte);
     }
+
+    // Copy the PTE to child (pointing to same physical page)
+    set_pte_at(dst_mm, addr, dst_pte, pte);
+
+    // Increment page reference count
+    page_dup_rmap(page);
+}
+```
 
 **Critical detail**: Both parent AND child are made read-only for private writable mappings. This ensures the first writer (whichever process) triggers the COW fault.
 
@@ -222,50 +230,54 @@ Both PTEs point to the same physical page. Both are marked read-only. The page's
 
 When either process writes to a COW page, a page fault occurs:
 
-    // User code (in parent or child)
-    buffer[0] = 'x';  // Write to shared page
+```
+// User code (in parent or child)
+buffer[0] = 'x';  // Write to shared page
 
-    // CPU: "PTE says read-only, but this is a write!"
-    // → Page fault → Kernel handles it
+// CPU: "PTE says read-only, but this is a write!"
+// → Page fault → Kernel handles it
+```
 
 The kernel handles this in [`do_wp_page()`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/mm/memory.c):
 
-    // mm/memory.c (simplified)
-    static vm_fault_t do_wp_page(struct vm_fault *vmf)
-    {
-        struct folio *old_folio = page_folio(vmf->page);
+```
+// mm/memory.c (simplified)
+static vm_fault_t do_wp_page(struct vm_fault *vmf)
+{
+    struct folio *old_folio = page_folio(vmf->page);
 
-        // Check if we're the only user of this page
-        if (wp_can_reuse_anon_folio(old_folio, vmf->vma)) {
-            // We're the only mapper - just make it writable
-            wp_page_reuse(vmf, old_folio);
-            return 0;
-        }
-
-        // Multiple mappers - need to copy
-        return wp_page_copy(vmf);
-    }
-
-    static vm_fault_t wp_page_copy(struct vm_fault *vmf)
-    {
-        struct folio *old_folio = page_folio(vmf->page);
-        struct folio *new_folio;
-
-        // 1. Allocate new page
-        new_folio = vma_alloc_folio(GFP_HIGHUSER_MOVABLE, ...);
-
-        // 2. Copy content (the actual "copy" in copy-on-write)
-        copy_user_highpage(&new_folio->page, &old_folio->page, ...);
-
-        // 3. Update page table to point to new page (with write permission)
-        set_pte_at(vma->vm_mm, vmf->address, vmf->pte,
-                   mk_pte(&new_folio->page, vma->vm_page_prot));
-
-        // 4. Decrement old page refcount
-        folio_put(old_folio);
-
+    // Check if we're the only user of this page
+    if (wp_can_reuse_anon_folio(old_folio, vmf->vma)) {
+        // We're the only mapper - just make it writable
+        wp_page_reuse(vmf, old_folio);
         return 0;
     }
+
+    // Multiple mappers - need to copy
+    return wp_page_copy(vmf);
+}
+
+static vm_fault_t wp_page_copy(struct vm_fault *vmf)
+{
+    struct folio *old_folio = page_folio(vmf->page);
+    struct folio *new_folio;
+
+    // 1. Allocate new page
+    new_folio = vma_alloc_folio(GFP_HIGHUSER_MOVABLE, ...);
+
+    // 2. Copy content (the actual "copy" in copy-on-write)
+    copy_user_highpage(&new_folio->page, &old_folio->page, ...);
+
+    // 3. Update page table to point to new page (with write permission)
+    set_pte_at(vma->vm_mm, vmf->address, vmf->pte,
+               mk_pte(&new_folio->page, vma->vm_page_prot));
+
+    // 4. Decrement old page refcount
+    folio_put(old_folio);
+
+    return 0;
+}
+```
 
 ### After COW fault
 
@@ -294,11 +306,13 @@ After modifying page tables, stale TLB entries must be invalidated.
 
 When making PTEs read-only for COW:
 
-    // The parent's PTE changes from RW to RO
-    // TLB might have cached the old RW entry
+```
+// The parent's PTE changes from RW to RO
+// TLB might have cached the old RW entry
 
-    ptep_set_wrprotect(src_mm, addr, src_pte);
-    // This implies a TLB flush for that address
+ptep_set_wrprotect(src_mm, addr, src_pte);
+// This implies a TLB flush for that address
+```
 
 On x86, modifying a PTE from writable to read-only requires flushing the TLB entry. Otherwise, the CPU might use a cached writable entry and skip the COW fault.
 
@@ -306,10 +320,12 @@ On x86, modifying a PTE from writable to read-only requires flushing the TLB ent
 
 After updating the faulting process's PTE:
 
-    // Old entry (RO) → New entry (RW, different physical page)
-    // Flush the old TLB entry
+```
+// Old entry (RO) → New entry (RW, different physical page)
+// Flush the old TLB entry
 
-    flush_tlb_page(vma, address);
+flush_tlb_page(vma, address);
+```
 
 ### Multi-threaded processes
 
@@ -325,18 +341,20 @@ This is one reason `fork()` in heavily multi-threaded processes can be slow.
 
 After fork, memory metrics can be confusing:
 
-    # Parent and child both show:
-    ps -o pid,vsz,rss,comm -p $PARENT_PID,$CHILD_PID
+```
+# Parent and child both show:
+ps -o pid,vsz,rss,comm -p $PARENT_PID,$CHILD_PID
 
-    # VSZ: Same (same virtual address space layout)
-    # RSS: Initially same, diverges as COW happens
+# VSZ: Same (same virtual address space layout)
+# RSS: Initially same, diverges as COW happens
+```
 
 ### RSS (Resident Set Size)
 
 RSS counts physical pages mapped to a process. After fork:
 
 - Both processes count the shared pages in their RSS
-- The sum of parent + child RSS \> actual physical memory used
+- The sum of parent + child RSS > actual physical memory used
 - This is expected! RSS is per-process, not system-wide
 
 ```
@@ -368,19 +386,23 @@ flowchart LR
     end
 ```
 
-    # View PSS
-    cat /proc/$PID/smaps_rollup | grep Pss
+```
+# View PSS
+cat /proc/$PID/smaps_rollup | grep Pss
+```
 
 ### Shared vs Private
 
 The `smaps` file distinguishes:
 
-    cat /proc/$PID/smaps | grep -E "^(Shared|Private)"
+```
+cat /proc/$PID/smaps | grep -E "^(Shared|Private)"
 
-    # Shared_Clean:  Shared, unmodified pages
-    # Shared_Dirty:  Shared, modified pages (rare after fork)
-    # Private_Clean: Private pages, not written
-    # Private_Dirty: Private pages, written (COW completed)
+# Shared_Clean:  Shared, unmodified pages
+# Shared_Dirty:  Shared, modified pages (rare after fork)
+# Private_Clean: Private pages, not written
+# Private_Dirty: Private pages, written (COW completed)
+```
 
 After fork, most pages are `Shared_Clean`. As COW happens, they become `Private_Dirty` in the writing process.
 
@@ -388,11 +410,13 @@ After fork, most pages are `Shared_Clean`. As COW happens, they become `Private_
 
 The common pattern `fork() + exec()` is highly optimized:
 
-    pid_t pid = fork();
-    if (pid == 0) {
-        // Child process
-        exec("/bin/ls", ...);  // Replace address space entirely
-    }
+```
+pid_t pid = fork();
+if (pid == 0) {
+    // Child process
+    exec("/bin/ls", ...);  // Replace address space entirely
+}
+```
 
 When `exec()` runs:
 
@@ -417,12 +441,14 @@ This is why shells (which fork+exec constantly) are efficient despite creating m
 
 `vfork()` goes further - it doesn't even copy page tables:
 
-    pid_t pid = vfork();
-    if (pid == 0) {
-        // Child SHARES parent's address space entirely
-        // Parent is BLOCKED until child exits or execs
-        exec("/bin/ls", ...);
-    }
+```
+pid_t pid = vfork();
+if (pid == 0) {
+    // Child SHARES parent's address space entirely
+    // Parent is BLOCKED until child exits or execs
+    exec("/bin/ls", ...);
+}
+```
 
 **Warning**: With `vfork()`, any memory modification in the child corrupts the parent. Only use if you `exec()` or `_exit()` immediately.
 
@@ -432,10 +458,12 @@ This is why shells (which fork+exec constantly) are efficient despite creating m
 
 Some VMAs shouldn't be inherited:
 
-    // After mmap, mark the region as don't-fork
-    void *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    madvise(buf, size, MADV_DONTFORK);
+```
+// After mmap, mark the region as don't-fork
+void *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+madvise(buf, size, MADV_DONTFORK);
+```
 
 The child simply won't have this mapping. Use for DMA buffers or security-sensitive regions.
 
@@ -443,9 +471,11 @@ The child simply won't have this mapping. Use for DMA buffers or security-sensit
 
 The mapping exists in the child but content is zeroed:
 
-    madvise(addr, len, MADV_WIPEONFORK);
+```
+madvise(addr, len, MADV_WIPEONFORK);
+```
 
-Added in kernel 4.14 ([commit d2cd9ede6e19](https://git.kernel.org/linus/d2cd9ede6e19) \| [LKML](https://lore.kernel.org/lkml/20170811212829.29186-3-riel@redhat.com/)) for security-sensitive data (encryption keys, random state) that shouldn't leak to children.
+Added in kernel 4.14 ([commit d2cd9ede6e19](https://git.kernel.org/linus/d2cd9ede6e19) | [LKML](https://lore.kernel.org/lkml/20170811212829.29186-3-riel@redhat.com/)) for security-sensitive data (encryption keys, random state) that shouldn't leak to children.
 
 ### Huge pages and fork
 
@@ -476,97 +506,107 @@ For a process with 1GB of mapped memory (256K pages), fork must walk and copy pa
 
 ### Measuring fork impact
 
-    # Time fork() operations
-    perf stat -e 'syscalls:sys_enter_clone' ./your_program
+```
+# Time fork() operations
+perf stat -e 'syscalls:sys_enter_clone' ./your_program
 
-    # Trace fork latency
-    perf trace -e clone ./your_program
+# Trace fork latency
+perf trace -e clone ./your_program
 
-    # Watch COW faults after fork
-    perf stat -e page-faults ./your_program
+# Watch COW faults after fork
+perf stat -e page-faults ./your_program
+```
 
 ## Try it yourself
 
 ### Watch COW in action
 
-    cat > /tmp/cow_demo.c << 'EOF'
-    #include <stdio.h>
-    #include <stdlib.h>
-    #include <string.h>
-    #include <unistd.h>
-    #include <sys/wait.h>
+```
+cat > /tmp/cow_demo.c << 'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
-    int main() {
-        // Allocate and touch memory
-        size_t size = 100 * 1024 * 1024;  // 100MB
-        char *buf = malloc(size);
-        memset(buf, 'A', size);  // Fault in all pages
+int main() {
+    // Allocate and touch memory
+    size_t size = 100 * 1024 * 1024;  // 100MB
+    char *buf = malloc(size);
+    memset(buf, 'A', size);  // Fault in all pages
 
-        printf("Before fork - check RSS:\n");
-        printf("  Parent PID: %d\n", getpid());
-        char cmd[64];
-        snprintf(cmd, sizeof(cmd), "ps -o pid,rss -p %d", getpid());
+    printf("Before fork - check RSS:\n");
+    printf("  Parent PID: %d\n", getpid());
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "ps -o pid,rss -p %d", getpid());
+    system(cmd);
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        // Child
+        printf("\nAfter fork - child PID: %d\n", getpid());
+        sleep(1);  // Let parent print first
+
+        printf("\nChild writing to all pages (triggering COW)...\n");
+        memset(buf, 'B', size);
+
+        printf("\nAfter COW - check both processes:\n");
+        char cmd[256];
+        snprintf(cmd, sizeof(cmd), "ps -o pid,rss -p %d,%d", getppid(), getpid());
         system(cmd);
 
-        pid_t pid = fork();
-
-        if (pid == 0) {
-            // Child
-            printf("\nAfter fork - child PID: %d\n", getpid());
-            sleep(1);  // Let parent print first
-
-            printf("\nChild writing to all pages (triggering COW)...\n");
-            memset(buf, 'B', size);
-
-            printf("\nAfter COW - check both processes:\n");
-            char cmd[256];
-            snprintf(cmd, sizeof(cmd), "ps -o pid,rss -p %d,%d", getppid(), getpid());
-            system(cmd);
-
-            exit(0);
-        } else {
-            // Parent
-            sleep(2);  // Let child do its work
-            wait(NULL);
-        }
-
-        return 0;
+        exit(0);
+    } else {
+        // Parent
+        sleep(2);  // Let child do its work
+        wait(NULL);
     }
-    EOF
-    gcc -o /tmp/cow_demo /tmp/cow_demo.c
-    /tmp/cow_demo
+
+    return 0;
+}
+EOF
+gcc -o /tmp/cow_demo /tmp/cow_demo.c
+/tmp/cow_demo
+```
 
 ### Monitor page sharing
 
-    # View shared vs private memory
-    cat /proc/$PID/smaps_rollup
+```
+# View shared vs private memory
+cat /proc/$PID/smaps_rollup
 
-    # Before fork (in parent):
-    # Shared_Clean + Shared_Dirty ≈ 0 (no sharing)
-    # Private_Clean + Private_Dirty ≈ RSS
+# Before fork (in parent):
+# Shared_Clean + Shared_Dirty ≈ 0 (no sharing)
+# Private_Clean + Private_Dirty ≈ RSS
 
-    # After fork (before COW):
-    # Shared_Clean ≈ most memory (COW shared)
-    # Private_* ≈ small
+# After fork (before COW):
+# Shared_Clean ≈ most memory (COW shared)
+# Private_* ≈ small
 
-    # After COW:
-    # Private_Dirty increases (copies made)
+# After COW:
+# Private_Dirty increases (copies made)
+```
 
 ### Trace fork system call
 
-    # Trace fork with timing
-    strace -f -T -e clone,execve ./your_program
+```
+# Trace fork with timing
+strace -f -T -e clone,execve ./your_program
 
-    # -f: follow forks
-    # -T: show time spent in syscall
+# -f: follow forks
+# -T: show time spent in syscall
+```
 
 ### Count page table pages
 
-    # Page table memory is in /proc/PID/status
-    grep -E "VmPTE|VmPMD" /proc/$PID/status
+```
+# Page table memory is in /proc/PID/status
+grep -E "VmPTE|VmPMD" /proc/$PID/status
 
-    # VmPTE: PTE-level page table memory
-    # VmPMD: PMD-level page table memory
+# VmPTE: PTE-level page table memory
+# VmPMD: PMD-level page table memory
+```
 
 ## Key source files
 
@@ -585,7 +625,7 @@ Copy-on-write in Unix predates Linux. Linux inherited the technique from Unix tr
 
 ### Per-VMA locks (v6.4, 2023)
 
-**Commit**: [5e31275cc997](https://git.kernel.org/linus/5e31275cc997) ("mm: add per-VMA lock and helper functions to control it") \| [LKML](https://lore.kernel.org/all/20230109205336.3665937-1-surenb@google.com/)
+**Commit**: [5e31275cc997](https://git.kernel.org/linus/5e31275cc997) ("mm: add per-VMA lock and helper functions to control it") | [LKML](https://lore.kernel.org/all/20230109205336.3665937-1-surenb@google.com/)
 
 **Author**: Suren Baghdasaryan
 
@@ -593,7 +633,7 @@ COW page faults can now be handled with per-VMA locks instead of the global `mma
 
 ### COW under VMA lock (v6.4+, 2023)
 
-**Commit**: [164b06f238b9](https://git.kernel.org/linus/164b06f238b9) ("mm: call wp_page_copy() under the VMA lock") \| [LKML](https://lkml.kernel.org/r/20231006195318.4087158-3-willy@infradead.org)
+**Commit**: [164b06f238b9](https://git.kernel.org/linus/164b06f238b9) ("mm: call wp_page_copy() under the VMA lock") | [LKML](https://lkml.kernel.org/r/20231006195318.4087158-3-willy@infradead.org)
 
 **Author**: Matthew Wilcox (Oracle)
 
@@ -648,7 +688,7 @@ The vulnerability was [actively exploited in the wild](https://www.redhat.com/en
 
 #### The fix
 
-**Commit**: [19be0eaffa3a](https://git.kernel.org/linus/19be0eaffa3a) ("mm: remove gup_flags FOLL_WRITE games from \_\_get_user_pages()") \| [LKML](https://lkml.org/lkml/2016/10/19/860)
+**Commit**: [19be0eaffa3a](https://git.kernel.org/linus/19be0eaffa3a) ("mm: remove gup_flags FOLL_WRITE games from __get_user_pages()") | [LKML](https://lkml.org/lkml/2016/10/19/860)
 
 **Author**: Linus Torvalds
 
@@ -805,8 +845,10 @@ This technique has been used in many kernel exploits, including Dirty COW varian
 
 Since kernel 5.2, `/proc/sys/vm/unprivileged_userfaultfd` can restrict userfaultfd to privileged users:
 
-    # Disable unprivileged userfaultfd (reduces kernel attack surface)
-    echo 0 > /proc/sys/vm/unprivileged_userfaultfd
+```
+# Disable unprivileged userfaultfd (reduces kernel attack surface)
+echo 0 > /proc/sys/vm/unprivileged_userfaultfd
+```
 
 Many distributions now default to `0`.
 

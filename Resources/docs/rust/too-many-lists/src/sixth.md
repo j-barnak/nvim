@@ -1,6 +1,6 @@
 # A Production-Quality Unsafe Doubly-Linked Deque
 
-We finally made it. My greatests nemesis: **[std::collections::LinkedList][linked-list], the Doubly-Linked Deque**. 
+We finally made it. My greatests nemesis: **[std::collections::LinkedList][linked-list], the Doubly-Linked Deque**.
 
 The one that I tried and failed to destroy.
 
@@ -18,11 +18,11 @@ Their fates were sealed, for my word was absolute. The other collections were ho
 
 **[Deprecate BitSet and BitVec](https://github.com/rust-lang/rust/pull/26034)**
 
-The Bit twins were more cunning than their fallen comrades, but they lacked the strength to escape me. Most thought my work done, but I soon took one more: 
+The Bit twins were more cunning than their fallen comrades, but they lacked the strength to escape me. Most thought my work done, but I soon took one more:
 
 **[Deprecate VecMap](https://github.com/rust-lang/rust/pull/26734)**
 
-VecMap had tried to survive through stealth &mdash; it was so small and inoffensive! But that wasn't enough for the libcollections I saw in my vision of the future.
+VecMap had tried to survive through stealth — it was so small and inoffensive! But that wasn't enough for the libcollections I saw in my vision of the future.
 
 I surveyed the land and saw what remained:
 
@@ -31,11 +31,11 @@ I surveyed the land and saw what remained:
 * BTreeMap and BTreeSet - awkward but necessary, the liver of computing.
 * BinaryHeap - crafty and dextrous, the ankle of computing.
 
-I nodded in contentment. Simple and effective. My work was don&mdash;
+I nodded in contentment. Simple and effective. My work was don—
 
 No, [DList](https://github.com/rust-lang/rust/blob/0a84308ebaaafb8fd89b2fd7c235198e3ec21384/src/libcollections/dlist.rs), it can't be! I thought you died in that tragic garbage collection incident! The one which was definitely an accident and not intentional at all!
 
-They had faked their death and taken on a new name, but it was still them: LinkedList, the shadowy and untrustworthy schemer of computing. 
+They had faked their death and taken on a new name, but it was still them: LinkedList, the shadowy and untrustworthy schemer of computing.
 
 I spread word of their misdeeds to all that would hear me, but hearts were unmoved. LinkedList was a silver-tongued devil who had convinced everyone around me that it was some sort of fundamental and natural datastructure of computing. It had even convinced C++ that it was [*the* list](https://en.cppreference.com/w/cpp/container/list)!
 
@@ -53,11 +53,8 @@ I fled to my laboratory and tried to devise some sort of [evil clone](https://gi
 
 LinkedList had won. I was defeated and forced into exile.
 
-But you're here now. You've come this far. Surely now you can understand the depths of LinkedList's debauchery! Come, I will you show you everything you need to know to help me destroy it once and for all &mdash; everything you need to know to implement an unsafe production-quality Doubly-Linked Deque.
+But you're here now. You've come this far. Surely now you can understand the depths of LinkedList's debauchery! Come, I will you show you everything you need to know to help me destroy it once and for all — everything you need to know to implement an unsafe production-quality Doubly-Linked Deque.
 
 How production-quality? Well we're going to completely rewrite my ancient Rust 1.0 linked-list crate, the one that is objectively better than the one in std. The one with Cursors on stable Rust, from 2015! Something the 2022 stdlib still doesn't have!
-
-
-
 
 [linked-list]: https://github.com/rust-lang/rust/blob/master/library/alloc/src/collections/linked_list.rs

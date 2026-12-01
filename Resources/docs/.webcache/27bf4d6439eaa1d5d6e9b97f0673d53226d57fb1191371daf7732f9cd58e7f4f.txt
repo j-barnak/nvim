@@ -32,19 +32,23 @@ The investigation path was difficult because the slowdown was not obviously memo
 
 The first clue for many operators was the `numastat` tool, which revealed that a large fraction of memory accesses were going to a non-local NUMA node:
 
-    numastat -p <pid>
-    # Per-NUMA-node allocation statistics for a process
-    # A large gap between local and remote allocations suggests
-    # zone_reclaim_mode is interfering with cross-node allocation
+```
+numastat -p <pid>
+# Per-NUMA-node allocation statistics for a process
+# A large gap between local and remote allocations suggests
+# zone_reclaim_mode is interfering with cross-node allocation
 
-    cat /proc/vmstat | grep zone_reclaim
-    # zone_reclaim_failed: <large number>
-    # Each increment means the kernel tried to reclaim locally but couldn't
+cat /proc/vmstat | grep zone_reclaim
+# zone_reclaim_failed: <large number>
+# Each increment means the kernel tried to reclaim locally but couldn't
+```
 
 For those who knew to look, the setting was visible:
 
-    cat /proc/sys/vm/zone_reclaim_mode
-    # 1   ← enabled; this is the culprit
+```
+cat /proc/sys/vm/zone_reclaim_mode
+# 1   ← enabled; this is the culprit
+```
 
 Setting it to zero immediately recovered performance, which confirmed the diagnosis. The fix was one sysctl away, but only for those who knew it existed.
 
@@ -70,9 +74,11 @@ The Mel Gorman commit message that finally disabled the default put it plainly (
 
 The immediate fix was runtime: setting `vm.zone_reclaim_mode=0` disabled the local-first reclaim policy and allowed the allocator to spill to remote nodes freely. Performance recovered immediately on affected systems.
 
-    # Disable zone_reclaim_mode (makes cross-node allocation free to proceed)
-    sysctl vm.zone_reclaim_mode=0
-    echo 0 > /proc/sys/vm/zone_reclaim_mode
+```
+# Disable zone_reclaim_mode (makes cross-node allocation free to proceed)
+sysctl vm.zone_reclaim_mode=0
+echo 0 > /proc/sys/vm/zone_reclaim_mode
+```
 
 The structural fix was commit [4f9b16a64753](https://git.kernel.org/linus/4f9b16a64753) (v3.16, June 2014), authored by Mel Gorman, which changed the kernel default from `1` to `0`. The commit was acked by Johannes Weiner, Michal Hocko, and Christoph Lameter — the core mm team — indicating broad consensus that the old default was wrong for the majority of systems.
 
@@ -90,8 +96,10 @@ After this experience, there was renewed attention to NUMA policy defaults and d
 
 If you run NUMA hardware and are experiencing unexplained performance degradation, verify this setting before investigating anything else:
 
-    cat /proc/sys/vm/zone_reclaim_mode
-    # Should be 0 on most workloads; if it's nonzero, try setting it to 0
+```
+cat /proc/sys/vm/zone_reclaim_mode
+# Should be 0 on most workloads; if it's nonzero, try setting it to 0
+```
 
 ------------------------------------------------------------------------
 
@@ -116,11 +124,13 @@ This was not a THP workload. The benchmark was using `shmget()` with `SHM_HUGETL
 
 The investigation was done by Khalid Aziz at Oracle. The key tool was `perf top`, which revealed the root cause immediately:
 
-    # perf top output on the regressed kernel, during AIO benchmark
-      40.3%  [kernel]  __get_page_tail
-      18.7%  [kernel]  put_compound_page
-       8.4%  [kernel]  aio_complete
-       ...
+``` console
+# perf top output on the regressed kernel, during AIO benchmark
+  40.3%  [kernel]  __get_page_tail
+  18.7%  [kernel]  put_compound_page
+   8.4%  [kernel]  aio_complete
+   ...
+```
 
 More than 40% of CPU cycles were being consumed in two page reference counting functions: `__get_page_tail()` and `put_compound_page()`. These functions are called on every `get_page()` and `put_page()` for compound pages. Every time the AIO layer submitted I/O to a hugetlbfs page, it called `get_page()` to grab a reference; every time I/O completed, it called `put_page()` to release it. On a 64KB-block I/O benchmark doing hundreds of thousands of operations per second, these calls were on the critical path.
 
@@ -144,21 +154,23 @@ On a benchmark doing I/O at hundreds of thousands of requests per second, with e
 
 Commit [7cb2ef56e6a8](https://git.kernel.org/linus/7cb2ef56e6a8) by Khalid Aziz, merged in v3.12 (November 2013), added a fast path that bypasses the split-protection locking for hugetlbfs pages. Hugetlbfs pages are identified by `PageHuge()`, which is set at allocation time and never cleared. If a compound page has `PageHuge()` set, it cannot be a transparent huge page, and therefore cannot be split. The lock is not needed.
 
-    /* Simplified version of the fix logic */
-    static void __get_page_tail(struct page *page)
-    {
-        if (likely(!PageTail(page)))
-            return;
+```
+/* Simplified version of the fix logic */
+static void __get_page_tail(struct page *page)
+{
+    if (likely(!PageTail(page)))
+        return;
 
-        /* Hugetlbfs pages cannot be split — skip the THP lock */
-        if (PageHuge(compound_head(page))) {
-            atomic_inc(&compound_head(page)->_count);
-            return;
-        }
-
-        /* THP pages need the lock to guard against concurrent splits */
-        /* ... THP-specific locking path ... */
+    /* Hugetlbfs pages cannot be split — skip the THP lock */
+    if (PageHuge(compound_head(page))) {
+        atomic_inc(&compound_head(page)->_count);
+        return;
     }
+
+    /* THP pages need the lock to guard against concurrent splits */
+    /* ... THP-specific locking path ... */
+}
+```
 
 The result was immediate: 1MB read throughput recovered to 8,371 MB/s (versus the pre-THP baseline of 8,384 MB/s — effectively full recovery). 64KB throughput improved from 4,251 MB/s to 6,510 MB/s, a 53% improvement, though still below the pre-THP baseline — indicating additional overhead remained elsewhere in the 64KB path.
 
@@ -196,10 +208,12 @@ Both symptoms appeared after the v6.2 kernel upgrade and disappeared when revert
 
 The investigation began with the monitoring anomaly. The watchdog was reading `/proc/<pid>/status`:
 
-    cat /proc/<pid>/status | grep VmRSS
-    # VmRSS:    156432 kB   ← reported
-    # Expected: ~102400 kB (100MB)
-    # Discrepancy: ~54MB
+```
+cat /proc/<pid>/status | grep VmRSS
+# VmRSS:    156432 kB   ← reported
+# Expected: ~102400 kB (100MB)
+# Discrepancy: ~54MB
+```
 
 The discrepancy varied between reads and was larger on machines with more CPUs. This suggested a statistical rather than deterministic accounting error. The natural hypothesis: something changed in how RSS is counted.
 
@@ -209,7 +223,7 @@ Examining the v6.2 kernel changelog pointed directly to commit [f1a7941243c1](ht
 
 **After v6.2**: The commit converted RSS to use `percpu_counter`, the kernel's standard per-CPU approximate counter infrastructure. `percpu_counter` maintains a per-CPU batch and flushes to a global sum when the batch overflows. The batch size for `percpu_counter` scales with the number of CPUs: on a 250-CPU machine, the maximum error is approximately `nr_cpus × batch_size × nr_counters`. The commit message acknowledges this scaling:
 
-> *"convert the error margin from (nr_threads \* 64) to approximately (nr_cpus ^ 2)"*
+> *"convert the error margin from (nr_threads * 64) to approximately (nr_cpus ^ 2)"*
 
 The intent was to reduce lock contention on the per-`mm_struct` counter in highly multithreaded workloads, which was a real problem. But the tradeoff — error scaling approximately as CPU count squared — was not adequately considered in the contexts where RSS accuracy matters most: OOM victim selection and memory monitoring.
 
@@ -236,15 +250,17 @@ Commit [5898aa8f9a0b](https://git.kernel.org/linus/5898aa8f9a0b) (January 2026) 
 
 The tradeoff is explicit: `percpu_counter_sum()` must read all per-CPU slots, taking time proportional to the number of CPUs. For the OOM killer this is acceptable — OOM events are infrequent, and waiting a few extra microseconds for accurate RSS values is far preferable to killing the wrong process.
 
-    /* Before fix — fast but potentially gigabytes off on large machines */
-    points += get_mm_counter(p->mm, MM_ANONPAGES) +
-              get_mm_counter(p->mm, MM_FILEPAGES) +
-              get_mm_counter(p->mm, MM_SHMEMPAGES);
+```
+/* Before fix — fast but potentially gigabytes off on large machines */
+points += get_mm_counter(p->mm, MM_ANONPAGES) +
+          get_mm_counter(p->mm, MM_FILEPAGES) +
+          get_mm_counter(p->mm, MM_SHMEMPAGES);
 
-    /* After fix — slower but accurate when it counts */
-    points += get_mm_counter_sum(p->mm, MM_ANONPAGES) +
-              get_mm_counter_sum(p->mm, MM_FILEPAGES) +
-              get_mm_counter_sum(p->mm, MM_SHMEMPAGES);
+/* After fix — slower but accurate when it counts */
+points += get_mm_counter_sum(p->mm, MM_ANONPAGES) +
+          get_mm_counter_sum(p->mm, MM_FILEPAGES) +
+          get_mm_counter_sum(p->mm, MM_SHMEMPAGES);
+```
 
 The fix also addressed the same inaccuracy in the RSS values printed to the kernel log when an OOM kill occurs — previously, the logged RSS could be wildly wrong on large machines, making post-mortem analysis misleading.
 
@@ -262,13 +278,15 @@ This bug reinforced a design rule: callers of RSS counters must explicitly choos
 
 If you operate large servers (100+ CPU cores) and are running kernels v6.2 through approximately v6.24, verify whether your OOM kill logs show accurate RSS values by comparing the logged `anon-rss` against `/proc/<pid>/smaps_rollup` for the killed process at OOM time. If the logged values differ substantially from expected, this bug may be affecting your OOM victim selection.
 
-    # Check kernel version for the fix
-    uname -r
-    # Fix is in commits merged after January 2026
+```
+# Check kernel version for the fix
+uname -r
+# Fix is in commits merged after January 2026
 
-    # At OOM time, the kernel logs:
-    # "Killed process <pid> (<name>) total-vm:X anon-rss:Y file-rss:Z"
-    # On a v6.2-v6.24 kernel with 100+ CPUs, Y and Z may be significantly wrong
+# At OOM time, the kernel logs:
+# "Killed process <pid> (<name>) total-vm:X anon-rss:Y file-rss:Z"
+# On a v6.2-v6.24 kernel with 100+ CPUs, Y and Z may be significantly wrong
+```
 
 ------------------------------------------------------------------------
 
@@ -290,18 +308,20 @@ Investigation toolkit for mm bugs
 
 These three bugs can be investigated with standard Linux tools:
 
-    # zone_reclaim_mode: check NUMA reclaim activity
-    cat /proc/sys/vm/zone_reclaim_mode
-    cat /proc/vmstat | grep zone_reclaim
+```
+# zone_reclaim_mode: check NUMA reclaim activity
+cat /proc/sys/vm/zone_reclaim_mode
+cat /proc/vmstat | grep zone_reclaim
 
-    # Compound page locking: profile reference counting overhead
-    perf top -e cycles:k
-    # Look for get_page, put_page, __folio_put variants at high percentages
+# Compound page locking: profile reference counting overhead
+perf top -e cycles:k
+# Look for get_page, put_page, __folio_put variants at high percentages
 
-    # RSS accuracy: compare approximate vs. precise RSS
-    cat /proc/<pid>/status | grep VmRSS       # uses approximate counter
-    cat /proc/<pid>/smaps_rollup | grep Rss   # forces precise accounting
-    # Large discrepancy on many-core systems indicates the percpu inaccuracy
+# RSS accuracy: compare approximate vs. precise RSS
+cat /proc/<pid>/status | grep VmRSS       # uses approximate counter
+cat /proc/<pid>/smaps_rollup | grep Rss   # forces precise accounting
+# Large discrepancy on many-core systems indicates the percpu inaccuracy
+```
 
 ## See also
 

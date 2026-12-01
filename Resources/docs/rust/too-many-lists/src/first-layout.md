@@ -21,7 +21,7 @@ transcribe this functional definition into Rust!
 For now we'll avoid generics to keep things simple. We'll only support
 storing signed 32-bit integers:
 
-```rust ,ignore
+```rust
 // in first.rs
 
 // pub says we want people outside this module to be able to use List
@@ -80,6 +80,7 @@ Lesse here...
 >
 > Creating a recursive data structure:
 >
+
 ```rust
 #[derive(Debug)]
 enum List<T> {
@@ -87,13 +88,16 @@ enum List<T> {
     Nil,
 }
 ```
+
 >
-```rust ,ignore
+
+```rust
 fn main() {
     let list: List<i32> = List::Cons(1, Box::new(List::Cons(2, Box::new(List::Nil))));
     println!("{:?}", list);
 }
 ```
+
 >
 > This will print `Cons(1, Box(Cons(2, Box(Nil))))`.
 >
@@ -109,7 +113,7 @@ Dang, docs rule.
 
 Ok, let's do that:
 
-```rust ,ignore
+```rust
 pub enum List {
     Empty,
     Elem(i32, Box<List>),
@@ -155,7 +159,7 @@ in memory.
 
 In general, if we have an enum like:
 
-```rust ,ignore
+```rust
 enum Foo {
     D1(T1),
     D2(T2),
@@ -216,7 +220,7 @@ trashes this property.
 Alright, I'm reasonably convinced Layout 1 is bad. How do we rewrite our List?
 Well, we could do something like:
 
-```rust ,ignore
+```rust
 pub enum List {
     Empty,
     ElemThenEmpty(i32),
@@ -237,7 +241,7 @@ layout took advantage of the *null pointer optimization*.
 We previously saw that every enum has to store a *tag* to specify which variant
 of the enum its bits represent. However, if we have a special kind of enum:
 
-```rust,ignore
+```rust
 enum Foo {
     A,
     B(ContainsANonNullPtr),
@@ -270,7 +274,7 @@ As before, a List is either Empty or has an element followed by another List.
 By representing the "has an element followed by another List" case by an
 entirely separate type, we can hoist the Box to be in a more optimal position:
 
-```rust ,ignore
+```rust
 struct Node {
     elem: i32,
     next: List,
@@ -315,7 +319,7 @@ private types. We could make all of `Node` totally public, but generally in Rust
 we favour keeping implementation details private. Let's make `List` a struct, so
 that we can hide the implementation details:
 
-```rust ,ignore
+```rust
 pub struct List {
     head: Link,
 }

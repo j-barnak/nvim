@@ -1,17 +1,14 @@
-Synchronization primitives in the Linux kernel. Part 3.
-================================================================================
+# Synchronization primitives in the Linux kernel. Part 3.
 
-Semaphores
---------------------------------------------------------------------------------
+## Semaphores
 
-This is the third part of the [chapter](https://0xax.gitbook.io/linux-insides/summary/syncprim) which describes synchronization primitives in the Linux kernel and in the previous part we saw special type of [spinlocks](https://en.wikipedia.org/wiki/Spinlock) - `queued spinlocks`. The previous [part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-2) was the last part which describes `spinlocks` related stuff. So we need to go ahead.
+This is the third part of the [chapter](045%20Synchronization%20primitives%20-%20Overview.md) which describes synchronization primitives in the Linux kernel and in the previous part we saw special type of [spinlocks](https://en.wikipedia.org/wiki/Spinlock) - `queued spinlocks`. The previous [part](047%20Synchronization%20primitives%20-%20Queued%20spinlocks.md) was the last part which describes `spinlocks` related stuff. So we need to go ahead.
 
 The next [synchronization primitive](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29) after `spinlock` which we will see in this part is [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29). We will start from theoretical side and will learn what is it `semaphore` and only after this, we will see how it is implemented in the Linux kernel as we did in the previous part.
 
 So, let's start.
 
-Introduction to the semaphores in the Linux kernel
---------------------------------------------------------------------------------
+## Introduction to the semaphores in the Linux kernel
 
 So, what is it `semaphore`? As you may guess - `semaphore` is yet another mechanism for support of thread or process synchronization. The Linux kernel already provides implementation of one synchronization mechanism - `spinlocks`, why do we need in yet another one? To answer on this question we need to know details of both of these mechanisms. We already familiar with the `spinlocks`, so let's start from this mechanism.
 
@@ -26,14 +23,13 @@ As usual synchronization primitive, a `semaphore` is based on a variable. This v
 
 In the first case, value of `semaphore` may be only `1` or `0`. In the second case value of `semaphore` any non-negative number. If the value of `semaphore` is greater than `1` it is called as `counting semaphore` and it allows to acquire a lock to more than `1` process. This allows us to keep records of available resources, when `spinlock` allows to hold a lock only on one task. Besides all of this, one more important thing that `semaphore` allows to sleep. Moreover when processes waits for a lock which is acquired by other process, the [scheduler](https://en.wikipedia.org/wiki/Scheduling_%28computing%29) may switch on another process.
 
-Semaphore API
---------------------------------------------------------------------------------
+## Semaphore API
 
 So, we know a little about `semaphores` from theoretical side, let's look on its implementation in the Linux kernel. All `semaphore` [API](https://en.wikipedia.org/wiki/Application_programming_interface) is located in the [include/linux/semaphore.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/semaphore.h) header file.
 
 We may see that the `semaphore` mechanism is represented by the following structure:
 
-```C
+```c
 struct semaphore {
 	raw_spinlock_t		lock;
 	unsigned int		count;
@@ -54,14 +50,14 @@ Before we will consider an [API](https://en.wikipedia.org/wiki/Application_progr
 
 ways. Let's look at the first approach. We are able to initialize a `semaphore` statically with the `DEFINE_SEMAPHORE` macro:
 
-```C
+```c
 #define DEFINE_SEMAPHORE(name)  \
          struct semaphore name = __SEMAPHORE_INITIALIZER(name, 1)
 ```
 
 as we may see, the `DEFINE_SEMAPHORE` macro provides ability to initialize only `binary` semaphore. The `DEFINE_SEMAPHORE` macro expands to the definition of the `semaphore` structure which is initialized with the `__SEMAPHORE_INITIALIZER` macro. Let's look at the implementation of this macro:
 
-```C
+```c
 #define __SEMAPHORE_INITIALIZER(name, n)              \
 {                                                                       \
         .lock           = __RAW_SPIN_LOCK_UNLOCKED((name).lock),        \
@@ -70,17 +66,17 @@ as we may see, the `DEFINE_SEMAPHORE` macro provides ability to initialize only 
 }
 ```
 
-The `__SEMAPHORE_INITIALIZER` macro takes the name of the future `semaphore` structure and does initialization of the fields of this structure. First of all we initialize a `spinlock` of the given `semaphore` with the `__RAW_SPIN_LOCK_UNLOCKED` macro. As you may remember from the [previous](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-1) parts, the `__RAW_SPIN_LOCK_UNLOCKED` is defined in the [include/linux/spinlock_types.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/spinlock_types.h) header file and expands to the `__ARCH_SPIN_LOCK_UNLOCKED` macro which just expands to zero or unlocked state:
+The `__SEMAPHORE_INITIALIZER` macro takes the name of the future `semaphore` structure and does initialization of the fields of this structure. First of all we initialize a `spinlock` of the given `semaphore` with the `__RAW_SPIN_LOCK_UNLOCKED` macro. As you may remember from the [previous](046%20Synchronization%20primitives%20-%20Introduction%20to%20spinlocks.md) parts, the `__RAW_SPIN_LOCK_UNLOCKED` is defined in the [include/linux/spinlock_types.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/spinlock_types.h) header file and expands to the `__ARCH_SPIN_LOCK_UNLOCKED` macro which just expands to zero or unlocked state:
 
-```C
+```c
 #define __ARCH_SPIN_LOCK_UNLOCKED       { { 0 } }
 ```
 
-The last two fields of the `semaphore` structure `count` and `wait_list` are initialized with the given value which represents count of available resources and empty [list](https://0xax.gitbook.io/linux-insides/summary/datastructures/linux-datastructures-1).
+The last two fields of the `semaphore` structure `count` and `wait_list` are initialized with the given value which represents count of available resources and empty [list](064%20Data%20Structures%20in%20the%20Linux%20Kernel%20-%20Doubly%20linked%20list.md).
 
 The second way to initialize a `semaphore` structure is to pass the `semaphore` and number of available resources to the `sema_init` function which is defined in the [include/linux/semaphore.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/semaphore.h) header file:
 
-```C
+```c
 static inline void sema_init(struct semaphore *sem, int val)
 {
        static struct lock_class_key __key;
@@ -89,11 +85,11 @@ static inline void sema_init(struct semaphore *sem, int val)
 }
 ```
 
-Let's consider implementation of this function. It looks pretty easy and actually it does almost the same. Thus function executes initialization of the given `semaphore` with the `__SEMAPHORE_INITIALIZER` macro which we just saw. As I already wrote in the previous parts of this [chapter](https://0xax.gitbook.io/linux-insides/summary/syncprim), we will skip the stuff which is related to the [lock validator](https://www.kernel.org/doc/Documentation/locking/lockdep-design.txt) of the Linux kernel.
+Let's consider implementation of this function. It looks pretty easy and actually it does almost the same. Thus function executes initialization of the given `semaphore` with the `__SEMAPHORE_INITIALIZER` macro which we just saw. As I already wrote in the previous parts of this [chapter](045%20Synchronization%20primitives%20-%20Overview.md), we will skip the stuff which is related to the [lock validator](https://www.kernel.org/doc/Documentation/locking/lockdep-design.txt) of the Linux kernel.
 
 So, from now we are able to initialize a `semaphore` let's look at how to lock and unlock. The Linux kernel provides following [API](https://en.wikipedia.org/wiki/Application_programming_interface) to manipulate `semaphores`:
 
-```
+```c
 void down(struct semaphore *sem);
 void up(struct semaphore *sem);
 int  down_interruptible(struct semaphore *sem);
@@ -106,11 +102,11 @@ The first two functions: `down` and `up` are for acquiring and releasing of the 
 
 The `down_killable` function does the same as the `down_interruptible` function, but set the `TASK_KILLABLE` flag for the current process. This means that the waiting process may be interrupted by the kill signal.
 
-The `down_trylock` function is similar on the `spin_trylock` function. This function tries to acquire a lock and exit if this operation was unsuccessful. In this case the process which wants to acquire a lock, will not wait. The last `down_timeout` function tries to acquire a lock. It will be interrupted in a waiting state when the given timeout will be expired. Additionally, you may notice that the timeout is in [jiffies](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1)
+The `down_trylock` function is similar on the `spin_trylock` function. This function tries to acquire a lock and exit if this operation was unsuccessful. In this case the process which wants to acquire a lock, will not wait. The last `down_timeout` function tries to acquire a lock. It will be interrupted in a waiting state when the given timeout will be expired. Additionally, you may notice that the timeout is in [jiffies](038%20Timers%20and%20time%20management%20-%20Introduction.md)
 
 We just saw definitions of the `semaphore` [API](https://en.wikipedia.org/wiki/Application_programming_interface). We will start from the `down` function. This function is defined in the [kernel/locking/semaphore.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file. Let's look on the implementation function:
 
-```C
+```c
 void down(struct semaphore *sem)
 {
         unsigned long flags;
@@ -131,7 +127,7 @@ As you already may guess, the main work is done between the `raw_spin_lock_irqsa
 
 The `__down` function is defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file and its implementation looks:
 
-```C
+```c
 static noinline void __sched __down(struct semaphore *sem)
 {
         __down_common(sem, TASK_UNINTERRUPTIBLE, MAX_SCHEDULE_TIMEOUT);
@@ -146,7 +142,7 @@ The `__down` function just calls the `__down_common` function with three paramet
 
 Before we will consider implementation of the `__down_common` function, notice that implementation of the `down_trylock`, `down_timeout` and `down_killable` functions based on the `__down_common` too:
 
-```C
+```c
 static noinline int __sched __down_interruptible(struct semaphore *sem)
 {
         return __down_common(sem, TASK_INTERRUPTIBLE, MAX_SCHEDULE_TIMEOUT);
@@ -155,7 +151,7 @@ static noinline int __sched __down_interruptible(struct semaphore *sem)
 
 The `__down_killable`:
 
-```C
+```c
 static noinline int __sched __down_killable(struct semaphore *sem)
 {
         return __down_common(sem, TASK_KILLABLE, MAX_SCHEDULE_TIMEOUT);
@@ -164,7 +160,7 @@ static noinline int __sched __down_killable(struct semaphore *sem)
 
 And the `__down_timeout`:
 
-```C
+```c
 static noinline int __sched __down_timeout(struct semaphore *sem, long timeout)
 {
         return __down_common(sem, TASK_UNINTERRUPTIBLE, timeout);
@@ -173,20 +169,20 @@ static noinline int __sched __down_timeout(struct semaphore *sem, long timeout)
 
 Now let's look at the implementation of the `__down_common` function. This function is defined in the [kernel/locking/semaphore.c](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file too and starts from the definition of the two following local variables:
 
-```C
+```c
 struct task_struct *task = current;
 struct semaphore_waiter waiter;
 ```
 
 The first represents current task for the local processor which wants to acquire a lock. The `current` is a macro which is defined in the [arch/x86/include/asm/current.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/current.h) header file:
 
-```C
+```c
 #define current get_current()
 ```
 
-Where the `get_current` function returns value of the `current_task` [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1) variable:
+Where the `get_current` function returns value of the `current_task` [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md) variable:
 
-```C
+```c
 DECLARE_PER_CPU(struct task_struct *, current_task);
 
 static __always_inline struct task_struct *get_current(void)
@@ -197,7 +193,7 @@ static __always_inline struct task_struct *get_current(void)
 
 The second variable is `waiter` represents an entry of a `semaphore.wait_list` list:
 
-```C
+```c
 struct semaphore_waiter {
         struct list_head list;
         struct task_struct *task;
@@ -207,7 +203,7 @@ struct semaphore_waiter {
 
 Next we add current task to the `wait_list` and fill `waiter` fields after definition of these variables:
 
-```C
+```c
 list_add_tail(&waiter.list, &sem->wait_list);
 waiter.task = task;
 waiter.up = false;
@@ -215,7 +211,7 @@ waiter.up = false;
 
 In the next step we join into the following infinite loop:
 
-```C
+```c
 for (;;) {
         if (signal_pending_state(state, task))
             goto interrupted;
@@ -236,7 +232,7 @@ for (;;) {
 
 In the previous piece of code we set `waiter.up` to `false`. So, a task will spin in this loop while `up` will not be set to `true`. This loop starts from the check that the current task is in the `pending` state or in other words flags of this task contains `TASK_INTERRUPTIBLE` or `TASK_WAKEKILL` flag. As I already wrote above a task may be interrupted by [signal](https://en.wikipedia.org/wiki/Unix_signal) during wait of ability to acquire a lock. The `signal_pending_state` function is defined in the [include/linux/sched.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/sched.h) source code file and looks:
 
-```C
+```c
 static inline int signal_pending_state(long state, struct task_struct *p)
 {
          if (!(state & (TASK_INTERRUPTIBLE | TASK_WAKEKILL)))
@@ -250,7 +246,7 @@ static inline int signal_pending_state(long state, struct task_struct *p)
 
 We check that the `state` [bitmask](https://en.wikipedia.org/wiki/Mask_%28computing%29) contains `TASK_INTERRUPTIBLE` or `TASK_WAKEKILL` bits and if the bitmask does not contain this bit we exit. At the next step we check that the given task has a pending signal and exit if there is not. In the end we just check `TASK_INTERRUPTIBLE` bit in the `state` bitmask again or the [SIGKILL](https://en.wikipedia.org/wiki/Unix_signal#SIGKILL) signal. So, if our task has a pending signal, we will jump at the `interrupted` label:
 
-```C
+```c
 interrupted:
     list_del(&waiter.list);
     return -EINTR;
@@ -258,14 +254,14 @@ interrupted:
 
 where we delete task from the list of lock waiters and return the `-EINTR` [error code](https://en.wikipedia.org/wiki/Errno.h). If a task has no pending signal, we check the given timeout and if it is less or equal zero:
 
-```C
+```c
 if (unlikely(timeout <= 0))
     goto timed_out;
 ```
 
 we jump at the `timed_out` label:
 
-```C
+```c
 timed_out:
     list_del(&waiter.list);
     return -ETIME;
@@ -273,13 +269,13 @@ timed_out:
 
 Where we do almost the same that we did in the `interrupted` label. We delete task from the list of lock waiters, but return the `-ETIME` error code. If a task has no pending signal and the given timeout is not expired yet, the given `state` will be set in the given task:
 
-```C
+```c
 __set_task_state(task, state);
 ```
 
 and call the `schedule_timeout` function:
 
-```C
+```c
 raw_spin_unlock_irq(&sem->lock);
 timeout = schedule_timeout(timeout);
 raw_spin_lock_irq(&sem->lock);
@@ -291,7 +287,7 @@ That is all about the `__down_common` function. A task which wants to acquire a 
 
 The `up` function is defined in the [same](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/kernel/locking/semaphore.c) source code file as `down` function. As we already know, the main purpose of this function is to release a lock. This function looks:
 
-```C
+```c
 void up(struct semaphore *sem)
 {
         unsigned long flags;
@@ -308,7 +304,7 @@ EXPORT_SYMBOL(up);
 
 It looks almost the same as the `down` function. There are only two differences here. First of all we increment a counter of a `semaphore` if the list of waiters is empty. In other way we call the `__up` function from the same source code file. If the list of waiters is not empty we need to allow the first task from the list to acquire a lock:
 
-```C
+```c
 static noinline void __sched __up(struct semaphore *sem)
 {
         struct semaphore_waiter *waiter = list_first_entry(&sem->wait_list,
@@ -323,8 +319,7 @@ Here we takes the first task from the list of waiters, delete it from the list, 
 
 That's all.
 
-Conclusion
---------------------------------------------------------------------------------
+## Conclusion
 
 This is the end of the third part of the [synchronization primitives](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29) chapter in the Linux kernel. In the two previous parts we already met the first synchronization primitive `spinlock` provided by the Linux kernel which is implemented as `ticket spinlock` and used for a very short time locks. In this part we saw yet another synchronization primitive - [semaphore](https://en.wikipedia.org/wiki/Semaphore_%28programming%29) which is used for long time locks as it leads to [context switch](https://en.wikipedia.org/wiki/Context_switch). In the next part we will continue to dive into synchronization primitives in the Linux kernel and will see next synchronization primitive - [mutex](https://en.wikipedia.org/wiki/Mutual_exclusion).
 
@@ -332,8 +327,7 @@ If you have questions or suggestions, feel free to ping me in twitter [0xAX](htt
 
 **Please note that English is not my first language and I am really sorry for any inconvenience. If you found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
 
-Links
---------------------------------------------------------------------------------
+## Links
 
 * [spinlocks](https://en.wikipedia.org/wiki/Spinlock)
 * [synchronization primitive](https://en.wikipedia.org/wiki/Synchronization_%28computer_science%29)
@@ -342,13 +336,13 @@ Links
 * [preemption](https://en.wikipedia.org/wiki/Preemption_%28computing%29)
 * [deadlocks](https://en.wikipedia.org/wiki/Deadlock)
 * [scheduler](https://en.wikipedia.org/wiki/Scheduling_%28computing%29)
-* [Doubly linked list in the Linux kernel](https://0xax.gitbook.io/linux-insides/summary/datastructures/linux-datastructures-1)
-* [jiffies](https://0xax.gitbook.io/linux-insides/summary/timers/linux-timers-1)
+* [Doubly linked list in the Linux kernel](064%20Data%20Structures%20in%20the%20Linux%20Kernel%20-%20Doubly%20linked%20list.md)
+* [jiffies](038%20Timers%20and%20time%20management%20-%20Introduction.md)
 * [interrupts](https://en.wikipedia.org/wiki/Interrupt)
-* [per-cpu](https://0xax.gitbook.io/linux-insides/summary/concepts/linux-cpu-1)
+* [per-cpu](059%20Kernel%20mechanisms%20-%20Per-CPU%20variables.md)
 * [bitmask](https://en.wikipedia.org/wiki/Mask_%28computing%29)
 * [SIGKILL](https://en.wikipedia.org/wiki/Unix_signal#SIGKILL)
 * [errno](https://en.wikipedia.org/wiki/Errno.h)
 * [API](https://en.wikipedia.org/wiki/Application_programming_interface)
 * [mutex](https://en.wikipedia.org/wiki/Mutual_exclusion)
-* [Previous part](https://0xax.gitbook.io/linux-insides/summary/syncprim/linux-sync-2)
+* [Previous part](047%20Synchronization%20primitives%20-%20Queued%20spinlocks.md)

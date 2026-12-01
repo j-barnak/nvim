@@ -10,8 +10,7 @@ can still be used. Note that types that implement the
 [`Drop` trait][droptrait] cannot be partially moved from, because
 its `drop` method would use it afterwards as a whole.
 
-
-```rust,editable
+```rust
 fn main() {
     #[derive(Debug)]
     struct Person {
@@ -54,7 +53,7 @@ variable `age`. If `Person.age` were stored on the stack, `ref` would
 not be required as the definition of `age` would copy the data from
 `person.age` without moving it.)
 
-### See also:
+## See also:
 
 [destructuring][destructuring]
 

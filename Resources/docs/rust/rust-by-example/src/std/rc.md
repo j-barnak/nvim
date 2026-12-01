@@ -12,7 +12,7 @@ both the `Rc` and the value are all dropped.
 Cloning an `Rc` never performs a deep copy. Cloning creates just another pointer
 to the wrapped value, and increments the count.
 
-```rust,editable
+```rust
 use std::rc::Rc;
 
 fn main() {
@@ -52,7 +52,7 @@ fn main() {
 }
 ```
 
-### See also:
+## See also:
 
 [std::rc][1] and [std::sync::arc][2].
 

@@ -32,28 +32,24 @@ Hub. For example: [`alpine:latest`](https://hub.docker.com/_/alpine),
 [`busybox:latest`](https://hub.docker.com/_/busybox). When interacting with the
 Registry API, you'll need to prepend `library/` to the image names.
 
-{{#lang_is_rust}}
-Since Rust doesn't have an archive extraction utility in its stdlib, you
-might want to shell out and use `tar`.
+> [!NOTE] Rust
+> Since Rust doesn't have an archive extraction utility in its stdlib, you
+> might want to shell out and use `tar`.
+>
+> You can use the [reqwest](https://crates.io/crates/reqwest) crate to make
+> HTTP requests, we've included it in the `Cargo.toml` file. We've also included
+> [serde_json](https://crates.io/crates/serde_json) to help with parsing JSON.
 
-You can use the [reqwest](https://crates.io/crates/reqwest) crate to make
-HTTP requests, we've included it in the `Cargo.toml` file. We've also included
-[serde_json](https://crates.io/crates/serde_json) to help with parsing JSON.
-{{/lang_is_rust}}
+> [!NOTE] Go
+> Since Go doesn't have an archive extraction utility in its stdlib, you
+> might want to shell out and use `tar`.
 
-{{#lang_is_go}}
-Since Go doesn't have an archive extraction utility in its stdlib, you
-might want to shell out and use `tar`.
-{{/lang_is_go}}
+> [!NOTE] Nim
+> Since Nim doesn't have an archive extraction utility in its stdlib, you
+> might want to shell out and use `tar`.
 
-{{#lang_is_nim}}
-Since Nim doesn't have an archive extraction utility in its stdlib, you
-might want to shell out and use `tar`.
-{{/lang_is_nim}}
-
-{{#lang_is_c}}
-Since C doesn't have an archive extraction utility in its stdlib, you
-might want to shell out and use `tar`.
-
-You can assume that `libcurl` is available in the build environment.
-{{/lang_is_c}}
+> [!NOTE] C
+> Since C doesn't have an archive extraction utility in its stdlib, you
+> might want to shell out and use `tar`.
+>
+> You can assume that `libcurl` is available in the build environment.

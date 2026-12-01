@@ -23,7 +23,7 @@ destroyed while these threads are still running. (When you need to share non-`st
 threads, you can use a smart pointer like `Arc` to keep the data alive and avoid non-`static`
 lifetimes.)
 
-```rust,editable
+```rust
 use std::thread;
 
 // This is the `main` thread
@@ -117,14 +117,14 @@ fn main() {
 }
 ```
 
-### Assignments
+## Assignments
 
 It is not wise to let our number of threads depend on user inputted data.
 What if the user decides to insert a lot of spaces? Do we _really_ want to spawn 2,000 threads?
 Modify the program so that the data is always chunked into a limited number of chunks,
 defined by a static constant at the beginning of the program.
 
-### See also:
+## See also:
 
 * [Threads][thread]
 * [vectors][vectors] and [iterators][iterators]

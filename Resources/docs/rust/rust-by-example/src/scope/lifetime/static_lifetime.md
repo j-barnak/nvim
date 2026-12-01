@@ -3,7 +3,7 @@
 Rust has a few reserved lifetime names. One of those is `'static`. You
 might encounter it in two situations:
 
-```rust, ignore
+```rust
 // A reference with 'static lifetime:
 let s: &'static str = "hello world";
 
@@ -28,7 +28,7 @@ are stored in the read-only memory of the binary:
 
 See the following example for a display of each method:
 
-```rust,editable
+```rust
 // Make a constant with `'static` lifetime.
 static NUM: i32 = 18;
 
@@ -69,7 +69,7 @@ demonstrate, the below example uses
 to dynamically create `'static` references. In that case it definitely doesn't
 live for the entire duration, but only from the leaking point onward.
 
-```rust,editable,compile_fail
+```rust
 extern crate rand;
 use rand::Fill;
 
@@ -97,7 +97,7 @@ It's important to understand this means that any owned data always passes
 a `'static` lifetime bound, but a reference to that owned data generally
 does not:
 
-```rust,editable,compile_fail
+```rust
 use std::fmt::Debug;
 
 fn print_it(input: impl Debug + 'static) {
@@ -117,7 +117,7 @@ fn main() {
 
 The compiler will tell you:
 
-```ignore
+```rust
 error[E0597]: `i` does not live long enough
   --> src/lib.rs:15:15
    |

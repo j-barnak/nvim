@@ -1,7 +1,6 @@
-Introduction
----------------
+# Introduction
 
-During the writing of the [linux-insides](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md) book I have received many emails with questions related to the [linker](https://en.wikipedia.org/wiki/Linker_%28computing%29) script and linker-related subjects. So I've decided to write this to cover some aspects of the linker and the linking of object files.
+During the writing of the [linux-insides](000%20Overview.md#table-of-contents) book I have received many emails with questions related to the [linker](https://en.wikipedia.org/wiki/Linker_%28computing%29) script and linker-related subjects. So I've decided to write this to cover some aspects of the linker and the linking of object files.
 
 If we open the `Linker` page on Wikipedia, we will see following definition:
 
@@ -9,8 +8,7 @@ If we open the `Linker` page on Wikipedia, we will see following definition:
 
 If you've written at least one program on C in your life, you will have seen files with the `*.o` extension. These files are [object files](https://en.wikipedia.org/wiki/Object_file). Object files are blocks of machine code and data with placeholder addresses that reference data and functions in other object files or libraries, as well as a list of its own functions and data. The main purpose of the linker is collect/handle the code and data of each object file, turning it into the final executable file or library. In this post we will try to go through all aspects of this process. Let's start.
 
-Linking process
----------------
+## Linking process
 
 Let's create a simple project with the following structure:
 
@@ -23,7 +21,7 @@ Let's create a simple project with the following structure:
 
 Our `main.c` source code file contains:
 
-```C
+```c
 #include <stdio.h>
 
 #include "lib.h"
@@ -36,7 +34,7 @@ int main(int argc, char **argv) {
 
 The `lib.c` file contains:
 
-```C
+```c
 int factorial(int base) {
 	int res,i = 1;
 
@@ -55,7 +53,7 @@ int factorial(int base) {
 
 And the `lib.h` file contains:
 
-```C
+```c
 #ifndef LIB_H
 #define LIB_H
 
@@ -66,14 +64,14 @@ int factorial(int base);
 
 Now let's compile only the `main.c` source code file with:
 
-```
+```console
 $ gcc -c main.c
 ```
 
 If we look inside the outputted object file with the `nm` util, we will see the
 following output:
 
-```
+```console
 $ nm -A main.o
 main.o:                 U factorial
 main.o:0000000000000000 T main
@@ -88,7 +86,7 @@ The `nm` util allows us to see the list of symbols from the given object file. I
 
 What can we understand from the output of `nm` so far? The `main.o` object file contains the local symbol `main` at address `0000000000000000` (it will be filled with the correct address after it is linked), and two unresolved symbols. We can see all of this information in the disassembly output of the `main.o` object file:
 
-```
+```console
 $ objdump -S main.o
 
 main.o:     file format elf64-x86-64
@@ -113,7 +111,7 @@ Disassembly of section .text:
 
 Here we are interested only in the two `callq` operations. The two `callq` operations contain `linker stubs`, or the function name and offset from it to the next instruction. These stubs will be updated to the real addresses of the functions. We can see these functions' names within the following `objdump` output:
 
-```
+```console
 $ objdump -S -r main.o
 
 ...
@@ -129,8 +127,7 @@ $ objdump -S -r main.o
 
 The `-r` or `--reloc ` flags of the `objdump` util print the `relocation` entries of the file. Now let's look in more detail at the relocation process.
 
-Relocation
-------------
+## Relocation
 
 Relocation is the process of connecting symbolic references with symbolic definitions. Let's look at the previous snippet from the `objdump` output:
 
@@ -150,7 +147,7 @@ Generate code for the small code model: the program and its symbols must be link
 
 Of course we didn't pass this option to the `gcc` when we compiled the `main.c`, but it is the default. We know that our program will be linked in the lower 2 GB of the address space from the `gcc` manual extract above. Four bytes is therefore enough for this. So we have the opcode of the `call` instruction and an unknown address. When we compile `main.c` with all its dependencies to an executable file, and then look at the factorial call, we see:
 
-```
+```console
 $ gcc main.c lib.c -o factorial | objdump -S factorial | grep factorial
 
 factorial:     file format elf64-x86-64
@@ -185,7 +182,7 @@ Disassembly of section .init:
 
 Not that it starts at the `0x00000000004003a8` address relative to the `glibc` code. We can check it also in the [ELF](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format) output by running `readelf`:
 
-```
+```console
 $ readelf -d factorial | grep \(INIT\)
  0x000000000000000c (INIT)               0x4003a8
  ```
@@ -203,12 +200,11 @@ What we have seen in this section is the `relocation` process. This process assi
 
 Ok, now that we know a little about linkers and relocation, it is time to learn more about linkers by linking our object files.
 
-GNU linker
------------------
+## GNU linker
 
 As you can understand from the title, I will use [GNU linker](https://en.wikipedia.org/wiki/GNU_linker) or just `ld` in this post. Of course we can use `gcc` to link our `factorial` project:
 
-```
+```console
 $ gcc main.c lib.o -o factorial
 ```
 
@@ -239,7 +235,7 @@ ld main.o lib.o -o factorial
 
 Try to do it and you will get following error:
 
-```
+```console
 $ ld main.o lib.o -o factorial
 ld: warning: cannot find entry symbol _start; defaulting to 00000000004000b0
 main.o: In function `main':
@@ -253,7 +249,7 @@ Here we can see two problems:
 
 First of all let's try to understand what is this `_start` entry symbol that appears to be required for our program to run? When I started to learn programming I learned that the `main` function is the entry point of the program. I think you learned this too :) But it actually isn't the entry point, it's `_start` instead. The `_start` symbol is defined in the `crt1.o` object file. We can find it with the following command:
 
-```
+```console
 $ objdump -S /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crt1.o
 
 /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crt1.o:     file format elf64-x86-64
@@ -291,7 +287,7 @@ Unfortunately we will see even more errors. We can see here old error about unde
 
 The `_start` symbol is defined in the [sysdeps/x86_64/start.S](https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/x86_64/start.S;h=0d27a38e9c02835ce17d1c9287aa01be222e72eb;hb=HEAD) assembly file in the `glibc` source code. We can find following assembly code lines there:
 
-```assembly
+```asm
 mov $__libc_csu_fini, %R8_LP
 mov $__libc_csu_init, %RCX_LP
 ...
@@ -307,7 +303,7 @@ define the function prologs/epilogs for the .init and .fini sections (with the `
 
 The `crtn.o` object file contains these `.init` and `.fini` sections:
 
-```
+```console
 $ objdump -S /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crtn.o
 
 0000000000000000 <.init>:
@@ -323,7 +319,7 @@ Disassembly of section .fini:
 
 And the `crti.o` object file contains the `_init` and `_fini` symbols. Let's try to link again with these two object files:
 
-```
+```console
 $ ld \
 /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crt1.o \
 /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crti.o \
@@ -333,7 +329,7 @@ $ ld \
 
 And anyway we will get the same errors. Now we need to pass `-lc` option to the `ld`. This option will search for the standard library in the paths present in the `$LD_LIBRARY_PATH` environment variable. Let's try to link again with the `-lc` option:
 
-```
+```console
 $ ld \
 /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crt1.o \
 /usr/lib/gcc/x86_64-linux-gnu/4.9/../../../x86_64-linux-gnu/crti.o \
@@ -343,14 +339,14 @@ $ ld \
 
 Finally we get an executable file, but if we try to run it, we will get strange results:
 
-```
+```console
 $ ./factorial
 bash: ./factorial: No such file or directory
 ```
 
 What's the problem here? Let's look on the executable file with the [readelf](https://sourceware.org/binutils/docs/binutils/readelf.html) util:
 
-```
+```console
 $ readelf -l factorial
 
 Elf file type is EXEC (Executable file)
@@ -397,7 +393,7 @@ Note on the strange line:
 
 The `.interp` section in the `elf` file holds the path name of a program interpreter or in another words the `.interp` section simply contains an `ascii` string that is the name of the dynamic linker. The dynamic linker is the part of Linux that loads and links shared libraries needed by an executable when it is executed, by copying the content of libraries from disk to RAM. As we can see in the output of the `readelf` command it is placed in the `/lib64/ld-linux-x86-64.so.2` file for the `x86_64` architecture. Now let's add the `-dynamic-linker` option with the path of `ld-linux-x86-64.so.2` to the `ld` call and will see the following results:
 
-```
+```console
 $ gcc -c main.c lib.c
 
 $ ld \
@@ -410,7 +406,7 @@ $ ld \
 
 Now we can run it as normal executable file:
 
-```
+```console
 $ ./factorial
 
 factorial of 5 is: 120
@@ -418,7 +414,7 @@ factorial of 5 is: 120
 
 It works! With the first line we compile the `main.c` and the `lib.c` source code files to object files. We will get the `main.o` and the `lib.o` after execution of the `gcc`:
 
-```
+```console
 $ file lib.o main.o
 lib.o:  ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
 main.o: ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
@@ -426,14 +422,13 @@ main.o: ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
 
 and after this we link object files of our program with the needed system object files and libraries. We just saw a simple example of how to compile and link a C program with the `gcc` compiler and `GNU ld` linker. In this example we have used a couple command line options of the `GNU linker`, but it supports much more command line options than `-o`, `-dynamic-linker`, etc... Moreover `GNU ld` has its own language that allows to control the linking process. In the next two paragraphs we will look into it.
 
-Useful command line options of the GNU linker
-----------------------------------------------
+## Useful command line options of the GNU linker
 
 As I already wrote and as you can see in the manual of the `GNU linker`, it has a big set of command line options. We've seen a couple of options in this post: `-o <output>` - that tells `ld` to produce an output file called `output` as the result of linking, `-l<name>` that adds the archive or object file specified by the name, `-dynamic-linker` that specifies the name of the dynamic linker. Of course `ld` supports much more command line options, let's look at some of them.
 
 The first useful command line option is `@file`. In this case the `file` specifies filename where command line options will be read. For example we can create file with the name `linker.ld`, put there our command line arguments from the previous example and execute it with:
 
-```
+```console
 $ ld @linker.ld
 ```
 
@@ -447,13 +442,13 @@ LDFLAGS_vmlinux = --defsym _kernel_bss_size=$(KBSS_SZ)
 
 As we already know, it defines the `_kernel_bss_size` symbol with the size of the `.bss` section in the output file. This symbol will be used in the first [assembly file](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/arm/boot/compressed/head.S) that will be executed during kernel decompression:
 
-```assembly
+```asm
 ldr r5, =_kernel_bss_size
 ```
 
 The next command line options is the `-shared` that allows us to create shared library. The `-M` or `-map <filename>` command line option prints the linking map with the information about symbols. In our case:
 
-```
+```console
 $ ld -M @linker.ld
 ...
 ...
@@ -476,8 +471,7 @@ $ ld -M @linker.ld
 
 Of course the `GNU linker` supports standard command line options: `--help` and `--version` that prints common help of the usage of the `ld` and its version. That's all about command line options of the `GNU linker`. Of course it is not the full set of command line options supported by the `ld` util. You can find the complete documentation of the `ld` util in the manual.
 
-Control Language linker
-----------------------------------------------
+## Control Language linker
 
 As I wrote previously, `ld` has support for its own language. It accepts Linker Command Language files written in a superset of AT&T's Link Editor Command Language syntax, to provide explicit and total control over the linking process. Let's look on its details.
 
@@ -491,7 +485,7 @@ With the linker language we can control:
 
 Commands written in the linker control language are usually placed in a file called linker script. We can pass it to `ld` with the `-T` command line option. The main command in a linker script is the `SECTIONS` command. Each linker script must contain this command and it determines the `map` of the output file. The special variable `.` contains current position of the output. Let's write a simple assembly program and we will look at how we can use a linker script to control linking of this program. We will take a hello world program for this example:
 
-```assembly
+```asm
 .data
         msg:    .ascii  "hello, world!\n"
 
@@ -513,14 +507,14 @@ _start:
 
 We can compile and link it with the following commands:
 
-```
+```console
 $ as -o hello.o hello.asm
 $ ld -o hello hello.o
 ```
 
 Our program consists from two sections: `.text` contains code of the program and `.data` contains initialized variables. Let's write simple linker script and try to link our `hello.asm` assembly file with it. Our script is:
 
-```
+```c
 /*
  * Linker script for the factorial
  */
@@ -546,14 +540,14 @@ On the first three lines you can see a comment written in `C` style. After it th
 
 We can compile and link it with the following command:
 
-```
+```console
 $ as -o hello.o hello.S && ld -T linker.script && ./hello
 hello, world!
 ```
 
 If we look inside it with the `objdump` util, we can see that `.text` section starts from the address `0x200000` and the `.data` sections starts from the address `0x400000`:
 
-```
+```console
 $ objdump -D hello
 
 Disassembly of section .text:
@@ -569,7 +563,7 @@ Disassembly of section .data:
   ...
 ```
 
-Apart from the commands we have already seen, there are a few others. The first is the `ASSERT(exp, message)` that ensures that given expression is not zero. If it is zero, then exit the linker with an error code and print the given error message. If you've read about Linux kernel booting process in the [linux-insides](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md) book, you may know that the setup header of the Linux kernel has offset `0x1f1`. In the linker script of the Linux kernel we can find a check for this:
+Apart from the commands we have already seen, there are a few others. The first is the `ASSERT(exp, message)` that ensures that given expression is not zero. If it is zero, then exit the linker with an error code and print the given error message. If you've read about Linux kernel booting process in the [linux-insides](000%20Overview.md#table-of-contents) book, you may know that the setup header of the Linux kernel has offset `0x1f1`. In the linker script of the Linux kernel we can find a check for this:
 
 ```
 . = ASSERT(hdr == 0x1f1, "The setup header has the wrong offset!");
@@ -619,8 +613,7 @@ As you already may have noted, the syntax for expressions in the linker script l
 
 That's all.
 
-Conclusion
------------------
+## Conclusion
 
 This is the end of the post about linkers. We learned many things about linkers in this post, such as what is a linker and why it is needed, how to use it, etc..
 
@@ -628,10 +621,9 @@ If you have any questions or suggestions, write me an [email](mailto:kuleshovmai
 
 Please note that English is not my first language, and I am really sorry for any inconvenience. If you find any mistakes please let me know via email or send a PR.
 
-Links
------------------
+## Links
 
-* [Book about Linux kernel insides](https://github.com/0xAX/linux-insides/blob/master/SUMMARY.md)
+* [Book about Linux kernel insides](000%20Overview.md#table-of-contents)
 * [linker](https://en.wikipedia.org/wiki/Linker_%28computing%29)
 * [object files](https://en.wikipedia.org/wiki/Object_file)
 * [glibc](https://en.wikipedia.org/wiki/GNU_C_Library)

@@ -1,0 +1,181 @@
+# [Exploitation] 2020: "Locating the kernel PGD on Android/aarch64" by Vitaly Nikolenko
+
+Locating the kernel PGD on Android/aarch64
+
+by [Vitaly Nikolenko](https://twitter.com/vnik5287)
+
+------------------------------------------------------------------------
+
+Posted on December 21, 2020 at 6:40PM
+
+------------------------------------------------------------------------
+
+Thought I'd do a quick post explaining what I was trying to say in my [tweet](https://twitter.com/vnik5287/status/1339880775097847810) since all the questions/comments were mostly "but you need some arbitrary read to read that page" or "but you need to know where `_text` is on a KASLR enabled device." Yes and yes to both of these. I was referring to a post-exploitation technique where you already have some arbitrary/partial kernel read/write working.
+
+Why would you want to locate the kernel PGD (read `&swapper_pg_dir`)? To bypass certain kernel exploitation mitigations on certain devices. If that doesn't make sense, go back and re-read KSMA (kernel space mirroring attack) or at least that's what the term was coined as on Android/aarch64 after it was simply called "modifying page tables" on x86 back in the days. But in ~~vulnerability~~ research, as you may know, everything old is new again.
+
+Hopefully that clears up the intention to find the PGD. So in order to locate the kernel PGD (or to be specific the address where `ttbr1` points to), you need to know where the `_text` starts. If you have access to `kallsyms` - great, just extract it from there. If not, search for the kernel magic (yes, kernel magic is real!) - generally start with a known text address ideally as close to the start of the text segment as possible and work your way backwards until you find the kernel magic value. The page containing the kernel magic has two useful values (1) kernel text offset and (2) kernel image size.
+
+```
+sunfish:/ # grep _text /proc/kallsyms | head -1
+ffffff93e7880000 T _text
+```
+
+For example, on my test device with KASLR enabled, the second and third qwords below are the kernel text offset and image size. If you know the virtual address of `_text` or any virtual address within that page, the PGD can be located by adding the image size to the `_text` and subtracting two pages:
+
+```
+(gdb) x/4xg 0xffffff93e7880000
+0xffffff93e7880000:     0x0000000014608000      0x0000000000080000
+0xffffff93e7880010:     0x0000000002426000      0x000000000000000a
+(gdb) 
+
+(gdb) x/xg 0xffffff93e7880000 + 0x0000000002426000 - 0x2000
+0xffffff93e9ca4000:     0x00000001f303f003
+(gdb) p/x &swapper;_pg_dir
+$1 = 0xffffff93e9ca4000
+```
+
+If the virtual address of `_text` segment is not known, the kernel PGD can be found in physmap as well. Assuming physmap is not randomised, we have the following:
+
+```
+(gdb) x/xg 0xffffffc000000000 + 0x0000000002086000 + 0x0000000000080000 - 0x2000
+0xffffffc002104000:     0x00000001fa7fe003
+```
+
+where `0x80000` is the kernel text offset from above. If physmap is randomised, we can still search for certain markers (kernel magic?) and find the physmap slide.
+
+Now that we know where the PGD is, let's walk the page tables manually as a demo. The goal is to find the PTE for `0xffffff93e7880000`, i.e., current `_text` address on the device with 39-bit virtual address space (currently all mainstream Android mobile devices on the market) and no KASLR for simplicity.
+
+First let's get the page table indices from the virtual address:
+
+```
+(0xffffff8008080000 & 0x7fc0000000) >> 30 => 0 (pgd / pud)
+(0xffffff8008080000 & 0x3fe00000) >> 21 => 0x40 (pmd)
+(0xffffff8008080000 & 0x1ff000) >> 12 => 0x80 (pte)
+```
+
+i.e., standard 39-bit VA with 4k pages configuration.
+
+The physical address of the pmd is then `0x1fa7fe000` (bits 12:47 extracted from the pgd descriptor):
+
+```
+(gdb) x/3xg 0xffffff8008080000
+0xffffff8008080000 <_text>:     0x0000000014608000      0x0000000000080000
+0xffffff8008080010 <_text+16>:  0x0000000002086000
+(gdb) x/xg 0xffffff8008080000 + 0x2086000 - 0x2000
+0xffffff800a104000:     0x00000001fa7fe003
+```
+
+Since we're walking the page tables manually, we need to convert this physical address into the virtual (physmap) address:
+
+```
+(gdb) p/x memstart_addr
+$1 = 0x80000000
+```
+
+This gives us the first physical address (where physical mapping starts). Then to convert this to a virtual address in physmap, we add the physmap offset and subtract the physical start offset shown above:
+
+```
+(gdb) p/x 0xffffffc000000000 + 0x1fa7fe000 - 0x80000000
+$3 = 0xffffffc17a7fe000
+```
+
+This time, the pmd index is `0x40` and all descriptors (block, table, page) are 8 bytes:
+
+```
+(gdb) x/xg 0xffffffc17a7fe000 + 0x40 * 8
+0xffffffc17a7fe200:     0x00000001fa7fd003
+```
+
+Finally, the page descriptor (at offset `0x80`) can be obtained using the same approach:
+
+```
+(gdb) x/xg 0xffffffc000000000 + 0x00000001fa7fd000 - 0x80000000 + 0x80 * 8
+0xffffffc17a7fd400:     0x00d0000080080793
+(gdb) p/t 0x00d0000080080793
+$4 = 11010000000000000000000010000000000010000000011110010011
+(gdb) 
+```
+
+Bits `6-7` in the page descriptor value correspond to r/w AP permissions. In our example, they are `10` meaning the page is readable from `EL1` and non-accessible from `EL0`. Quiz time: what would happen if we replace these bits with `01`?
+
+GDB script that automates the walk described above and dumps PTE attributes can be found [here](https://github.com/duasynt/gdb_scripts).
+
+```
+(gdb) source ~/repos/gdb_scripts/page_table.py 
+(gdb) get_pte &selinux;_enforcing
+Kernel image size = 0x2096000
+Kernel PGD = 0xffffff800a114000
+PGD offset = 0
+PMD physical address = 0x1fa7fe000
+PMD virtual address = 0xffffffc17a7fe270
+--- PTE dump ---
+PTE value = 0xe8000081c00711
+AttrIndx = 100
+NS = 0
+AP = 00: R/W (EL1) and None (EL0)
+SH = 11
+AF = 1
+nG = 0
+Contiguous = 0
+PXN = 1
+UXN = 1
+-- Software defined PTE bits --
+VALID = 1
+WRITE/DBM = 1
+DIRTY = 1
+SPECIAL = 0
+PROT_NONE = 0
+(gdb)
+```
+
+Articles
+
+[» May 2022 (1)](#may-2022)
+
+1.  [» Linux kernel heap feng shui in 2022](https://duasynt.com/blog/linux-kernel-heap-feng-shui-2022)
+
+[» December 2020 (1)](#dec-2020)
+
+1.  [» Locating the kernel PGD on Android/aarch64](https://duasynt.com/blog/android-pgd-page-tables)
+
+[» September 2020 (1)](#sep-2020)
+
+1.  [» UAO (User Access Override) as a mitigation against addr_limit overwrites](https://duasynt.com/blog/android-uao-kernel-expl-mitigation)
+
+[» August 2020 (1)](#aug-2020)
+
+1.  [» SELinux RKP misconfiguration on S20 devices](https://duasynt.com/blog/samsung-s20-rkp-selinux-disable)
+
+[» January 2020 (2)](#jan-2020)
+
+1.  [» CVE-2019-15666 Ubuntu / CentOS8 / RHEL8 privilege escalation](https://duasynt.com/blog/ubuntu-centos-redhat-privesc)
+2.  [» CVE-2019-2215 Android Binder UAF on Samsung S9](https://duasynt.com/blog/cve-2019-2215-android-binder-uaf-s9)
+
+- [» Archive](#archive)
+  1.  [» Linux kernel module autoloading](https://duasynt.com/blog/linux-kernel-module-autoloading)
+  2.  [» Linux kernel universal heap spray](https://duasynt.com/blog/linux-kernel-heap-spray)
+  3.  [» CVE-2016-6187: Exploiting Linux kernel heap off-by-one](https://duasynt.com/blog/cve-2016-6187-heap-off-by-one-exploit)
+  4.  [» VMware + Linux 3.x PoC](https://duasynt.com/blog/vmware-linux-poc)
+  5.  [» PoC CVE-2016-0728 not working?](https://duasynt.com/blog/cve-2016-0728-poc-not-working)
+  6.  [» CVE-2014-2851 group_info UAF Exploitation](https://duasynt.com/blog/cve-2014-2851-group_info-use-after-free-exploitation)
+  7.  [» CVE-2014-4943 - PPPoL2TP DoS Analysis](https://duasynt.com/blog/cve-2014-4943-pppol2tp-dos-analysis)
+  8.  [» CVE-2014-4699: Linux Kernel ptrace/sysret vulnerability analysis](https://duasynt.com/blog/cve-2014-4699-linux-kernel-ptrace-sysret-analysis)
+  9.  [» CVE-2014-4014: Linux Kernel Local Privilege Escalation "exploitation"](https://duasynt.com/blog/cve-2014-4014-local-privilege-escalation)
+  10. [» Differences in VMware hardware versions for exploit writers](https://duasynt.com/blog/vmware-hardware-version-exploit-dev)
+  11. [» Linux kernel root exploit not working?](https://duasynt.com/blog/linux-kernel-exploit-not-working)
+
+Contact
+
+1.  [Email](mailto:info%20%5Bat%5D%20duasynt.com)
+2.  [PGP Key](https://duasynt.com/pgp/info.asc)
+
+- [info[at]duasynt.com](mailto:info@duasynt.com)
+- [PGP Key](https://duasynt.com/pgp/info.asc)
+
+- [LinkedIn/duasynt](https://www.linkedin.com/company/duasynt/about/)
+- [Github](https://github.com/duasynt)
+- Zürich - Amsterdam - Sydney
+
+- ABN: 13634103405
+- Copyright © DUASYNT Pty Ltd 2024

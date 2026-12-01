@@ -2,7 +2,7 @@
 
 The `std::fs` module contains several functions that deal with the filesystem.
 
-```rust,ignore
+```rust
 use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -107,7 +107,7 @@ fn main() {
 
 Here's the expected successful output:
 
-```shell
+```bash
 $ rustc fs.rs && ./fs
 `mkdir a`
 `echo hello > a/b.txt`
@@ -125,7 +125,7 @@ $ rustc fs.rs && ./fs
 
 And the final state of the `a` directory is:
 
-```shell
+```bash
 $ tree a
 a
 |-- b.txt
@@ -137,7 +137,7 @@ a
 
 An alternative way to define the function `cat` is with `?` notation:
 
-```rust,ignore
+```rust
 fn cat(path: &Path) -> io::Result<String> {
     let mut f = File::open(path)?;
     let mut s = String::new();
@@ -146,7 +146,7 @@ fn cat(path: &Path) -> io::Result<String> {
 }
 ```
 
-### See also:
+## See also:
 
 [`cfg!`][cfg]
 

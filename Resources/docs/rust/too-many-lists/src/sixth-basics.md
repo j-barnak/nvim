@@ -2,7 +2,7 @@
 
 Alright, this is the part of the book that sucks, and why it took me 7 years to write this chapter! Time to just burn through a whole lot of really boring stuff we've done 5 times already, but extra verbose and long because we have to do everything twice and with `Option<NonNull<Node<T>>>`!
 
-```rust ,ignore
+```rust
 impl<T> LinkedList<T> {
     pub fn new() -> Self {
         Self {
@@ -17,7 +17,7 @@ impl<T> LinkedList<T> {
 
 PhantomData is a weird type with no fields so you just make one by, saying its type name. *shrug*
 
-```rust ,ignore
+```rust
 pub fn push_front(&mut self, elem: T) {
     // SAFETY: it's a linked-list, what do you want?
     unsafe {
@@ -53,11 +53,9 @@ error[E0614]: type `NonNull<Node<T>>` cannot be dereferenced
    |                 ^^^^^^
 ```
 
-
 Ah yes, I truly hate my pointer-y children. We need to explicitly get the raw pointer out of NonNull with `as_ptr`, because DerefMut is defined in terms of `&mut` and we don't want to randomly introduce safe references into our unsafe code!
 
-
-```rust ,ignore
+```rust
             (*old.as_ptr()).front = Some(new);
             (*new.as_ptr()).back = Some(old);
 ```
@@ -79,7 +77,7 @@ warning: `linked-list` (lib test) generated 1 warning
 
 Nice, now for pop (and len):
 
-```rust ,ignore
+```rust
 pub fn pop_front(&mut self) -> Option<T> {
     unsafe {
         // Only have to do stuff if there is a front node to pop.
@@ -122,7 +120,7 @@ pub fn len(&self) -> usize {
 
 Seems legit to me, time to write a test!
 
-```rust ,ignore
+```rust
 #[cfg(test)]
 mod test {
     use super::LinkedList;
@@ -168,7 +166,6 @@ mod test {
     }
 }
 ```
-
 
 ```text
    Compiling linked-list v0.0.3

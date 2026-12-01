@@ -1,0 +1,3 @@
+# Glossary (SMT)
+
+- sort — datatype.

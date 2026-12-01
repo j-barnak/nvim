@@ -1,6 +1,6 @@
 # An Introduction To Cursors
 
-OK!!! We now have a LinkedList that's on par with std's 1.0 implementation! Which of course means that our LinkedList is *still completely useless*. We've taken the enormous performance penalty of implementing a Deque as a linked list, **and we don't have any of the APIs that make it actually useful**. 
+OK!!! We now have a LinkedList that's on par with std's 1.0 implementation! Which of course means that our LinkedList is *still completely useless*. We've taken the enormous performance penalty of implementing a Deque as a linked list, **and we don't have any of the APIs that make it actually useful**.
 
 Here's how we do against the "killer apps" of linked lists:
 
@@ -15,11 +15,11 @@ Well... 1 out of 6 is... better than nothing! Do you see why I wanted to rip thi
 
 We're not going to make our list support "weird" stuff, because that's all adhoc and domain-specific. But the splitting and splicing thing, now that's something we can do!
 
-But here's the problem: actually *reaching* the k<sup>th</sup> element in a LinkedList takes O(k) time, so how can we *possibly* do arbitrary splits and merges in O(1)? Well, the trick is that you don't have an API like `split_at(index)` -- you make a system where the user can statefully iterate to a position in the list and make O(1) modifications at that point!
+But here's the problem: actually *reaching* the kth element in a LinkedList takes O(k) time, so how can we *possibly* do arbitrary splits and merges in O(1)? Well, the trick is that you don't have an API like `split_at(index)` -- you make a system where the user can statefully iterate to a position in the list and make O(1) modifications at that point!
 
 Hey, we already have iterators! Can we use them for this? Kind of... but one of their super-powers gets in the way. You may recall that the way that we write out the lifetimes for by-ref iterators means that the references they return *aren't* tied to the iterator. This lets us repeatedly call `next` and hold onto the elements:
 
-```rust ,ignore
+```rust
 let mut list = ...;
 let iter = list.iter_mut();
 let elem1 = list.next();
@@ -86,7 +86,7 @@ Cute, even though we concluded that the whole "sentinel-node" thing was more tro
 
 *Skims over my old APIs some more*
 
-```rust ,ignore
+```rust
 fn splice(&mut self, other: &mut LinkedList<T>)
 ```
 
@@ -98,7 +98,7 @@ We're gonna have to rework this design from the ground up after all. What does o
 
 * point "between" two elements
 * as a nice little feature, keep track of what "index" is next
-* update the list itself to modify front/back/len. 
+* update the list itself to modify front/back/len.
 
 How do you point between two elements? Well, you don't. You just point at the "next" element. So, yeah even though we're exposing "cursor goes in-between" semantics, we're really implementing it as "cursor is on", and just pretending everything happens before or after that point.
 

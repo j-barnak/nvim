@@ -14,11 +14,10 @@ namespaces](http://man7.org/linux/man-pages/man7/pid_namespaces.7.html) to
 ensure that the program you execute has its own isolated process tree.
 The process being executed must see itself as PID 1.
 
-{{#lang_is_php}}
-You'll need to use the `pcntl_unshare` function for this, which was
-[added in PHP 7.4](https://www.php.net/manual/en/migration74.new-functions.php), and isn't properly documented
-yet (as of 22 Jan 2021). Here's the [pull request](https://github.com/php/php-src/pull/3760) where it was added.
-{{/lang_is_php}}
+> [!NOTE] PHP
+> You'll need to use the `pcntl_unshare` function for this, which was
+> [added in PHP 7.4](https://www.php.net/manual/en/migration74.new-functions.php), and isn't properly documented
+> yet (as of 22 Jan 2021). Here's the [pull request](https://github.com/php/php-src/pull/3760) where it was added.
 
 Just like the previous stage, the tester will run your program like this:
 

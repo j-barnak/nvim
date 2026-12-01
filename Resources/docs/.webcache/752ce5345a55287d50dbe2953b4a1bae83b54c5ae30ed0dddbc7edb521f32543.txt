@@ -14,26 +14,32 @@ These are five real categories of production incidents involving cgroups. The fa
 
 **The kernel mechanism**: CFS bandwidth control (`kernel/sched/fair.c`) manages per-cgroup quota using a per-period token bucket. When `cpu.max` is set to `200000 100000` (200ms of CPU per 100ms period = 2 CPUs), the cgroup gets 200ms of quota per period. When it is exhausted, the group is throttled. The `throttled_usec` counter in `cpu.stat` shows accumulated throttle time:
 
-    cat /sys/fs/cgroup/system.slice/myapp.service/cpu.stat
-    # usage_usec 4523190
-    # user_usec 3210456
-    # system_usec 1312734
-    # nr_periods 45231
-    # nr_throttled 12048          ← throttled in 12k out of 45k periods
-    # throttled_usec 1204800000   ← 1.2 seconds of accumulated throttle time
+```
+cat /sys/fs/cgroup/system.slice/myapp.service/cpu.stat
+# usage_usec 4523190
+# user_usec 3210456
+# system_usec 1312734
+# nr_periods 45231
+# nr_throttled 12048          ← throttled in 12k out of 45k periods
+# throttled_usec 1204800000   ← 1.2 seconds of accumulated throttle time
+```
 
-**Diagnosis**: The periodicity of the latency spikes was the key. `nr_throttled` / `nr_periods` gives the throttle ratio. A high ratio (\> 5-10%) combined with latency spikes at exactly the period boundary is the CFS thundering herd.
+**Diagnosis**: The periodicity of the latency spikes was the key. `nr_throttled` / `nr_periods` gives the throttle ratio. A high ratio (> 5-10%) combined with latency spikes at exactly the period boundary is the CFS thundering herd.
 
 **Fix**:
 
 Option 1 — Increase the CFS period to reduce the frequency of synchronization. Changing from 100ms to 500ms:
 
-    # cpu.max format: quota period (both in microseconds)
-    echo "1000000 500000" > /sys/fs/cgroup/myapp/cpu.max   # 2 CPUs, 500ms period
+```
+# cpu.max format: quota period (both in microseconds)
+echo "1000000 500000" > /sys/fs/cgroup/myapp/cpu.max   # 2 CPUs, 500ms period
+```
 
 Option 2 — Use `cpu.weight` (proportional shares) instead of `cpu.max` (hard quota). `cpu.weight` never throttles; it only reduces CPU share when the system is contended. For latency-sensitive workloads, proportional sharing is almost always better than hard quotas:
 
-    echo "200" > /sys/fs/cgroup/myapp/cpu.weight   # 2x default share
+```
+echo "200" > /sys/fs/cgroup/myapp/cpu.weight   # 2x default share
+```
 
 The Linux kernel 5.14 commit `(39f450ac4b06)` added `cpu.idle` to support SCHED_IDLE for background cgroups, which is another alternative for low-priority batch work.
 
@@ -47,27 +53,33 @@ The Linux kernel 5.14 commit `(39f450ac4b06)` added `cpu.idle` to support SCHED_
 
 **The kernel mechanism**: When a cgroup exceeds `memory.max`, `try_charge_memcg()` calls `mem_cgroup_oom()` which invokes `mem_cgroup_out_of_memory()`. By default, the OOM killer selects the process with the highest `oom_score` within the cgroup (not the cgroup as a whole). If the container runtime has set `oom_score_adj` on only the container init process, the JVM (with default `oom_score_adj=0`) may be selected instead. The cgroup keeps running; the OOM event is visible in:
 
-    # OOM events per cgroup:
-    cat /sys/fs/cgroup/containers/c1/memory.events
-    # low 0
-    # high 0
-    # max 47            ← 47 times we hit memory.max
-    # oom 47            ← 47 OOM events
-    # oom_kill 47       ← 47 processes killed by OOM killer
-    # oom_group_kill 0  ← cgroup was never killed as a whole
+```
+# OOM events per cgroup:
+cat /sys/fs/cgroup/containers/c1/memory.events
+# low 0
+# high 0
+# max 47            ← 47 times we hit memory.max
+# oom 47            ← 47 OOM events
+# oom_kill 47       ← 47 processes killed by OOM killer
+# oom_group_kill 0  ← cgroup was never killed as a whole
+```
 
-**Diagnosis**: `memory.events` is the first place to look. `oom` \> 0 means the cgroup has been OOM-killed. `oom_group_kill` = 0 means the whole cgroup (all processes) was never killed.
+**Diagnosis**: `memory.events` is the first place to look. `oom` > 0 means the cgroup has been OOM-killed. `oom_group_kill` = 0 means the whole cgroup (all processes) was never killed.
 
 **Fix**:
 
 Option 1 — Use `memory.high` as a soft ceiling. When memory usage exceeds `memory.high`, the kernel throttles allocation and triggers aggressive reclaim before reaching `memory.max`. The JVM gets CPU cycles back but is slowed down, giving the GC time to reclaim:
 
-    echo "400M" > /sys/fs/cgroup/containers/c1/memory.high   # soft limit
-    echo "512M" > /sys/fs/cgroup/containers/c1/memory.max    # hard limit
+```
+echo "400M" > /sys/fs/cgroup/containers/c1/memory.high   # soft limit
+echo "512M" > /sys/fs/cgroup/containers/c1/memory.max    # hard limit
+```
 
 Option 2 — Enable `memory.oom.group`. When set to `1`, the OOM killer kills all processes in the cgroup (not just the largest one) on an OOM event. This ensures the supervisor is also killed, preventing the restart loop:
 
-    echo "1" > /sys/fs/cgroup/containers/c1/memory.oom.group
+```
+echo "1" > /sys/fs/cgroup/containers/c1/memory.oom.group
+```
 
 Option 3 — Increase `memory.max` to accommodate the spike, or configure the JVM's `-Xmx` to stay well below the cgroup limit.
 
@@ -81,11 +93,15 @@ Option 3 — Increase `memory.max` to accommodate the spike, or configure the JV
 
 **Class 1 — Missing interface files**: Scripts that read memory usage from:
 
-    /sys/fs/cgroup/memory/<container-id>/memory.usage_in_bytes   ← v1
+```
+/sys/fs/cgroup/memory/<container-id>/memory.usage_in_bytes   ← v1
+```
 
 found that the path did not exist. On cgroup v2, the equivalent is:
 
-    /sys/fs/cgroup/<container-id>/memory.current   ← v2
+```
+/sys/fs/cgroup/<container-id>/memory.current   ← v2
+```
 
 **Class 2 — Missing swap accounting**: Cgroup v1 had a separate `memory.memsw.limit_in_bytes` for combined memory+swap limits. Cgroup v2 combines them under `memory.swap.max`:
 
@@ -99,12 +115,14 @@ found that the path did not exist. On cgroup v2, the equivalent is:
 
 **Class 3 — Controller not enabled**: Several hosts showed that `memory.max` existed but writes were silently ignored. The root cause: the memory controller was not listed in `cgroup.subtree_control` at the container's parent cgroup. On cgroup v2, a controller must be enabled at each level of the hierarchy before its interface files appear in children. The kernel boot parameter `cgroup_enable=memory` is not needed for v2 (the memory controller is built in), but the subtree_control chain must be complete:
 
-    # Verify controllers are enabled at each level:
-    cat /sys/fs/cgroup/cgroup.subtree_control
-    # cpuset cpu io memory hugetlb pids     ← must include "memory"
+```
+# Verify controllers are enabled at each level:
+cat /sys/fs/cgroup/cgroup.subtree_control
+# cpuset cpu io memory hugetlb pids     ← must include "memory"
 
-    cat /sys/fs/cgroup/system.slice/cgroup.subtree_control
-    # cpuset cpu io memory pids              ← must include "memory" here too
+cat /sys/fs/cgroup/system.slice/cgroup.subtree_control
+# cpuset cpu io memory pids              ← must include "memory" here too
+```
 
 **The fix required**: 1. Updating all monitoring and tooling to use cgroup v2 paths 2. Ensuring systemd's `DefaultMemoryAccounting=yes` was set in `/etc/systemd/system.conf` 3. Auditing scripts for v1 paths using: `grep -r 'sys/fs/cgroup/memory' /usr/local/` 4. Updating Docker / containerd configs to use the cgroupv2 driver
 
@@ -122,30 +140,36 @@ The `pids.max` counter counts **tasks**, not processes. In the Linux kernel, thr
 
 **Verification**:
 
-    # Check current task count for the cgroup:
-    cat /sys/fs/cgroup/kubepods/pod-abc123/pids.current
-    # 98
+```
+# Check current task count for the cgroup:
+cat /sys/fs/cgroup/kubepods/pod-abc123/pids.current
+# 98
 
-    # Check the limit:
-    cat /sys/fs/cgroup/kubepods/pod-abc123/pids.max
-    # 100
+# Check the limit:
+cat /sys/fs/cgroup/kubepods/pod-abc123/pids.max
+# 100
 
-    # ps undercounts because it shows processes, not kernel tasks (threads):
-    ps aux | grep java | wc -l
-    # 3    ← only shows the JVM process and a few wrappers
+# ps undercounts because it shows processes, not kernel tasks (threads):
+ps aux | grep java | wc -l
+# 3    ← only shows the JVM process and a few wrappers
 
-    # /proc/PID/status shows all threads:
-    cat /proc/$(pgrep java)/status | grep Threads
-    # Threads: 97
+# /proc/PID/status shows all threads:
+cat /proc/$(pgrep java)/status | grep Threads
+# Threads: 97
+```
 
 **Fix**: Increase `pids.max` to accommodate the application's thread count. A Java application with a thread pool of 200 plus system threads might need `pids.max=250` or higher:
 
-    echo "500" > /sys/fs/cgroup/kubepods/pod-abc123/pids.max
+```
+echo "500" > /sys/fs/cgroup/kubepods/pod-abc123/pids.max
+```
 
 In Kubernetes, set `TasksMax` or rely on the node's `--pods-per-core` calculation. The `pids.events` file shows how many times the limit was hit:
 
-    cat /sys/fs/cgroup/kubepods/pod-abc123/pids.events
-    # max 47    ← limit was hit 47 times
+```
+cat /sys/fs/cgroup/kubepods/pod-abc123/pids.events
+# max 47    ← limit was hit 47 times
+```
 
 For monitoring, alert on `pids.current / pids.max > 0.8` to catch this before processes start failing.
 
@@ -163,17 +187,19 @@ In most cases the window was microseconds and irrelevant. But on an overloaded n
 
 **Fix**: Always write resource limits **before** moving processes into the cgroup. The correct sequence is:
 
-    # 1. Create the cgroup directory
-    mkdir /sys/fs/cgroup/containerd.service/abc123/
+```
+# 1. Create the cgroup directory
+mkdir /sys/fs/cgroup/containerd.service/abc123/
 
-    # 2. Write ALL limits first (order within this step does not matter):
-    echo "268435456" > /sys/fs/cgroup/containerd.service/abc123/memory.max   # 256M
-    echo "0"         > /sys/fs/cgroup/containerd.service/abc123/memory.swap.max
-    echo "100"       > /sys/fs/cgroup/containerd.service/abc123/pids.max
-    echo "200000 1000000" > /sys/fs/cgroup/containerd.service/abc123/cpu.max
+# 2. Write ALL limits first (order within this step does not matter):
+echo "268435456" > /sys/fs/cgroup/containerd.service/abc123/memory.max   # 256M
+echo "0"         > /sys/fs/cgroup/containerd.service/abc123/memory.swap.max
+echo "100"       > /sys/fs/cgroup/containerd.service/abc123/pids.max
+echo "200000 1000000" > /sys/fs/cgroup/containerd.service/abc123/cpu.max
 
-    # 3. Only then move the process:
-    echo $CONTAINER_INIT_PID > /sys/fs/cgroup/containerd.service/abc123/cgroup.procs
+# 3. Only then move the process:
+echo $CONTAINER_INIT_PID > /sys/fs/cgroup/containerd.service/abc123/cgroup.procs
+```
 
 The runc runtime learned this lesson and now writes limits before calling `clone()` or moving PIDs. The OCI runtime specification requires runtimes to apply resource limits before the container process begins executing.
 
@@ -185,22 +211,24 @@ A secondary fix: keep the intermediate cgroup (before the process is moved) unde
 
 These five incidents share common diagnostic steps:
 
-    # 1. Check if a cgroup is being throttled:
-    cat /sys/fs/cgroup/.../cpu.stat | grep throttled
+```
+# 1. Check if a cgroup is being throttled:
+cat /sys/fs/cgroup/.../cpu.stat | grep throttled
 
-    # 2. Check OOM events:
-    cat /sys/fs/cgroup/.../memory.events
+# 2. Check OOM events:
+cat /sys/fs/cgroup/.../memory.events
 
-    # 3. Check pids limit hits:
-    cat /sys/fs/cgroup/.../pids.events
+# 3. Check pids limit hits:
+cat /sys/fs/cgroup/.../pids.events
 
-    # 4. Check what controllers are actually active:
-    cat /sys/fs/cgroup/.../cgroup.controllers
-    cat /sys/fs/cgroup/.../cgroup.subtree_control
+# 4. Check what controllers are actually active:
+cat /sys/fs/cgroup/.../cgroup.controllers
+cat /sys/fs/cgroup/.../cgroup.subtree_control
 
-    # 5. Check current resource usage vs limits:
-    cat /sys/fs/cgroup/.../memory.current
-    cat /sys/fs/cgroup/.../pids.current
+# 5. Check current resource usage vs limits:
+cat /sys/fs/cgroup/.../memory.current
+cat /sys/fs/cgroup/.../pids.current
+```
 
 And a common principle: **cgroups enforce policy atomically within a single write, but not across multiple writes.** Set limits before adding processes. Use `memory.events` and `cpu.stat` to observe what the kernel is actually doing, not just what you configured.
 

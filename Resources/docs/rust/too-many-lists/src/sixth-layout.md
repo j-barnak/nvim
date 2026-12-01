@@ -22,7 +22,7 @@ You might have also noticed that I intentionally haven't drawn the *ends* of the
 
 There are two notable ways to do this in my mind: "traditional" and "dummy node".
 
-The traditional approach is the simple extension of how we did a Stack &mdash; just store the head and tail pointers on the stack:
+The traditional approach is the simple extension of how we did a Stack — just store the head and tail pointers on the stack:
 
 ```text
 [ptr, ptr] <-> (ptr, A, ptr) <-> (ptr, B, ptr)

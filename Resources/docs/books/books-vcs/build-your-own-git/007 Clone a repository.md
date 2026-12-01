@@ -19,12 +19,11 @@ We don't have detailed instructions for this stage, so you're all on your own he
   - [Unpacking Git packfiles](https://codewords.recurse.com/issues/three/unpacking-git-packfiles)
   - [Sneaky git number encoding](https://medium.com/@concertdaw/sneaky-git-number-encoding-ddcc5db5329f)
 
-{{#lang_is_rust}}
-You can use the [reqwest](https://crates.io/crates/reqwest) crate to make
-HTTP requests, we've included it in the `Cargo.toml` file.
-{{/lang_is_rust}}
+> [!NOTE] Rust
+> You can use the [reqwest](https://crates.io/crates/reqwest) crate to make
+> HTTP requests, we've included it in the `Cargo.toml` file.
 
-### Tests
+## Tests
 
 The tester will run your program like this:
 
