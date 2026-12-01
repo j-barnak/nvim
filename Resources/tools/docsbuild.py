@@ -2467,6 +2467,10 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 continue
             ikind = (m.group(1).lower() if m else "item")
             out.append((item, "rust:" + ikind.replace(" ", "-"), url, 1))
+            if "::" in item and ikind not in ("macro", "module", "crate", "list of all"):
+                # the name code writes after a `use` (IntelPTBuilder,
+                # availability, debug_print, Vec), at the item's title line
+                out.append((item.rsplit("::", 1)[-1], "rust:" + ikind.replace(" ", "-"), url, 1))
             if ikind == "keyword" and item == "SelfTy":
                 # rustdoc names the page of the `Self` keyword SelfTy (a
                 # file name may not differ from keyword.self.html by case)

@@ -848,7 +848,10 @@ function M.references(opts)
 		return show(items, "references to " .. w .. " (ripgrep)")
 	end
 	local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
-	params.context = { includeDeclaration = false }
+	-- (declarations included: gr from a prototype, include/system/memory.h's
+	-- memory_region_is_protected, listed every use but the line it started on)
+	params.context = { includeDeclaration = true }
+	local origin = { file = vim.fs.normalize(vim.api.nvim_buf_get_name(buf)), lnum = vim.api.nvim_win_get_cursor(win)[1] }
 	client:request("textDocument/references", params, function(err, result)
 		vim.schedule(function()
 			local items = (not err and result) and vim.lsp.util.locations_to_items(result, client.offset_encoding) or {}
@@ -856,19 +859,36 @@ function M.references(opts)
 			-- the file's project (pwntools' `unbits`, a qemuafl helper behind
 			-- an #ifdef, a qapi script) said "0 references" where ripgrep finds
 			-- the uses)
-			local partial = M.is_indexing(client) or err ~= nil or #items == 0
+			-- and when the answer lacks the very use gr started from: the
+			-- server does not index that file (unicorn's Haskell binding
+			-- wrapper calling uc_free is in no compile database), so its other
+			-- uses are missing too
+			local has_origin = false
+			for _, it in ipairs(items) do
+				if it.lnum == origin.lnum and vim.fs.normalize(it.filename) == origin.file then
+					has_origin = true
+					break
+				end
+			end
+			local partial = M.is_indexing(client) or err ~= nil or #items == 0 or not has_origin
 			if not partial or not tree then
 				vim.b[buf].src_gr_via = "lsp"
 				return show(items, "references to " .. w)
 			end
 			local seen, n_lsp = {}, #items
+			-- (one key per place whatever the path's spelling: a server's
+			-- realpath and ripgrep's tree-relative join of one file differ)
+			local function key(it)
+				local fn = vim.fs.normalize(it.filename)
+				return (vim.uv.fs_realpath(fn) or fn) .. ":" .. it.lnum
+			end
 			for _, it in ipairs(items) do
-				seen[it.filename .. ":" .. it.lnum] = true
+				seen[key(it)] = true
 			end
 			local added = 0
 			for _, it in ipairs(rg_refs(tree, w)) do
-				if not seen[it.filename .. ":" .. it.lnum] then
-					seen[it.filename .. ":" .. it.lnum] = true
+				if not seen[key(it)] then
+					seen[key(it)] = true
 					it.text = "[rg] " .. it.text
 					items[#items + 1] = it
 					added = added + 1
