@@ -61,7 +61,7 @@ Two kinds of book:
 | 10 | Nightmare: Binary Exploitation Course | md | `nightmare-binary-exploitation` | 136 | keep |
 | 11 | Heap Exploitation (Dhaval Kapil) | md | `heap-exploitation-dhaval-kapil` | 22 | keep |
 | 12 | ir0nstone: Binary Exploitation Notes | md | `ir0nstone-binary-exploitation` | 121 | keep |
-| 13 | Tame The QEMU (SSTIC 2024, Cauquil) | pdf | `tame-the-qemu-sstic-2024` | 30 | keep — Tame the (q)emu (Cauquil, SSTIC 2024): adding a custom board/MCU to QEMU and debugging its firmware with gdb; the only end-to-end QOM board walkthrough in the library; added 2026-11-30 |
+| 13 | Tame the (Q)emu: debug firmware on custom emulated board (SSTIC 2024) | pdf | `tame-the-qemu-sstic-2024` | 30 | keep — Tame the (q)emu (Cauquil, SSTIC 2024): adding a custom board/MCU to QEMU and debugging its firmware with gdb; the only end-to-end QOM board walkthrough in the library; added 2026-11-30 |
 
 ### Version Control (`books-vcs`)
 
