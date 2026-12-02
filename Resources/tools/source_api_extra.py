@@ -26,6 +26,8 @@ unicorn take any release tag, libnyx, kvm-nyx and nyx are built at master):
             set (libafl-api) has no page for (systemmode, feature-gated)
   unicorn   Unicorn 2.1.4: the header set of source_api_build.py plus the
             Python binding (unicorn_py3) and the headers' include guards
+  capstone  Capstone 5.0.9: the header set plus the Python binding
+            (bindings/python/capstone, its *_const modules left to the headers)
 
 Every page renders like the header pages: `# title`, a "<label> <version> ·
 [Source](url)" line, each item a heading holding its signature as ONE code
@@ -517,7 +519,7 @@ def py_pages(pkg_root, pkg_name, label, version, blob, rel_base, short_names=Fal
                 tg = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for t in tg:
                     if isinstance(t, ast.Name) and not t.id.startswith("_") and t.id != "__all__" and \
-                            (allv is None or t.id in allv):
+                            True:
                         try:
                             v = ast.unparse(node.value) if node.value is not None else ""
                         except Exception:
@@ -528,7 +530,9 @@ def py_pages(pkg_root, pkg_name, label, version, blob, rel_base, short_names=Fal
                 continue
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 continue
-            if node.name.startswith("_") or (allv is not None and node.name not in allv):
+            # every name the module defines, in __all__ or not (capstone
+            # 2.x leaves CsError out of __all__; it is still raised to you)
+            if node.name.startswith("_"):
                 continue
             q = mod + "." + node.name
             if isinstance(node, ast.ClassDef):
@@ -1320,6 +1324,38 @@ def unicorn_pages(root, tag):
     return out
 
 
+# Capstone: the header set plus the Python binding (bindings/python/capstone)
+def capstone_pages(root, tag):
+    ensure_sparse(root, ["/bindings/python/"])
+    blob = gh("capstone-engine/capstone", tag)
+    out = []
+    pkg = os.path.join(root, "bindings", "python", "capstone")
+    if os.path.isdir(pkg):
+        for rel, (md, syms), sec, title in py_pages(
+                pkg, "capstone", "Capstone", tag, blob, "bindings/python/capstone", short_names=True,
+                # (the *_const modules repeat the C enumerators the headers index)
+                skip_mods=lambda m: m.split(".")[1:2] and m.split(".")[1].endswith(("_const", "_py2"))):
+            out.append(("python/" + rel, md, "Python binding", "Python: " + title, syms))
+    return out
+
+
+def build_capstone(tag="5.0.9", force=False):
+    cfg = sab.PROJECTS["capstone"]
+    cfg["extra_pages"] = capstone_pages
+    # Capstone 2.x keeps its headers in include/ itself (include/capstone.h),
+    # 3.0 on in include/capstone/: read whichever this tag has
+    saved = cfg.get("inc")
+    sab.PROJ, sab.P = "capstone", cfg
+    root = sab.clone(tag)
+    if not os.path.isdir(os.path.join(root, "include", "capstone")) and \
+            os.path.exists(os.path.join(root, "include", "capstone.h")):
+        cfg["inc"] = ["include"]
+    try:
+        return _sab_build("capstone", tag, force)
+    finally:
+        cfg["inc"] = saved
+
+
 def build_unicorn(tag="2.1.4", force=False):
     sab.PROJECTS["unicorn"]["extra_pages"] = unicorn_pages
     return _sab_build("unicorn", tag, force)
@@ -1369,11 +1405,12 @@ def build_libafl(tag="0.16.1", force=False):
 
 
 BUILDERS = {"angr": build_angr, "libnyx": build_libnyx, "kvm-nyx": build_kvm_nyx, "nyx": build_nyx,
-            "aflpp": build_aflpp, "libafl": build_libafl, "unicorn": build_unicorn}
+            "aflpp": build_aflpp, "libafl": build_libafl, "unicorn": build_unicorn,
+            "capstone": build_capstone}
 # the version :Docs shows (the default); libnyx, kvm-nyx and nyx are one
 # clone at master, the rest take any release tag
 VERSIONS = {"angr": "v10.0.7", "libnyx": "master", "kvm-nyx": "master", "nyx": "master", "aflpp": "v5.03c",
-            "libafl": "0.16.1", "unicorn": "2.1.4"}
+            "libafl": "0.16.1", "unicorn": "2.1.4", "capstone": "5.0.9"}
 FIXED = ("libnyx", "kvm-nyx", "nyx")
 
 

@@ -7160,6 +7160,7 @@ require("config.docs.gdbpy").setup(M, {
 	docs_fzf_exec = function(...) return docs_fzf_exec(...) end,
 	set_last_picker = function(f) last_picker = f end,
 	frozen_nested = frozen_nested_provider,
+	frozen_web = frozen_web_provider,
 })
 for _, v in ipairs(M._gdbpy.versions()) do
 	VERSIONED_PICK["gdb-python-" .. v] = function() return M._gdbpy.pick() end -- :V on a page
@@ -8830,7 +8831,7 @@ end
 M._qemu_api = function(version) return M._source_api("qemu", version) end
 -- Sets source_api_extra.py builds (Resources/tools/source_api_extra.py):
 -- project -> the one version it builds at, or true when it takes the tag.
-M._API_EXTRA = { angr = true, aflpp = true, unicorn = true, libafl = true, libnyx = "master", ["kvm-nyx"] = "master", nyx = "master" }
+M._API_EXTRA = { angr = true, aflpp = true, unicorn = true, capstone = true, libafl = true, libnyx = "master", ["kvm-nyx"] = "master", nyx = "master" }
 -- The "Source API (headers)" row of a versioned C library's menu (libbpf,
 -- Unicorn, Capstone, Keystone, EDK II MdePkg, Xen public headers): the same
 -- source_api_build.py pages, from that project's public headers at the tag.
