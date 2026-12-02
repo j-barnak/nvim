@@ -141,10 +141,23 @@ def check(row, docs, mod):
         return out
     sym_name = row.get("sym")
 
+    own = re.compile(r"^\[[^\]]*\]\s+(?:pydoc\s+)?%s\s+\(" % re.escape(name)) if row.get("kind") == "module" else None
+
     def documents(r):
         # an API-index row of the name's Python spelling documents it too
         if C.row_documents(r, name, tre):
             return True
+        # a module's own index-entry / page-title row ("[pydoc] click.core
+        # (click 8.1.8)  (index entry)") is the answer for its name
+        if own is not None and own.match(r[0]):
+            return True
+        # pydoc: the name-index row of exactly this name (a re-export such as
+        # numpy.lib.Arrayterator lives on its implementing module's page,
+        # numpy.lib._arrayterator_impl, and that row opens it)
+        if row.get("kind") == "name":
+            m = C.SYM_DISP.match(r[0])
+            if m and m.group(1) == name and "API index" in m.group(2):
+                return True
         rs = C.row_symbol(r) if sym_name else None
         return bool(rs) and rs[0] == sym_name
     doc_rank = next((i for i, r in enumerate(rows, 1) if documents(r)), 0)
