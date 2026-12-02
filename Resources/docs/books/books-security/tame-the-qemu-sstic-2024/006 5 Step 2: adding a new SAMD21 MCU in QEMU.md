@@ -3,7 +3,7 @@
 The SAMD21 microcontroller is based on a Cortex-M0+ ARM CPU that is supported out-of-the-box by QEMU. Most of its hardware peripherals are however not supported by QEMU and we need to add some dedicated code to emulate them. These peripherals are documented in the SAMD21’s datasheet[[6]](015%20References.md#ref-6), including the different memory-mapped registers and their expected behaviors. Having the datasheet or the reference manual is key when implementing a specific microcontroller or system-on-chip in QEMU. Fig [6](#fig-6) shows the existing parts (grey background) and those we need to implement (white background).
 
 ![Fig. 6](media/tame-the-qemu-sstic-2024-p019-239-147.png)
-*Fig. 6.* SAMD21 MCU overview
+**Fig. 6.** SAMD21 MCU overview
 
 ## 5.1 Creating a skeleton for our SAMD21 MCU
 
@@ -57,7 +57,7 @@ static void samd21_types(void)
 type_init(samd21_types)
 ```
 
-*Listing 12.* SAMD21 skeleton code
+**Listing 12.** SAMD21 skeleton code
 
 ```c
 #ifndef SAMD21_MCU_H
@@ -82,7 +82,7 @@ struct SAMD21State {
 #endif /* SAMD21_MCU_H */
 ```
 
-*Listing 13.* SAMD21 MCU header file
+**Listing 13.** SAMD21 MCU header file
 
 ```c
 static void samd21_init(Object *obj)
@@ -106,7 +106,7 @@ static void samd21_class_init(ObjectClass *klass, void *data)
 }
 ```
 
-*Listing 14.* SAMD21 class and instance callbacks
+**Listing 14.** SAMD21 class and instance callbacks
 
 ```c
 struct SAMD21State {
@@ -120,7 +120,7 @@ struct SAMD21State {
 };
 ```
 
-*Listing 15.* ARM CPU state member added to SAMD21State
+**Listing 15.** ARM CPU state member added to SAMD21State
 
 ```c
 static void samd21_init(Object *obj)
@@ -135,7 +135,7 @@ static void samd21_init(Object *obj)
 }
 ```
 
-*Listing 16.* ARM CPU initialization
+**Listing 16.** ARM CPU initialization
 
 ```c
 struct SAMD21State {
@@ -152,7 +152,7 @@ struct SAMD21State {
 }
 ```
 
-*Listing 17.* SAMD21 MCU memory container
+**Listing 17.** SAMD21 MCU memory container
 
 ```c
 /* Link container memory to system memory. */
@@ -160,7 +160,7 @@ object_property_set_link(OBJECT(&s->cpu), "memory", OBJECT(&s->container),
 &error_abort);
 ```
 
-*Listing 18.* Setting ou ARM CPU memory region
+**Listing 18.** Setting ou ARM CPU memory region
 
 ```c
 /* Initialize SRAM memory region. */
@@ -176,7 +176,7 @@ base address (provided in the SAMD21 datasheet). */
 memory_region_add_subregion(&s->container, SAMD21_SRAM_BASE, &s->sram);
 ```
 
-*Listing 19.* SRAM memory region initialization and mapping
+**Listing 19.** SRAM memory region initialization and mapping
 
 The listing [19](#listing-19) uses a member from `SAMD21State` structure named `sram_size`, that has been added to allow our SAMD21 object to have its SRAM size configurable through its properties. We declared `sram_size` as an unsigned 32-bit integer in `SAMD21State` and added a property named `sram-size` to our object type properties, as shown in listing [22](#listing-22). We also added a property named `flash-size` to allow flash size configuration, and a property named `memory` linked to a memory region declared in our state structure as `board_memory`. The latter memory region will be mapped into our container and allow the code creating an instance of our MCU to specify its memory region previously initialized with code and data.
 
@@ -202,7 +202,7 @@ static void samd21_init(Object *obj)
 }
 ```
 
-*Listing 20.* Initializing memory region during init
+**Listing 20.** Initializing memory region during init
 
 ```c
 struct SAMD21State {
@@ -219,7 +219,7 @@ struct SAMD21State {
 }
 ```
 
-*Listing 21.* SAMD21 MCU memory container
+**Listing 21.** SAMD21 MCU memory container
 
 ```c
 static Property samd21_properties[] = {
@@ -232,7 +232,7 @@ static Property samd21_properties[] = {
 };
 ```
 
-*Listing 22.* SAMD21 final object properties
+**Listing 22.** SAMD21 final object properties
 
 ```c
 /*
@@ -241,7 +241,7 @@ static Property samd21_properties[] = {
 s->sysclk = qdev_init_clock_in(DEVICE(s), "sysclk", NULL, NULL, 0);
 ```
 
-*Listing 23.* CPU input clock initialization
+**Listing 23.** CPU input clock initialization
 
 The frequency of this clock is set with a call to *clock_set_hz()*, which is 48MHz based on the *MCU* datasheet.
 
@@ -260,7 +260,7 @@ if (!sysbus_realize(SYS_BUS_DEVICE(&s->cpu), errp)) {
 }
 ```
 
-*Listing 24.* CPU realization
+**Listing 24.** CPU realization
 
 ```c
 struct LilboardMachineState {
@@ -272,7 +272,7 @@ struct LilboardMachineState {
 };
 ```
 
-*Listing 25.* Adding a SAMD21 MCU state structure in our SAMD21State structure
+**Listing 25.** Adding a SAMD21 MCU state structure in our SAMD21State structure
 
 Since our board needs to create a SAMD21 *MCU* object instance we need to add the corresponding state structure in our `SAMD21State` structure (listing [25](#listing-25)). We also update our *lilboard_init()* function to create a SAMD21 *MCU* and realize it (listing [26](#listing-26)).
 
@@ -312,7 +312,7 @@ OBJECT(system_memory), &error_fatal);
 sysbus_realize(SYS_BUS_DEVICE(&s->samd21), &error_fatal);
 ```
 
-*Listing 26.* MCU initialization in our custom board
+**Listing 26.** MCU initialization in our custom board
 
 ```meson
 arm_ss.add(when: 'CONFIG_NRF51_SOC', if_true: files('nrf51_soc.c'))
@@ -320,4 +320,4 @@ arm_ss.add(when: 'CONFIG_XEN', if_true: files('xen_arm.c'))
 arm_ss.add(when: 'CONFIG_SAMD21', if_true: files('samd21.c'))
 ```
 
-*Listing 27.* QEMU Meson build configuration file for ARM targets
+**Listing 27.** QEMU Meson build configuration file for ARM targets

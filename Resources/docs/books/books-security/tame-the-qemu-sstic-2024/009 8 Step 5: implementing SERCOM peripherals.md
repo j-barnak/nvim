@@ -3,14 +3,14 @@
 SAMD21’s *SERCOM* (stands for *SER*ial *COM*munication) peripheral provides an interface for different serial protocols including the *Universal Synchronous/Asynchronous Receiver Transmitter* protocol (USART) and the *Serial Peripheral Interface* (SPI) protocol. The same hardware peripheral can be configured to interact with external components, be it some SPI Flash memory chip or a computer. Microchip’s SAMD21 has 6 SERCOM hardware peripherals (*SERCOM0* to *SERCOM5*) defined in its specification but not all chip variants provide the corresponding physical inputs and outputs.
 
 ![Fig. 9](media/tame-the-qemu-sstic-2024-p040-237-129.png)
-*Fig. 9.* From *SERCOM0* IRQ to handler execution
+**Fig. 9.** From *SERCOM0* IRQ to handler execution
 
 SAMD21’s SERCOM peripheral has one interrupt line (IRQ) connected to the main CPU Nested Vector Interrupt Controller (NVIC) that is triggered when specific events occur and conditions are met. This allows the associated vector handler to be called in order to handle a specific event that happened, such as some data received or any error that may happen (as shown in figure [9](#fig-9)). In QEMU, this IRQ is part of the hardware peripheral model and can be connected to the corresponding NVIC interrupt line depending on the peripheral number. The figure [10](#fig-10) taken from the datasheet shows the interrupted lines associated with each *SERCOM* peripheral.
 
 As other hardware peripherals, the SAMD21 SERCOM hardware peripheral has its own set of memory-mapped registers we need to emulate. Again, we follow as strictly as possible the datasheet to implement the correct behavior, but we also need this time to interact with QEMU as we want the SERCOM0 USART interface to be available to the user in a terminal. Instead of outputting bytes to some GPIOs, we will forward the bytes sent over one USART interface (in our case, *SERCOM0*) to an emulated serial interface handled by QEMU. If this serial interface is set to be the standard output by the user, then the produced text output will be displayed in the terminal. In a similar manner, we want any input provided by the user in the terminal (using the standard input) to be fed into our *SERCOM0* hardware peripheral in order for the firmware to catch this data and process it as if it was sent over a real USART interface.
 
 ![Fig. 10](media/tame-the-qemu-sstic-2024-p041-79-93.png)
-*Fig. 10.* *SERCOM* peripherals NVIC interrupt lines as specified in the datasheet
+**Fig. 10.** *SERCOM* peripherals NVIC interrupt lines as specified in the datasheet
 
 *SERCOM* implementation is located in `hw/misc/samd21_sercom.c` as this peripheral supports both USART and SPI protocols. Usually, any USART (or UART) peripheral implementation is placed in `hw/char/` while SPI-related peripherals are located in `hw/ssi/`. It implements a new object type `TYPE_SAMD21_SERCOM` as described in previous sections of this document. We will not explain in this section how this new type is declared and initialized, the reader is invited to read the corresponding source code with a focus on the *samd21_sercom_class_init()* and *samd21_sercom_init()* functions.
 
@@ -64,7 +64,7 @@ static gboolean uart_transmit(void *do_not_use, GIOCondition cond,
 }
 ```
 
-*Listing 37.* SERCOM USART sending function
+**Listing 37.** SERCOM USART sending function
 
 ```c
 static void uart_receive(void *opaque, const uint8_t *buf, int size)
@@ -92,7 +92,7 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
 }
 ```
 
-*Listing 38.* SERCOM UART incoming data processing
+**Listing 38.** SERCOM UART incoming data processing
 
 ```c
 static void samd21_update_irq(SAMD21SERCOMState *s)
@@ -123,7 +123,7 @@ static void samd21_update_irq(SAMD21SERCOMState *s)
 }
 ```
 
-*Listing 39.* SAMD21 SERCOM IRQ update
+**Listing 39.** SAMD21 SERCOM IRQ update
 
 ```c
 static Property samd21_sercom_properties[] = {
@@ -132,7 +132,7 @@ static Property samd21_sercom_properties[] = {
 };
 ```
 
-*Listing 40.* SAMD21 SERCOM peripheral properties
+**Listing 40.** SAMD21 SERCOM peripheral properties
 
 ```c
 static void samd21_sercom_realize(DeviceState *dev, Error **errp)
@@ -145,7 +145,7 @@ static void samd21_sercom_realize(DeviceState *dev, Error **errp)
 }
 ```
 
-*Listing 41.* SAMD21 SERCOM chardev configuration
+**Listing 41.** SAMD21 SERCOM chardev configuration
 
 We also use a specific object property named `chardev` mapped to our `SAMD21SercomState` structure member `chr` to allow external code to assign a character device to use for input/output (listing [40](#listing-40)). This same `chr` structure member is used in our code to read incoming data typed in by the user and write data sent by the firmware back into the user’s terminal. This character device is configured in *samd21_sercom_realize()* (listing [41](#listing-41)).
 
@@ -164,14 +164,14 @@ struct SAMD21SERCOMState {
   /* ... */
 ```
 
-*Listing 42.* SERCOM state structure with SSI reference
+**Listing 42.** SERCOM state structure with SSI reference
 
 ```c
 /* Initialize a new SSI bus. */
 s->ssi = ssi_create_bus(dev, "ssi");
 ```
 
-*Listing 43.* SERCOM SSI bus creation
+**Listing 43.** SERCOM SSI bus creation
 
 Once this bus created, we can handle data transmission when a write operation is performed on the *DATA* MMIO register. First, we create a dedicated function (listing [44](#listing-44)) in charge of transferring the content of the *DATA* register to our *SSI* bus, and we call this function every time a byte is written into the *DATA* regiser (listing [45](#listing-45)). Since *SPI* is full-duplex, we send and receive data at the same time, so we end up updating the *DATA* register each time a byte has been sent.
 
@@ -197,7 +197,7 @@ static void sercom_spi_transfer(SAMD21SERCOMState *s)
 }
 ```
 
-*Listing 44.* SERCOM SPI byte transfer
+**Listing 44.** SERCOM SPI byte transfer
 
 ```c
   case A_SERCOM_DATA:
@@ -223,7 +223,7 @@ static void sercom_spi_transfer(SAMD21SERCOMState *s)
     break;
 ```
 
-*Listing 45.* Handling SPI byte send
+**Listing 45.** Handling SPI byte send
 
 ```c
 for (i=0; i<6; i++)
@@ -261,7 +261,7 @@ for (i=0; i<6; i++)
 }
 ```
 
-*Listing 46.* SAMD21 SERCOM interfaces initialization
+**Listing 46.** SAMD21 SERCOM interfaces initialization
 
 ```c
 for (i=0; i<6; i++)
@@ -280,7 +280,7 @@ for (i=0; i<6; i++)
 }
 ```
 
-*Listing 47.* SAMD21 SERCOM interfaces creation
+**Listing 47.** SAMD21 SERCOM interfaces creation
 
 SAMD21 *SERCOM* peripherals are now supported, Fig **??** shows our progress in our journey to add support for SAMD21 into QEMU.
 
@@ -307,7 +307,7 @@ for (i=0; i<6; i++)
 }
 ```
 
-*Listing 48.* SAMD21 SERCOM interfaces configuration
+**Listing 48.** SAMD21 SERCOM interfaces configuration
 
 ![Fig. 11](media/tame-the-qemu-sstic-2024-p050-379-147.png)
-*Fig. 11.* SAMD21 MCU overview, core peripherals and SERCOM done
+**Fig. 11.** SAMD21 MCU overview, core peripherals and SERCOM done

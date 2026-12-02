@@ -31,14 +31,14 @@ REG32(SYSCTRL_DPLLCTRLB, 0x4C)
 REG32(SYSCTRL_DPLLSTATUS, 0x50)
 ```
 
-*Listing 28.* SYSCTRL registers declaration
+**Listing 28.** SYSCTRL registers declaration
 
 ```c
 /* SYSCTRL registers. */
 uint32_t sysctrl_regs[0x15];
 ```
 
-*Listing 29.* SYSCTRL registers array definition
+**Listing 29.** SYSCTRL registers array definition
 
 ```c
 /* Initialize our system controller (SYSCTRL) MMIO. */
@@ -63,7 +63,7 @@ s->sysctrl_regs[R_SYSCTRL_XOSC32K] |= 0x06;
 s->sysctrl_regs[R_SYSCTRL_PCLKSR] |= 0x1C;
 ```
 
-*Listing 30.* SYSCTRL registers initialization
+**Listing 30.** SYSCTRL registers initialization
 
 ```c
 /* Memory operation handlers for SYSCTRL. */
@@ -80,7 +80,7 @@ static const MemoryRegionOps sysctrl_ops = {
 };
 ```
 
-*Listing 31.* SYSCTRL `MemoryRegionOps` definition
+**Listing 31.** SYSCTRL `MemoryRegionOps` definition
 
 ```c
 static uint64_t sysctrl_read(void *opaque, hwaddr addr, unsigned int size)
@@ -99,7 +99,7 @@ unsigned int size)
 }
 ```
 
-*Listing 32.* SYSCTRL register read/write callback functions
+**Listing 32.** SYSCTRL register read/write callback functions
 
 ```c
 static void samd21_realize(DeviceState *dev_mcu, Error **errp)
@@ -126,7 +126,7 @@ static void samd21_realize(DeviceState *dev_mcu, Error **errp)
 }
 ```
 
-*Listing 33.* SYSCTRL peripheral initialization
+**Listing 33.** SYSCTRL peripheral initialization
 
 ```c
 static uint64_t clock_read(void *opaque, hwaddr addr, unsigned int size)
@@ -153,7 +153,7 @@ static const MemoryRegionOps clock_ops = {
 };
 ```
 
-*Listing 34.* GCLK memory read/write handlers
+**Listing 34.** GCLK memory read/write handlers
 
 ## 7.2 Generic clock controller (GCLK)
 
@@ -181,14 +181,14 @@ memory_region_add_subregion_overlap(&s->container,
 SAMD21_GCLK_BASE, &s->clock, -1);
 ```
 
-*Listing 35.* GCLK MMIO registers mapping
+**Listing 35.** GCLK MMIO registers mapping
 
 ```c
 create_unimplemented_device("samd21_mcu.io", SAMD21_IOMEM_BASE,
 SAMD21_IOMEM_SIZE);
 ```
 
-*Listing 36.* SAMD21 unimplemented devices support
+**Listing 36.** SAMD21 unimplemented devices support
 
 ## 7.3 Power manager
 
@@ -197,11 +197,11 @@ SAMD21’s power manager initialization is handled very easily by the official a
 Defining a memory region at the expected base address initialized with zeroes is strictly enough to get the application code started. We do not need any read/write memory handlers to handle this peripheral, so we use it as an excuse to add a wide memory region to handle any unimplemented peripherals (listing [36](#listing-36)). We use QEMU *create_unimplemented_device()* function to create a default memory region starting at address `SAMD21_IOMEM_BASE` (0x40000000) with a size of `SAMD21_IOMEM_SIZE` (0x02010000).
 
 ![Fig. 7](media/tame-the-qemu-sstic-2024-p038-79-93.png)
-*Fig. 7.* *Microchip MPLabX* bootstrap code for SAMD21 Power Manager controller
+**Fig. 7.** *Microchip MPLabX* bootstrap code for SAMD21 Power Manager controller
 
 The previously implemented *GCLK* core peripheral could also have been supported by this default memory region, but we may need to react to some read or write operations in the future if we want or need to support multiple clock sources (but for now our simple solution is enough to do the job).
 
 We now have implemented our core peripherals. Fig **??** shows our progression in our journey to support this SAMD21 MCU.
 
 ![Fig. 8](media/tame-the-qemu-sstic-2024-p039-227-147.png)
-*Fig. 8.* SAMD21 MCU overview, core peripherals done
+**Fig. 8.** SAMD21 MCU overview, core peripherals done

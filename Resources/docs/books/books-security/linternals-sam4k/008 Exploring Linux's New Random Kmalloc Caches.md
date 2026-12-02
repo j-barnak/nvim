@@ -295,6 +295,7 @@ const struct kmalloc_info_struct kmalloc_info[] __initconst = {
 	INIT_KMALLOC_INFO(1048576, 1M),
 	INIT_KMALLOC_INFO(2097152, 2M)
 };
+
 ```
 
 *diff from [mm/slab_common.c](https://elixir.bootlin.com/linux/v6.6/source/mm/slab_common.c#L787)*

@@ -43,7 +43,7 @@ struct SAMD21GPIOState {
 };
 ```
 
-*Listing 49.* SAMD21 GPIO peripheral state structure
+**Listing 49.** SAMD21 GPIO peripheral state structure
 
 ```c
 static const MemoryRegionOps gpio_ops = {
@@ -55,7 +55,7 @@ static const MemoryRegionOps gpio_ops = {
 };
 ```
 
-*Listing 50.* SAMD21 GPIO peripheral MMIO operations
+**Listing 50.** SAMD21 GPIO peripheral MMIO operations
 
 ```c
 static void update_output_irq(SAMD21GPIOState *s, size_t i,
@@ -80,7 +80,7 @@ bool connected, bool level)
 }
 ```
 
-*Listing 51.* SAMD21 GPIO update
+**Listing 51.** SAMD21 GPIO update
 
 This GPIO peripheral provides an optional pull-up resistor that can be programmatically set, we need to take this into account when the register (*IN*) holding our input values is read. Writing to registers *OUTSET*, *OUTCLR* or *OUTTGL* cause the *OUT* register to be modified accordingly. Setting a bit in *OUTSET* causes the same bit to be forced in the *OUT* register while setting a bit in *OUTCLR* clears the corresponding bit in *OUT*. Setting a bit in *OUTTGL* toggles the corresponding bit in *OUT*. This behavior is implemented in *samd21_port_write()*.
 
@@ -115,9 +115,9 @@ mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->port), 0);
 memory_region_add_subregion_overlap(&s->container, SAMD21_PORT_BASE, mr, 0);
 ```
 
-*Listing 52.* SAMD21 GPIO initialization
+**Listing 52.** SAMD21 GPIO initialization
 
 SAMD21 now supports all our required peripherals as shown in Fig [12](#fig-12), we have everything we need to start emulating a compatible firmware. Note that some other hardware peripherals are still missing, but since they are not critical for our target firmware they have been left unimplemented. These peripherals can be added by following the same methodology, based on the SAMD21 datasheet.
 
 ![Fig. 12](media/tame-the-qemu-sstic-2024-p055-227-147.png)
-*Fig. 12.* SAMD21 MCU overview, all our target peripherals are now supported
+**Fig. 12.** SAMD21 MCU overview, all our target peripherals are now supported

@@ -6,28 +6,6 @@ In this post, we set up the programmable interrupt controller to correctly forwa
 
 This blog is openly developed on [GitHub](https://github.com/phil-opp/blog_os). If you have any problems or questions, please open an issue there. You can also leave comments [at the bottom](https://os.phil-opp.com/hardware-interrupts/#comments). The complete source code for this post can be found in the [`post-07`](https://github.com/phil-opp/blog_os/tree/post-07) branch.
 
-**Table of Contents**
-
-- [Overview](#overview)
-- [The 8259 PIC](#the-8259-pic)
-  - [Implementation](#implementation)
-- [Enabling Interrupts](#enabling-interrupts)
-- [Handling Timer Interrupts](#handling-timer-interrupts)
-  - [End of Interrupt](#end-of-interrupt)
-  - [Configuring the Timer](#configuring-the-timer)
-- [Deadlocks](#deadlocks)
-  - [Provoking a Deadlock](#provoking-a-deadlock)
-  - [Fixing the Deadlock](#fixing-the-deadlock)
-- [Fixing a Race Condition](#fixing-a-race-condition)
-- [The hlt Instruction](#the-hlt-instruction)
-- [Keyboard Input](#keyboard-input)
-  - [Reading the Scancodes](#reading-the-scancodes)
-  - [Interpreting the Scancodes](#interpreting-the-scancodes)
-  - [Configuring the Keyboard](#configuring-the-keyboard)
-- [Summary](#summary)
-- [What’s next?](#what-s-next)
-- [Comments](#comments)
-
 ## Overview
 
 Interrupts provide a way to notify the CPU from attached hardware devices. So instead of letting the kernel periodically check the keyboard for new characters (a process called [*polling*](https://en.wikipedia.org/wiki/Polling_(computer_science))), the keyboard can notify the kernel of each keypress. This is much more efficient because the kernel only needs to act when something happened. It also allows faster reaction times since the kernel can react immediately and not only at the next poll.
@@ -76,7 +54,7 @@ The configuration happens by writing special values to the command and data port
 
 To add the crate as a dependency, we add the following to our project:
 
-```
+``` toml
 # in Cargo.toml
 
 [dependencies]
@@ -85,7 +63,7 @@ pic8259 = "0.11.0"
 
 The main abstraction provided by the crate is the [`ChainedPics`](https://docs.rs/pic8259/0.11.0/pic8259/struct.ChainedPics.html) struct that represents the primary/secondary PIC layout we saw above. It is designed to be used in the following way:
 
-```
+``` rust
 // in src/interrupts.rs
 
 use pic8259::ChainedPics;
@@ -102,7 +80,7 @@ As noted above, we’re setting the offsets for the PICs to the range 32–47. B
 
 We can now initialize the 8259 PIC in our `init` function:
 
-```
+``` rust
 // in src/lib.rs
 
 pub fn init() {
@@ -120,7 +98,7 @@ If all goes well, we should continue to see the “It did not crash” message w
 
 Until now, nothing happened because interrupts are still disabled in the CPU configuration. This means that the CPU does not listen to the interrupt controller at all, so no interrupts can reach the CPU. Let’s change that:
 
-```
+``` rust
 // in src/lib.rs
 
 pub fn init() {
@@ -141,7 +119,7 @@ The reason for this double fault is that the hardware timer (the [Intel 8253](ht
 
 As we see from the graphic [above](https://os.phil-opp.com/hardware-interrupts/#the-8259-pic), the timer uses line 0 of the primary PIC. This means that it arrives at the CPU as interrupt 32 (0 + offset 32). Instead of hardcoding index 32, we store it in an `InterruptIndex` enum:
 
-```
+``` rust
 // in src/interrupts.rs
 
 #[derive(Debug, Clone, Copy)]
@@ -161,7 +139,7 @@ The enum is a [C-like enum](https://doc.rust-lang.org/reference/items/enumeratio
 
 Now we can add a handler function for the timer interrupt:
 
-```
+``` rust
 // in src/interrupts.rs
 
 use crate::print;
@@ -197,7 +175,7 @@ The reason is that the PIC expects an explicit “end of interrupt” (EOI) sign
 
 To send the EOI, we use our static `PICS` struct again:
 
-```
+``` rust
 // in src/interrupts.rs
 
 extern "x86-interrupt" fn timer_interrupt_handler(
@@ -230,7 +208,7 @@ We now have a form of concurrency in our kernel: The timer interrupts occur asyn
 
 We can already provoke a deadlock in our kernel. Remember, our `println` macro calls the `vga_buffer::_print` function, which [locks a global `WRITER`](https://os.phil-opp.com/vga-text-mode/#spinlocks) using a spinlock:
 
-```
+``` rust
 // in src/vga_buffer.rs
 
 […]
@@ -244,16 +222,16 @@ pub fn _print(args: fmt::Arguments) {
 
 It locks the `WRITER`, calls `write_fmt` on it, and implicitly unlocks it at the end of the function. Now imagine that an interrupt occurs while the `WRITER` is locked and the interrupt handler tries to print something too:
 
-| Timestep | _start             | interrupt_handler                           |
-|----------|--------------------|---------------------------------------------|
-| 0        | calls println!     |                                             |
-| 1        | print locks WRITER |                                             |
-| 2        |                    | interrupt occurs , handler begins to run    |
-| 3        |                    | calls println!                              |
-| 4        |                    | print tries to lock WRITER (already locked) |
-| 5        |                    | print tries to lock WRITER (already locked) |
-| …        |                    | …                                           |
-| never    | unlock WRITER      |                                             |
+| Timestep | _start | interrupt_handler |
+|----|----|----|
+| 0 | calls `println!` |  |
+| 1 | `print` locks `WRITER` |  |
+| 2 |  | **interrupt occurs**, handler begins to run |
+| 3 |  | calls `println!` |
+| 4 |  | `print` tries to lock `WRITER` (already locked) |
+| 5 |  | `print` tries to lock `WRITER` (already locked) |
+| … |  | … |
+| *never* | *unlock `WRITER`* |  |
 
 The `WRITER` is locked, so the interrupt handler waits until it becomes free. But this never happens, because the `_start` function only continues to run after the interrupt handler returns. Thus, the entire system hangs.
 
@@ -261,7 +239,7 @@ The `WRITER` is locked, so the interrupt handler waits until it becomes free. Bu
 
 We can easily provoke such a deadlock in our kernel by printing something in the loop at the end of our `_start` function:
 
-```
+``` rust
 // in src/main.rs
 
 #[unsafe(no_mangle)]
@@ -286,7 +264,7 @@ The actual number of hyphens varies between runs because the timer interrupt occ
 
 To avoid this deadlock, we can disable interrupts as long as the `Mutex` is locked:
 
-```
+``` rust
 // in src/vga_buffer.rs
 
 /// Prints the given formatted string to the VGA text buffer
@@ -306,7 +284,7 @@ The [`without_interrupts`](https://docs.rs/x86_64/0.15.5/x86_64/instructions/int
 
 We can apply the same change to our serial printing function to ensure that no deadlocks occur with it either:
 
-```
+``` rust
 // in src/serial.rs
 
 #[doc(hidden)]
@@ -345,7 +323,7 @@ Error: panicked at 'assertion failed: `(left == right)`
 
 The reason is a *race condition* between the test and our timer handler. Remember, the test looks like this:
 
-```
+``` rust
 // in src/vga_buffer.rs
 
 #[test_case]
@@ -363,7 +341,7 @@ The test prints a string to the VGA buffer and then checks the output by manuall
 
 To fix this, we need to keep the `WRITER` locked for the complete duration of the test, so that the timer handler can’t write a `.` to the screen in between. The fixed test looks like this:
 
-```
+``` rust
 // in src/vga_buffer.rs
 
 #[test_case]
@@ -399,7 +377,7 @@ Until now, we used a simple empty loop statement at the end of our `_start` and 
 
 What we really want to do is to halt the CPU until the next interrupt arrives. This allows the CPU to enter a sleep state in which it consumes much less energy. The [`hlt` instruction](https://en.wikipedia.org/wiki/HLT_(x86_instruction)) does exactly that. Let’s use this instruction to create an energy-efficient endless loop:
 
-```
+``` rust
 // in src/lib.rs
 
 pub fn hlt_loop() -> ! {
@@ -413,7 +391,7 @@ The `instructions::hlt` function is just a [thin wrapper](https://github.com/rus
 
 We can now use this `hlt_loop` instead of the endless loops in our `_start` and `panic` functions:
 
-```
+``` rust
 // in src/main.rs
 
 #[unsafe(no_mangle)]
@@ -435,7 +413,7 @@ fn panic(info: &PanicInfo) -> ! {
 
 Let’s update our `lib.rs` as well:
 
-```
+``` rust
 // in src/lib.rs
 
 /// Entry point for `cargo test`
@@ -467,7 +445,7 @@ Like the hardware timer, the keyboard controller is already enabled by default. 
 
 So let’s add a handler function for the keyboard interrupt. It’s quite similar to how we defined the handler for the timer interrupt; it just uses a different interrupt number:
 
-```
+``` rust
 // in src/interrupts.rs
 
 #[derive(Debug, Clone, Copy)]
@@ -510,7 +488,7 @@ We now see that a `k` appears on the screen when we press a key. However, this o
 
 To find out *which* key was pressed, we need to query the keyboard controller. We do this by reading from the data port of the PS/2 controller, which is the [I/O port](https://os.phil-opp.com/testing/#i-o-ports) with the number `0x60`:
 
-```
+``` rust
 // in src/interrupts.rs
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(
@@ -543,7 +521,7 @@ By default, PS/2 keyboards emulate scancode set 1 (“XT”). In this set, the l
 
 To translate the scancodes to keys, we can use a `match` statement:
 
-```
+``` rust
 // in src/interrupts.rs
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(
@@ -587,7 +565,7 @@ Now we can write numbers:
 
 Translating the other keys works in the same way. Fortunately, there is a crate named [`pc-keyboard`](https://docs.rs/pc-keyboard/0.7.0/pc_keyboard/) for translating scancodes of scancode sets 1 and 2, so we don’t have to implement this ourselves. To use the crate, we add it to our `Cargo.toml` and import it in our `lib.rs`:
 
-```
+``` toml
 # in Cargo.toml
 
 [dependencies]
@@ -596,7 +574,7 @@ pc-keyboard = "0.7.0"
 
 Now we can use this crate to rewrite our `keyboard_interrupt_handler`:
 
-```
+``` rust
 // in/src/interrupts.rs
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(
@@ -658,7 +636,3 @@ Now we are able to interact with our kernel and have some fundamental building b
 Timer interrupts are essential for an operating system because they provide a way to periodically interrupt the running process and let the kernel regain control. The kernel can then switch to a different process and create the illusion of multiple processes running in parallel.
 
 But before we can create processes or threads, we need a way to allocate memory for them. The next posts will explore memory management to provide this fundamental building block.
-
-------------------------------------------------------------------------
-
-------------------------------------------------------------------------

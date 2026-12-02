@@ -12,7 +12,7 @@ Printed in the United States of America.
 
 Published by O’Reilly Media, Inc., 1005 Gravenstein Highway North, Sebastopol, CA 95472.
 
-O’Reilly books may be purchased for educational, business, or sales promotional use. Online editions are also available for most titles (safari.oreilly.com). For more information, contact our corporate/institutional sales department: (800) 998-9938 or corporate@oreilly.com.
+O’Reilly books may be purchased for educational, business, or sales promotional use. Online editions are also available for most titles (*safari.oreilly.com*). For more information, contact our corporate/institutional sales department: (800) 998-9938 or *corporate@oreilly.com*.
 
 |  |  |
 |---|---|
@@ -29,7 +29,7 @@ O’Reilly books may be purchased for educational, business, or sales promotiona
 | February 1998: | First Edition. |
 | June 2001: | Second Edition. |
 
-Nutshell Handbook, the Nutshell Handbook logo, and the O’Reilly logo are registered trademarks of O’Reilly Media, Inc. The Linux series designations, Linux Device Drivers, images of the American West, and related trade dress are trademarks of O’Reilly Media, Inc.
+Nutshell Handbook, the Nutshell Handbook logo, and the O’Reilly logo are registered trademarks of O’Reilly Media, Inc. The *Linux* series designations, *Linux Device Drivers*, images of the American West, and related trade dress are trademarks of O’Reilly Media, Inc.
 
 ```text
 February 2005:   Third Edition.
@@ -41,7 +41,7 @@ Many of the designations used by manufacturers and sellers to distinguish their 
 
 While every precaution has been taken in the preparation of this book, the publisher and authors assume no responsibility for errors or omissions, or for damages resulting from the use of the information contained herein.
 
-This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 2.0 License. To view a copy of this license, visit http://creativecommons.org/licenses/by-sa/2.0/ or send a letter to Creative Commons, 559 Nathan Abbott Way, Stanford, California 94305, USA.
+This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 2.0 License. To view a copy of this license, visit *http://creativecommons.org/licenses/by-sa/2.0/* or send a letter to Creative Commons, 559 Nathan Abbott Way, Stanford, California 94305, USA.
 
 This book uses RepKover™, a durable and flexible lay-flat binding.
 

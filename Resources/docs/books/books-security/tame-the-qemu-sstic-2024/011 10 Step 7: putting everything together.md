@@ -15,7 +15,7 @@ First, we need to assign our machine first serial interface to our SAMD21 *MCU*�
 qdev_prop_set_chr(DEVICE(&s->samd21), "serial0", serial_hd(0));
 ```
 
-*Listing 53.* Qb Lil’board serial interface initialization
+**Listing 53.** Qb Lil’board serial interface initialization
 
 ## 10.2 Creating and plugging an external SPI Flash
 
@@ -43,7 +43,7 @@ if (blk != NULL)
 }
 ```
 
-*Listing 54.* Flash creation
+**Listing 54.** Flash creation
 
 ```console
 ./qemu-system-arm -M qb-lilboard --kernel /tmp/QemuTest.ino.elf -drive file=flash.bin,if=none,format=raw -serial stdio
@@ -62,4 +62,4 @@ Enter some text> test
 Enter some text>
 ```
 
-*Listing 55.* Testing firmware
+**Listing 55.** Testing firmware

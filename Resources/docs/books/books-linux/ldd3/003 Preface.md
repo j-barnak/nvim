@@ -8,7 +8,7 @@ Preface
 
 *Figure: [PDF page 1](https://www.oreilly.com/catalog/linuxdrive3/book/ch00.pdf#page=1)*
 
-This is, on the surface, a book about writing device drivers for the Linux system. That is a worthy goal, of course; the flow of new hardware products is not likely to slow down anytime soon, and somebody is going to have to make all those new gadgets work with Linux. But this book is also about how the Linux kernel works and how to adapt its workings to your needs or interests. Linux is an open system; with this book, we hope, it is more open and accessible to a larger community of developers. This is the third edition of Linux Device Drivers. The kernel has changed greatly since this book was first published, and we have tried to evolve the text to match. This edition covers the 2.6.10 kernel as completely as we are able. We have, this time around, elected to omit the discussion of backward compatibility with previous kernel versions. The changes from 2.4 are simply too large, and the 2.4 interface remains well documented in the (freely available) second edition.
+This is, on the surface, a book about writing device drivers for the Linux system. That is a worthy goal, of course; the flow of new hardware products is not likely to slow down anytime soon, and somebody is going to have to make all those new gadgets work with Linux. But this book is also about how the Linux kernel works and how to adapt its workings to your needs or interests. Linux is an open system; with this book, we hope, it is more open and accessible to a larger community of developers. This is the third edition of *Linux Device Drivers*. The kernel has changed greatly since this book was first published, and we have tried to evolve the text to match. This edition covers the 2.6.10 kernel as completely as we are able. We have, this time around, elected to omit the discussion of backward compatibility with previous kernel versions. The changes from 2.4 are simply too large, and the 2.4 interface remains well documented in the (freely available) second edition.
 
 This edition contains quite a bit of new material relevant to the 2.6 kernel. The discussion of locking and concurrency has been expanded and moved into its own chapter. The Linux device model, which is new in 2.6, is covered in detail. There are new chapters on the USB bus and the serial driver subsystem; the chapter on PCI has also been enhanced. While the organization of the rest of the book resembles that of the earlier editions, every chapter has been thoroughly updated.
 
@@ -16,7 +16,7 @@ We hope you enjoy reading this book as much as we have enjoyed writing it.
 
 ## Jon’s Introduction
 
-The publication of this edition coincides with my twelth year of working with Linux and, shockingly, my twenty-fifth year in the computing field. Computing seemed like a fast-moving field back in 1980, but things have sped up a lot since then. Keeping Linux Device Drivers up to date is increasingly a challenge; the Linux kernel hackers continue to improve their code, and they have little patience for documentation that fails to keep up.
+The publication of this edition coincides with my twelth year of working with Linux and, shockingly, my twenty-fifth year in the computing field. Computing seemed like a fast-moving field back in 1980, but things have sped up a lot since then. Keeping *Linux Device Drivers* up to date is increasingly a challenge; the Linux kernel hackers continue to improve their code, and they have little patience for documentation that fails to keep up.
 
 *Figure: [PDF page 2](https://www.oreilly.com/catalog/linuxdrive3/book/ch00.pdf#page=2)*
 
@@ -46,7 +46,7 @@ I’m excited by what I witness in the embedded arena, and I hope this text help
 
 ## Greg’s Introduction
 
-It seems like a long time ago that I picked up the first edition of this Linux Device Drivers book in order to figure out how to write a real Linux driver. That first edition was a great guide to helping me understand the internals of this operating system that I had already been using for a number of years but whose kernel had never taken the time to look into. With the knowledge gained from that book, and by reading other programmers’ code already present in the kernel, my first horribly buggy, broken, and very SMP-unsafe driver was accepted by the kernel community into the main kernel tree. Despite receiving my first bug report five minutes later, I was hooked on wanting to do as much as I could to make this operating system the best it could possibly be.
+It seems like a long time ago that I picked up the first edition of this *Linux Device Drivers* book in order to figure out how to write a real Linux driver. That first edition was a great guide to helping me understand the internals of this operating system that I had already been using for a number of years but whose kernel had never taken the time to look into. With the knowledge gained from that book, and by reading other programmers’ code already present in the kernel, my first horribly buggy, broken, and very SMP-unsafe driver was accepted by the kernel community into the main kernel tree. Despite receiving my first bug report five minutes later, I was hooked on wanting to do as much as I could to make this operating system the best it could possibly be.
 
 I am honored that I’ve had the ability to contribute to this book. I hope that it enables others to learn the details about the kernel, discover that driver development is not a scary or forbidding place, and possibly encourage others to join in and help in the collective effort of making this operating system work on every computing platform with every type of device available. The development procedure is fun, the community is rewarding, and everyone benefits from the effort involved.
 
@@ -82,19 +82,19 @@ In order to be able to use this book, you need to be confident with C programmin
 
 At the hardware level, no previous expertise is required to understand the material in this book, as long as the general concepts are clear in advance. The text isn’t based on specific PC hardware, and we provide all the needed information when we do refer to specific hardware.
 
-Several free software tools are needed to build the kernel, and you often need specific versions of these tools. Those that are too old can lack needed features, while those that are too new can occasionally generate broken kernels. Usually, the tools provided with any current distribution work just fine. Tool version requirements vary from one kernel to the next; consult Documentation/Changes in the source tree of the kernel you are using for exact requirements.
+Several free software tools are needed to build the kernel, and you often need specific versions of these tools. Those that are too old can lack needed features, while those that are too new can occasionally generate broken kernels. Usually, the tools provided with any current distribution work just fine. Tool version requirements vary from one kernel to the next; consult *Documentation/Changes* in the source tree of the kernel you are using for exact requirements.
 
 ## Online Version and License
 
 The authors have chosen to make this book freely available under the Creative Commons “Attribution-ShareAlike” license, Version 2.0:
 
-http://www.oreilly.com/catalog/linuxdrive3
+*http://www.oreilly.com/catalog/linuxdrive3*
 
 ## Conventions Used in This Book
 
 The following is a list of the typographical conventions used in this book:
 
-Italic Used for file and directory names, program and command names, command-line options, URLs, and new terms
+*Italic* Used for file and directory names, program and command names, command-line options, URLs, and new terms
 
 ```
 Constant Width
@@ -130,7 +130,7 @@ This is a warning. It helps you solve and avoid annoying problems.
 
 This book is here to help you get your job done. In general, you may use the code in this book in your programs and documentation. The code samples are covered by a dual BSD/GPL license.
 
-We appreciate, but do not require, attribution. An attribution usually includes the title, author, publisher, and ISBN. For example: “Linux Device Drivers, Third Edition, by Jonathan Corbet, Alessandro Rubini, and Greg Kroah-Hartman. Copyright 2005 O’Reilly Media, Inc., 0-596-00590-3.”
+We appreciate, but do not require, attribution. An attribution usually includes the title, author, publisher, and ISBN. For example: “*Linux Device Drivers*, Third Edition, by Jonathan Corbet, Alessandro Rubini, and Greg Kroah-Hartman. Copyright 2005 O’Reilly Media, Inc., 0-596-00590-3.”
 
 Please address comments and questions concerning this book to the publisher:
 
@@ -144,25 +144,23 @@ We’d Like to Hear from You
 
 1005 Gravenstein Highway North Sebastopol, CA 95472 (800) 998-9938 (in the United States or Canada) (707) 829-0515 (international or local) (707) 829-0104 (fax) We have a web page for this book, where we list errata, examples, and any additional information. You can access this page at:
 
-http://www.oreilly.com/catalog/linuxdrive3 To comment or ask technical questions about this book, send email to:
+*http://www.oreilly.com/catalog/linuxdrive3* To comment or ask technical questions about this book, send email to:
 
-bookquestions@oreilly.com For more information about our books, conferences, Resource Centers, and the O’Reilly Network, see our web site at:
+*bookquestions@oreilly.com* For more information about our books, conferences, Resource Centers, and the O’Reilly Network, see our web site at:
 
-http://www.oreilly.com
+*http://www.oreilly.com*
 
 *Figure: [PDF page 7](https://www.oreilly.com/catalog/linuxdrive3/book/ch00.pdf#page=7)*
 
-## Safari Enabled
-
-When you see a Safari® Enabled icon on the cover of your favorite technology book, that means the book is available online through the
+When you see a Safari® Enabled icon on the cover of your favorite technology book, that means the book is available online through the Safari offers a solution that’s better than e-books. It’s a virtual library that lets you easily search thousands of top tech books, cut and paste code samples, download chapters, and find quick answers when you need the most accurate, current information. Try it for free at *http://safari.oreilly.com*.
 
 ```text
-O’Reilly Network Safari Bookshelf.
+Safari Enabled
+
+       O’Reilly Network Safari Bookshelf.
 ```
 
 *Figure: [PDF page 7](https://www.oreilly.com/catalog/linuxdrive3/book/ch00.pdf#page=7)*
-
-Safari offers a solution that’s better than e-books. It’s a virtual library that lets you easily search thousands of top tech books, cut and paste code samples, download chapters, and find quick answers when you need the most accurate, current information. Try it for free at http://safari.oreilly.com.
 
 ## Acknowledgments
 

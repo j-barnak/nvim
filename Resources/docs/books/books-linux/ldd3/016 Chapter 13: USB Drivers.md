@@ -26,15 +26,17 @@ As Figure 13-1 shows, USB drivers live between the different kernel subsytems (b
 
 ## USB Device Basics
 
-A USB device is a very complex thing, as described in the official USB documentation (available at http://www.usb.org). Fortunately, the Linux kernel provides a subsystem called the USB core to handle most of the complexity. This chapter describes the interaction between a driver and the USB core. Figure 13-2 shows how USB devices consist of configurations, interfaces, and endpoints and how USB drivers bind to USB interfaces, not the entire USB device.
+A USB device is a very complex thing, as described in the official USB documentation (available at *http://www.usb.org*). Fortunately, the Linux kernel provides a subsystem called the *USB core* to handle most of the complexity. This chapter describes the interaction between a driver and the USB core. Figure 13-2 shows how USB devices consist of configurations, interfaces, and endpoints and how USB drivers bind to USB interfaces, not the entire USB device.
 
 ### Endpoints
 
-The most basic form of USB communication is through something called an endpoint. A USB endpoint can carry data in only one direction, either from the host
+The most basic form of USB communication is through something called an *endpoint*. A USB endpoint can carry data in only one direction, either from the host computer to the device (called an *OUT* endpoint) or from the device to the host computer (called an *IN* endpoint). Endpoints can be thought of as unidirectional pipes. A USB endpoint can be one of four different types that describe how the data is transmitted:
 
-User
+*Figure: [PDF page 3](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=3)*
 
 ```text
+                 User
+
 VFS    block  Net   Char    TTY
                                   .  .  .
 layer  layer  layer layer  layer
@@ -45,11 +47,9 @@ layer  layer  layer layer  layer
                 USB Core
 
             USB Host Controllers
+
+               Hardware
 ```
-
-*Figure: [PDF page 3](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=3)*
-
-Hardware computer to the device (called an OUT endpoint) or from the device to the host computer (called an IN endpoint). Endpoints can be thought of as unidirectional pipes. A USB endpoint can be one of four different types that describe how the data is transmitted:
 
 *Figure: [PDF page 3](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=3)*
 
@@ -72,13 +72,15 @@ Config
           Endpoint
 ```
 
+*Figure: [PDF page 3](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=3)*
+
 *Figure 13-2. USB device overview*
 
-CONTROL Control endpoints are used to allow access to different parts of the USB device. They are commonly used for configuring the device, retrieving information about the device, sending commands to the device, or retrieving status reports about the device. These endpoints are usually small in size. Every USB device has a control endpoint called “endpoint 0” that is used by the USB core to configure the device at insertion time. These transfers are guaranteed by the USB protocol to always have enough reserved bandwidth to make it through to the device. INTERRUPT Interrupt endpoints transfer small amounts of data at a fixed rate every time the USB host asks the device for data. These endpoints are the primary transport method for USB keyboards and mice. They are also commonly used to send data to USB devices to control the device, but are not generally used to transfer large amounts of data. These transfers are guaranteed by the USB protocol to always have enough reserved bandwidth to make it through.
+*CONTROL* Control endpoints are used to allow access to different parts of the USB device. They are commonly used for configuring the device, retrieving information about the device, sending commands to the device, or retrieving status reports about the device. These endpoints are usually small in size. Every USB device has a control endpoint called “endpoint 0” that is used by the USB core to configure the device at insertion time. These transfers are guaranteed by the USB protocol to always have enough reserved bandwidth to make it through to the device. *INTERRUPT* Interrupt endpoints transfer small amounts of data at a fixed rate every time the USB host asks the device for data. These endpoints are the primary transport method for USB keyboards and mice. They are also commonly used to send data to USB devices to control the device, but are not generally used to transfer large amounts of data. These transfers are guaranteed by the USB protocol to always have enough reserved bandwidth to make it through.
 
 *Figure: [PDF page 4](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=4)*
 
-BULK Bulk endpoints transfer large amounts of data. These endpoints are usually much larger (they can hold more characters at once) than interrupt endpoints. They are common for devices that need to transfer any data that must get through with no data loss. These transfers are not guaranteed by the USB protocol to always make it through in a specific amount of time. If there is not enough room on the bus to send the whole BULK packet, it is split up across multiple transfers to or from the device. These endpoints are common on printers, storage, and network devices.
+*BULK* Bulk endpoints transfer large amounts of data. These endpoints are usually much larger (they can hold more characters at once) than interrupt endpoints. They are common for devices that need to transfer any data that must get through with no data loss. These transfers are not guaranteed by the USB protocol to always make it through in a specific amount of time. If there is not enough room on the bus to send the whole BULK packet, it is split up across multiple transfers to or from the device. These endpoints are common on printers, storage, and network devices.
 
 Isochronous endpoints also transfer large amounts of data, but the data is not always guaranteed to make it through. These endpoints are used in devices that can handle loss of data, and rely more on keeping a constant stream of data flowing. Real-time data collections, such as audio and video devices, almost always use these endpoints.
 
@@ -114,7 +116,7 @@ USB_ENDPOINT_XFER_ISOC, USB_ENDPOINT_XFER_BULK, or of type USB_ENDPOINT_
 
 The fields of this structure do not have a “traditional” Linux kernel naming scheme. This is because these fields directly correspond to the field names in the USB specification. The USB kernel programmers felt that it was more important to use the specified names, so as to reduce confusion when reading the specification, than it was to have variable names that look familiar to Linux programmers.
 
-USB endpoints are bundled up into interfaces. USB interfaces handle only one type of a USB logical connection, such as a mouse, a keyboard, or a audio stream. Some USB devices have multiple interfaces, such as a USB speaker that might consist of two interfaces: a USB keyboard for the buttons and a USB audio stream. Because a USB interface represents basic functionality, each USB driver controls an interface; so, for the speaker example, Linux needs two different drivers for one hardware device. USB interfaces may have alternate settings, which are different choices for parameters of the interface. The initial state of a interface is in the first setting, numbered `0`. Alternate settings can be used to control individual endpoints in different ways, such as to reserve different amounts of USB bandwidth for the device. Each device with an isochronous endpoint uses alternate settings for the same interface.
+USB endpoints are bundled up into *interfaces*. USB interfaces handle only one type of a USB logical connection, such as a mouse, a keyboard, or a audio stream. Some USB devices have multiple interfaces, such as a USB speaker that might consist of two interfaces: a USB keyboard for the buttons and a USB audio stream. Because a USB interface represents basic functionality, each USB driver controls an interface; so, for the speaker example, Linux needs two different drivers for one hardware device. USB interfaces may have alternate settings, which are different choices for parameters of the interface. The initial state of a interface is in the first setting, numbered `0`. Alternate settings can be used to control individual endpoints in different ways, such as to reserve different amounts of USB bandwidth for the device. Each device with an isochronous endpoint uses alternate settings for the same interface.
 
 ```text
 Interfaces
@@ -142,11 +144,11 @@ There are other fields in the `struct usb_interface` structure, but USB drivers 
 
 ### Configurations
 
-USB interfaces are themselves bundled up into configurations. A USB device can have multiple configurations and might switch between them in order to change the state of the device. For example, some devices that allow firmware to be downloaded to them contain multiple configurations to accomplish this. A single configuration can be enabled only at one point in time. Linux does not handle multiple configuration USB devices very well, but, thankfully, they are rare.
+USB interfaces are themselves bundled up into *configurations*. A USB device can have multiple configurations and might switch between them in order to change the state of the device. For example, some devices that allow firmware to be downloaded to them contain multiple configurations to accomplish this. A single configuration can be enabled only at one point in time. Linux does not handle multiple configuration USB devices very well, but, thankfully, they are rare.
 
-Linux describes USB configurations with the structure `struct usb_host_config` and entire USB devices with the structure `struct usb_device`. USB device drivers do not generally ever need to read or write to any values in these structures, so they are not defined in detail here. The curious reader can find descriptions of them in the file include/linux/usb.h in the kernel source tree.
+Linux describes USB configurations with the structure `struct usb_host_config` and entire USB devices with the structure `struct usb_device`. USB device drivers do not generally ever need to read or write to any values in these structures, so they are not defined in detail here. The curious reader can find descriptions of them in the file *include/linux/usb.h* in the kernel source tree.
 
-A USB device driver commonly has to convert data from a given `struct usb_interface` structure into a `struct usb_device` structure that the USB core needs for a wide range of function calls. To do this, the function interface_to_usbdev is provided. Hopefully, in the future, all USB calls that currently need a `struct usb_device` will be converted to take a `struct usb_interface` parameter and will not require the drivers to do the conversion.
+A USB device driver commonly has to convert data from a given `struct usb_interface` structure into a `struct usb_device` structure that the USB core needs for a wide range of function calls. To do this, the function *interface_to_usbdev* is provided. Hopefully, in the future, all USB calls that currently need a `struct usb_device` will be converted to take a `struct usb_interface` parameter and will not require the drivers to do the conversion.
 
 So to summarize, USB devices are quite complex and are made up of lots of different logical units. The relationships among these units can be simply described as follows:
 
@@ -238,15 +240,15 @@ root_hub-hub_port:config.interface
 root_hub-hub_port-hub_port:config.interface
 ```
 
-As can be seen in the previous directory listing of the USB device and interface, all of the USB specific information is available directly through sysfs (for example, the idVendor, idProduct, and bMaxPower information). One of these files, bConfigurationValue, can be written to in order to change the active USB configuration that is being used. This is useful for devices that have multiple configurations, when the kernel is unable to determine what configuration to select in order to properly operate the device. A number of USB modems need to have the proper configuration value written to this file in order to have the correct USB driver bind to the device.
+As can be seen in the previous directory listing of the USB device and interface, all of the USB specific information is available directly through sysfs (for example, the idVendor, idProduct, and bMaxPower information). One of these files, *bConfigurationValue*, can be written to in order to change the active USB configuration that is being used. This is useful for devices that have multiple configurations, when the kernel is unable to determine what configuration to select in order to properly operate the device. A number of USB modems need to have the proper configuration value written to this file in order to have the correct USB driver bind to the device.
 
-Sysfs does not expose all of the different parts of a USB device, as it stops at the interface level. Any alternate configurations that the device may contain are not shown, as well as the details of the endpoints associated with the interfaces. This information can be found in the usbfs filesystem, which is mounted in the /proc/bus/usb/ directory on the system. The file /proc/bus/usb/devices does show all of the same information exposed in sysfs, as well as the alternate configuration and endpoint information for all USB devices that are present in the system. usbfs also allows user-space programs to directly talk to USB devices, which has enabled a lot of kernel drivers to be moved out to user space, where it is easier to maintain and debug. The USB scanner driver is a good example of this, as it is no longer present in the kernel because its functionality is now contained in the user-space SANE library programs.
+Sysfs does not expose all of the different parts of a USB device, as it stops at the interface level. Any alternate configurations that the device may contain are not shown, as well as the details of the endpoints associated with the interfaces. This information can be found in the *usbfs* filesystem, which is mounted in the */proc/bus/usb/* directory on the system. The file */proc/bus/usb/devices* does show all of the same information exposed in sysfs, as well as the alternate configuration and endpoint information for all USB devices that are present in the system. *usbfs* also allows user-space programs to directly talk to USB devices, which has enabled a lot of kernel drivers to be moved out to user space, where it is easier to maintain and debug. The USB scanner driver is a good example of this, as it is no longer present in the kernel because its functionality is now contained in the user-space SANE library programs.
 
 *Figure: [PDF page 9](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=9)*
 
 ## USB Urbs
 
-The USB code in the Linux kernel communicates with all USB devices using something called a urb (USB request block). This request block is described with the `struct urb` structure and can be found in the include/linux/usb.h file.
+The USB code in the Linux kernel communicates with all USB devices using something called a *urb* (USB request block). This request block is described with the `struct urb` structure and can be found in the *include/linux/usb.h* file.
 
 A urb is used to send or receive data to or from a specific USB endpoint on a specific USB device in an asynchronous manner. It is used much like a `kiocb` structure is used in the filesystem async I/O code or as a `struct skbuff` is used in the networking code. A USB device driver may allocate many urbs for a single endpoint or may reuse a single urb for many different endpoints, depending on the need of the driver. Every endpoint in a device can handle a queue of urbs, so that multiple urbs can be sent to the same endpoint before the queue is empty. The typical lifecycle of a urb is as follows:
 
@@ -353,7 +355,7 @@ URB_NO_TRANSFER_DMA_MAP
 
 Should be set when the urb contains a DMA buffer to be transferred. The USB core uses the buffer pointed to by the `transfer_dma` variable and not the buffer pointed to by the `transfer_buffer` variable.
 
-`URB_NO_SETUP_DMA_MAP` Like the `URB_NO_TRANSFER_DMA_MAP` bit, this bit is used for control urbs that have a DMA buffer already set up. If it is set, the USB core uses the buffer pointed to by the `setup_dma` variable instead of the `setup_packet` variable. `URB_ASYNC_UNLINK` If set, the call to usb_unlink_urb for this urb returns almost immediately, and the urb is unlinked in the background. Otherwise, the function waits until the urb is completely unlinked and finished before returning. Use this bit with care, because it can make synchronization issues very difficult to debug.
+`URB_NO_SETUP_DMA_MAP` Like the `URB_NO_TRANSFER_DMA_MAP` bit, this bit is used for control urbs that have a DMA buffer already set up. If it is set, the USB core uses the buffer pointed to by the `setup_dma` variable instead of the `setup_packet` variable. `URB_ASYNC_UNLINK` If set, the call to *usb_unlink_urb* for this urb returns almost immediately, and the urb is unlinked in the background. Otherwise, the function waits until the urb is completely unlinked and finished before returning. Use this bit with care, because it can make synchronization issues very difficult to debug.
 
 *Figure: [PDF page 12](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=12)*
 
@@ -392,7 +394,7 @@ usb_complete_t complete
 
 Pointer to the completion handler function that is called by the USB core when the urb is completely transferred or when an error occurs to the urb. Within this function, the USB driver may inspect the urb, free it, or resubmit it for another transfer. (See the section “Completing Urbs: The Completion Callback Handler” for more details about the completion handler.) The `usb_complete_t` typedef is defined as:
 
-```
+```c
          typedef void (*usb_complete_t)(struct urb *, struct pt_regs *);
 void *context
 ```
@@ -413,9 +415,9 @@ The urb transfer was successful.
 
 `-ENOENT`
 
-The urb was stopped by a call to usb_kill_urb.
+The urb was stopped by a call to *usb_kill_urb*.
 
-`-ECONNRESET` The urb was unlinked by a call to usb_unlink_urb, and the `transfer_flags` variable of the urb was set to `URB_ASYNC_UNLINK`.
+`-ECONNRESET` The urb was unlinked by a call to *usb_unlink_urb*, and the `transfer_flags` variable of the urb was set to `URB_ASYNC_UNLINK`.
 
 `-EINPROGRESS` The urb is still being processed by the USB host controllers. If your driver ever sees this value, it is a bug in your driver.
 
@@ -434,7 +436,7 @@ One of the following errors occurred with this urb:
 
 There was a CRC mismatch in the urb transfer.
 
-`-EPIPE` The endpoint is now stalled. If the endpoint involved is not a control endpoint, this error can be cleared through a call to the function usb_clear_halt. `-ECOMM` Data was received faster during the transfer than it could be written to system memory. This error value happens only for an IN urb.
+`-EPIPE` The endpoint is now stalled. If the endpoint involved is not a control endpoint, this error can be cleared through a call to the function *usb_clear_halt*. `-ECOMM` Data was received faster during the transfer than it could be written to system memory. This error value happens only for an IN urb.
 
 `-ENOSR` Data could not be retrieved from the system memory during the transfer fast enough to keep up with the requested USB data rate. This error value happens only for an OUT urb.
 
@@ -461,7 +463,7 @@ Occurs only for a isochronous urb and means that the transfer was only partially
 ISO madness, if this happens: Log off and go home
 ```
 
-It also can happen if a parameter is incorrectly set in the urb stucture or if an incorrect function parameter in the usb_submit_urb call submitted the urb to the USB core.
+It also can happen if a parameter is incorrectly set in the urb stucture or if an incorrect function parameter in the *usb_submit_urb* call submitted the urb to the USB core.
 
 `-ESHUTDOWN` There was a severe error with the USB host controller driver; it has now been disabled, or the device was disconnected from the system, and the urb was submitted after the device was removed. It can also occur if the configuration was changed for the device, while the urb was submitted to the device.
 
@@ -495,7 +497,7 @@ The offset into the transfer buffer (starting at `0` for the first byte) where t
 
 ### Creating and Destroying Urbs
 
-The `struct urb` structure must never be created statically in a driver or within another structure, because that would break the reference counting scheme used by the USB core for urbs. It must be created with a call to the usb_alloc_urb function. This function has the prototype:
+The `struct urb` structure must never be created statically in a driver or within another structure, because that would break the reference counting scheme used by the USB core for urbs. It must be created with a call to the *usb_alloc_urb* function. This function has the prototype:
 
 *Figure: [PDF page 16](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=16)*
 
@@ -503,9 +505,9 @@ The `struct urb` structure must never be created statically in a driver or withi
 struct urb *usb_alloc_urb(int iso_packets, int mem_flags);
 ```
 
-The first parameter, `iso_packets`, is the number of isochronous packets this urb should contain. If you do not want to create an isochronous urb, this variable should be set to `0`. The second parameter, `mem_flags`, is the same type of flag that is passed to the kmalloc function call to allocate memory from the kernel (see the section “The Flags Argument” in Chapter 8 for the details on these flags). If the function is successful in allocating enough space for the urb, a pointer to the urb is returned to the caller. If the return value is `NULL`, some error occurred within the USB core, and the driver needs to clean up properly.
+The first parameter, `iso_packets`, is the number of isochronous packets this urb should contain. If you do not want to create an isochronous urb, this variable should be set to `0`. The second parameter, `mem_flags`, is the same type of flag that is passed to the *kmalloc* function call to allocate memory from the kernel (see the section “The Flags Argument” in Chapter 8 for the details on these flags). If the function is successful in allocating enough space for the urb, a pointer to the urb is returned to the caller. If the return value is `NULL`, some error occurred within the USB core, and the driver needs to clean up properly.
 
-After a urb has been created, it must be properly initialized before it can be used by the USB core. See the next sections for how to initialize different types of urbs. In order to tell the USB core that the driver is finished with the urb, the driver must call the usb_free_urb function. This function only has one argument:
+After a urb has been created, it must be properly initialized before it can be used by the USB core. See the next sections for how to initialize different types of urbs. In order to tell the USB core that the driver is finished with the urb, the driver must call the *usb_free_urb* function. This function only has one argument:
 
 ```c
 void usb_free_urb(struct urb *urb);
@@ -513,7 +515,7 @@ void usb_free_urb(struct urb *urb);
 
 The argument is a pointer to the `struct urb` you want to release. After this function is called, the urb structure is gone, and the driver cannot access it any more.
 
-The function usb_fill_int_urb is a helper function to properly initialize a urb to be sent to a interrupt endpoint of a USB device:
+The function *usb_fill_int_urb* is a helper function to properly initialize a urb to be sent to a interrupt endpoint of a USB device:
 
 ```text
 Interrupt urbs
@@ -521,7 +523,7 @@ Interrupt urbs
 
 *Figure: [PDF page 16](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=16)*
 
-```
+```c
 void usb_fill_int_urb(struct urb *urb, struct usb_device *dev,
                       unsigned int pipe, void *transfer_buffer,
                       int buffer_length, usb_complete_t complete,
@@ -540,9 +542,9 @@ A pointer to the urb to be initialized.
 
 The USB device to which this urb is to be sent.
 
-`unsigned int pipe` The specific endpoint of the USB device to which this urb is to be sent. This value is created with the previously mentioned usb_sndintpipe or usb_rcvintpipe functions.
+`unsigned int pipe` The specific endpoint of the USB device to which this urb is to be sent. This value is created with the previously mentioned *usb_sndintpipe* or *usb_rcvintpipe* functions.
 
-`void *transfer_buffer` A pointer to the buffer from which outgoing data is taken or into which incoming data is received. Note that this can not be a static buffer and must be created with a call to kmalloc.
+`void *transfer_buffer` A pointer to the buffer from which outgoing data is taken or into which incoming data is received. Note that this can not be a static buffer and must be created with a call to *kmalloc*.
 
 *Figure: [PDF page 17](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=17)*
 
@@ -560,18 +562,18 @@ Pointer to the completion handler that is called when this urb is completed. `vo
 
 #### Bulk urbs
 
-Bulk urbs are initialized much like interrupt urbs. The function that does this is usb_fill_bulk_urb, and it looks like:
+Bulk urbs are initialized much like interrupt urbs. The function that does this is *usb_fill_bulk_urb*, and it looks like:
 
-```
+```c
 void usb_fill_bulk_urb(struct urb *urb, struct usb_device *dev,
                        unsigned int pipe, void *transfer_buffer,
                        int buffer_length, usb_complete_t complete,
                        void *context);
 ```
 
-The function parameters are all the same as in the usb_fill_int_urb function. However, there is no `interval` parameter because bulk urbs have no interval value. Please note that the `unsigned int pipe` variable must be initialized with a call to the usb_snd-
+The function parameters are all the same as in the *usb_fill_int_urb* function. However, there is no `interval` parameter because bulk urbs have no interval value. Please note that the `unsigned int pipe` variable must be initialized with a call to the *usb_snd-*
 
-The usb_fill_int_urb function does not set the `transfer_flags` variable in the urb, so any modification to this field has to be done by the driver itself.
+The *usb_fill_int_urb* function does not set the `transfer_flags` variable in the urb, so any modification to this field has to be done by the driver itself.
 
 ```text
 bulkpipe or usb_rcvbulkpipe function.
@@ -581,24 +583,24 @@ bulkpipe or usb_rcvbulkpipe function.
 
 #### Control urbs
 
-Control urbs are initialized almost the same way as bulk urbs, with a call to the function usb_fill_control_urb:
+Control urbs are initialized almost the same way as bulk urbs, with a call to the function *usb_fill_control_urb*:
 
-```
+```c
 void usb_fill_control_urb(struct urb *urb, struct usb_device *dev,
                           unsigned int pipe, unsigned char *setup_packet,
                           void *transfer_buffer, int buffer_length,
                           usb_complete_t complete, void *context);
 ```
 
-The function parameters are all the same as in the usb_fill_bulk_urb function, except that there is a new parameter, `unsigned char *setup_packet`, which must point to the setup packet data that is to be sent to the endpoint. Also, the `unsigned int pipe` variable must be initialized with a call to the usb_sndctrlpipe or usb_rcvictrlpipe function. The usb_fill_control_urb function does not set the `transfer_flags` variable in the urb, so any modification to this field has to be done by the driver itself. Most drivers do not use this function, as it is much simpler to use the synchronous API calls as described in the section “USB Transfers Without Urbs.”
+The function parameters are all the same as in the *usb_fill_bulk_urb* function, except that there is a new parameter, `unsigned char *setup_packet`, which must point to the setup packet data that is to be sent to the endpoint. Also, the `unsigned int pipe` variable must be initialized with a call to the *usb_sndctrlpipe* or *usb_rcvictrlpipe* function. The *usb_fill_control_urb* function does not set the `transfer_flags` variable in the urb, so any modification to this field has to be done by the driver itself. Most drivers do not use this function, as it is much simpler to use the synchronous API calls as described in the section “USB Transfers Without Urbs.”
 
 *Figure: [PDF page 18](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=18)*
 
 #### Isochronous urbs
 
-Isochronous urbs unfortunately do not have an initializer function like the interrupt, control, and bulk urbs do. So they must be initialized “by hand” in the driver before they can be submitted to the USB core. The following is an example of how to properly initialize this type of urb. It was taken from the konicawc.c kernel driver located in the drivers/usb/media directory in the main kernel source tree.
+Isochronous urbs unfortunately do not have an initializer function like the interrupt, control, and bulk urbs do. So they must be initialized “by hand” in the driver before they can be submitted to the USB core. The following is an example of how to properly initialize this type of urb. It was taken from the *konicawc.c* kernel driver located in the *drivers/usb/media* directory in the main kernel source tree.
 
-```
+```c
 urb->dev = dev;
 urb->context = uvd;
 urb->pipe = usb_rcvisocpipe(dev, uvd->video_endp-1);
@@ -625,9 +627,9 @@ call to the function usb_submit_urb:
 
 *Figure: [PDF page 18](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=18)*
 
-The `urb` parameter is a pointer to the urb that is to be sent to the device. The `mem_flags` parameter is equivalent to the same parameter that is passed to the kmalloc call and is used to tell the USB core how to allocate any memory buffers at this moment in time. After a urb has been submitted to the USB core successfully, it should never try to access any fields of the urb structure until the complete function is called.
+The `urb` parameter is a pointer to the urb that is to be sent to the device. The `mem_flags` parameter is equivalent to the same parameter that is passed to the *kmalloc* call and is used to tell the USB core how to allocate any memory buffers at this moment in time. After a urb has been submitted to the USB core successfully, it should never try to access any fields of the urb structure until the *complete* function is called.
 
-Because the function usb_submit_urb can be called at any time (including from within an interrupt context), the specification of the `mem_flags` variable must be correct. There are really only three valid values that should be used, depending on when usb_submit_urb is being called:
+Because the function *usb_submit_urb* can be called at any time (including from within an interrupt context), the specification of the `mem_flags` variable must be correct. There are really only three valid values that should be used, depending on when *usb_submit_urb* is being called:
 
 ```
 GFP_ATOMIC
@@ -651,9 +653,9 @@ This value should be used if the driver is in the block I/O patch. It should als
 
 ### Completing Urbs: The Completion Callback Handler
 
-If the call to usb_submit_urb was successful, transferring control of the urb to the USB core, the function returns `0`; otherwise, a negative error number is returned. If the function succeeds, the completion handler of the urb (as specified by the complete function pointer) is called exactly once when the urb is completed. When this function is called, the USB core is finished with the URB, and control of it is now returned to the device driver.
+If the call to *usb_submit_urb* was successful, transferring control of the urb to the USB core, the function returns `0`; otherwise, a negative error number is returned. If the function succeeds, the completion handler of the urb (as specified by the *complete* function pointer) is called exactly once when the urb is completed. When this function is called, the USB core is finished with the URB, and control of it is now returned to the device driver.
 
-There are only three ways a urb can be finished and have the complete function called:
+There are only three ways a urb can be finished and have the *complete* function called:
 
 - The urb is successfully sent to the device, and the device returns the proper acknowledgment. For an OUT urb, the data was successfully sent, and for an IN urb, the requested data was successfully received. If this has happened, the
 - Some kind of error happened when sending or receiving data from the device. This is noted by the error value in the `status` variable in the urb structure.
@@ -664,13 +666,13 @@ status variable in the urb is set to 0.
 
 *Figure: [PDF page 19](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=19)*
 
-- The urb was “unlinked” from the USB core. This happens either when the driver tells the USB core to cancel a submitted urb with a call to usb_unlink_urb or usb_kill_urb, or when a device is removed from the system and a urb had been submitted to it.
+- The urb was “unlinked” from the USB core. This happens either when the driver tells the USB core to cancel a submitted urb with a call to *usb_unlink_urb* or *usb_kill_urb*, or when a device is removed from the system and a urb had been submitted to it.
 
 An example of how to test for the different return values within a urb completion call is shown later in this chapter.
 
 ### Canceling Urbs
 
-To stop a urb that has been submitted to the USB core, the functions usb_kill_urb or usb_unlink_urb should be called:
+To stop a urb that has been submitted to the USB core, the functions *usb_kill_urb* or *usb_unlink_urb* should be called:
 
 ```c
 int usb_kill_urb(struct urb *urb);
@@ -681,9 +683,9 @@ The `urb` parameter for both of these functions is a pointer to the urb that is 
 
 *Figure: [PDF page 20](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=20)*
 
-When the function is usb_kill_urb, the urb lifecycle is stopped. This function is usually used when the device is disconnected from the system, in the disconnect callback.
+When the function is *usb_kill_urb*, the urb lifecycle is stopped. This function is usually used when the device is disconnected from the system, in the disconnect callback.
 
-For some drivers, the usb_unlink_urb function should be used to tell the USB core to stop an urb. This function does not wait for the urb to be fully stopped before returning to the caller. This is useful for stopping the urb while in an interrupt handler or when a spinlock is held, as waiting for a urb to fully stop requires the ability for the USB core to put the calling process to sleep. This function requires that the `URB_ASYNC_UNLINK` flag value be set in the urb that is being asked to be stopped in order to work properly.
+For some drivers, the *usb_unlink_urb* function should be used to tell the USB core to stop an urb. This function does not wait for the urb to be fully stopped before returning to the caller. This is useful for stopping the urb while in an interrupt handler or when a spinlock is held, as waiting for a urb to fully stop requires the ability for the USB core to put the calling process to sleep. This function requires that the `URB_ASYNC_UNLINK` flag value be set in the urb that is being asked to be stopped in order to work properly.
 
 ## Writing a USB Driver
 
@@ -699,7 +701,7 @@ The `struct usb_device_id` structure is defined with the following fields:
 __u16 match_flags
 ```
 
-Determines which of the following fields in the structure the device should be matched against. This is a bit field defined by the different `USB_DEVICE_ID_MATCH_*` values specified in the include/linux/mod_devicetable.h file. This field is usually never set directly but is initialized by the `USB_DEVICE` type macros described later. `__u16 idVendor` The USB vendor ID for the device. This number is assigned by the USB forum to its members and cannot be made up by anyone else.
+Determines which of the following fields in the structure the device should be matched against. This is a bit field defined by the different `USB_DEVICE_ID_MATCH_*` values specified in the *include/linux/mod_devicetable.h* file. This field is usually never set directly but is initialized by the `USB_DEVICE` type macros described later. `__u16 idVendor` The USB vendor ID for the device. This number is assigned by the USB forum to its members and cannot be made up by anyone else.
 
 `__u16 idProduct` The USB product ID for the device. All vendors that have a vendor ID assigned to them can manage their product IDs however they choose to.
 
@@ -749,7 +751,7 @@ USB_DEVICE(vendor, product)
 
 So, for a simple USB device driver that controls only a single USB device from a single vendor, the `struct usb_device_id` table would be defined as:
 
-```
+```c
 /* table of devices that work with this driver */
 static struct usb_device_id skel_table [] = {
     { USB_DEVICE(USB_SKEL_VENDOR_ID, USB_SKEL_PRODUCT_ID) },
@@ -772,7 +774,7 @@ struct module *owner
 
 Pointer to the module owner of this driver. The USB core uses it to properly reference count this USB driver so that it is not unloaded at inopportune moments. The variable should be set to the `THIS_MODULE` macro.
 
-`const char *name` Pointer to the name of the driver. It must be unique among all USB drivers in the kernel and is normally set to the same name as the module name of the driver. It shows up in sysfs under /sys/bus/usb/drivers/ when the driver is in the kernel. `const struct usb_device_id *id_table` Pointer to the `struct usb_device_id` table that contains a list of all of the different kinds of USB devices this driver can accept. If this variable is not set, the `probe` function callback in the USB driver is never called. If you want your driver always to be called for every USB device in the system, create a entry that sets
+`const char *name` Pointer to the name of the driver. It must be unique among all USB drivers in the kernel and is normally set to the same name as the module name of the driver. It shows up in sysfs under */sys/bus/usb/drivers/* when the driver is in the kernel. `const struct usb_device_id *id_table` Pointer to the `struct usb_device_id` table that contains a list of all of the different kinds of USB devices this driver can accept. If this variable is not set, the `probe` function callback in the USB driver is never called. If you want your driver always to be called for every USB device in the system, create a entry that sets
 
 ```text
 only the driver_info field:
@@ -780,11 +782,11 @@ only the driver_info field:
 
 *Figure: [PDF page 22](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=22)*
 
-```
+```c
          static struct usb_device_id usb_ids[] = {
              {.driver_info = 42},
             {}
-         };
+        };
 int (*probe) (struct usb_interface *intf, const struct usb_device_id *id)
 ```
 
@@ -796,7 +798,7 @@ Pointer to the probe function in the USB driver. This function (described in the
 
 So, to create a value `struct usb_driver` structure, only five fields need to be initialized:
 
-```
+```c
 static struct usb_driver skel_driver = {
     .owner = THIS_MODULE,
     .name = "skeleton",
@@ -812,7 +814,7 @@ The `struct usb_driver` does contain a few more callbacks, which are generally n
 int (*ioctl) (struct usb_interface *intf, unsigned int code, void *buf)
 ```
 
-Pointer to an ioctl function in the USB driver. If it is present, it is called when a user-space program makes a ioctl call on the usbfs filesystem device entry associated with a USB device attached to this USB driver. In pratice, only the USB hub driver uses this ioctl, as there is no other real need for any other USB driver to use it.
+Pointer to an *ioctl* function in the USB driver. If it is present, it is called when a user-space program makes a *ioctl* call on the *usbfs* filesystem device entry associated with a USB device attached to this USB driver. In pratice, only the USB hub driver uses this ioctl, as there is no other real need for any other USB driver to use it.
 
 `int (*suspend) (struct usb_interface *intf, u32 state)` Pointer to a suspend function in the USB driver. It is called when the device is to be suspended by the USB core.
 
@@ -820,7 +822,7 @@ Pointer to an ioctl function in the USB driver. If it is present, it is called w
 
 Pointer to a resume function in the USB driver. It is called when the device is
 
-To register the `struct usb_driver` with the USB core, a call to usb_register_driver is made with a pointer to the `struct usb_driver`. This is traditionally done in the module initialization code for the USB driver:
+To register the `struct usb_driver` with the USB core, a call to *usb_register_driver* is made with a pointer to the `struct usb_driver`. This is traditionally done in the module initialization code for the USB driver:
 
 ```text
 being resumed by the USB core.
@@ -842,9 +844,9 @@ static int __init usb_skel_init(void)
 }
 ```
 
-When the USB driver is to be unloaded, the `struct usb_driver` needs to be unregistered from the kernel. This is done with a call to usb_deregister_driver. When this call happens, any USB interfaces that were currently bound to this driver are disconnected, and the disconnect function is called for them.
+When the USB driver is to be unloaded, the `struct usb_driver` needs to be unregistered from the kernel. This is done with a call to *usb_deregister_driver*. When this call happens, any USB interfaces that were currently bound to this driver are disconnected, and the *disconnect* function is called for them.
 
-```
+```c
 static void __exit usb_skel_exit(void)
 {
     /* deregister this driver with the USB subsystem */
@@ -856,11 +858,11 @@ static void __exit usb_skel_exit(void)
 
 ### probe and disconnect in Detail
 
-In the `struct usb_driver` structure described in the previous section, the driver specified two functions that the USB core calls at appropriate times. The probe function is called when a device is installed that the USB core thinks this driver should handle; the probe function should perform checks on the information passed to it about the device and decide whether the driver is really appropriate for that device. The disconnect function is called when the driver should no longer control the device for some reason and can do clean-up.
+In the `struct usb_driver` structure described in the previous section, the driver specified two functions that the USB core calls at appropriate times. The *probe* function is called when a device is installed that the USB core thinks this driver should handle; the *probe* function should perform checks on the information passed to it about the device and decide whether the driver is really appropriate for that device. The *disconnect* function is called when the driver should no longer control the device for some reason and can do clean-up.
 
-Both the probe and disconnect function callbacks are called in the context of the USB hub kernel thread, so it is legal to sleep within them. However, it is recommended that the majority of work be done when the device is opened by a user if possible, in order to keep the USB probing time to a minimum. This is because the USB core handles the addition and removal of USB devices within a single thread, so any slow device driver can cause the USB device detection time to slow down and become noticeable by the user.
+Both the *probe* and *disconnect* function callbacks are called in the context of the USB hub kernel thread, so it is legal to sleep within them. However, it is recommended that the majority of work be done when the device is opened by a user if possible, in order to keep the USB probing time to a minimum. This is because the USB core handles the addition and removal of USB devices within a single thread, so any slow device driver can cause the USB device detection time to slow down and become noticeable by the user.
 
-In the probe function callback, the USB driver should initialize any local structures that it might use to manage the USB device. It should also save any information that it needs about the device to the local structure, as it is usually easier to do so at this time. As an example, USB drivers usually want to detect what the endpoint address and buffer sizes are for the device, as they are needed in order to communicate with the device. Here is some example code that detects both IN and OUT endpoints of BULK type and saves some information about them in a local device structure:
+In the *probe* function callback, the USB driver should initialize any local structures that it might use to manage the USB device. It should also save any information that it needs about the device to the local structure, as it is usually easier to do so at this time. As an example, USB drivers usually want to detect what the endpoint address and buffer sizes are for the device, as they are needed in order to communicate with the device. Here is some example code that detects both IN and OUT endpoints of BULK type and saves some information about them in a local device structure:
 
 ```text
 /* set up the endpoint information */
@@ -868,7 +870,7 @@ In the probe function callback, the USB driver should initialize any local struc
 
 *Figure: [PDF page 24](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=24)*
 
-```
+```c
 /* use only the first bulk-in and bulk-out endpoints */
 iface_desc = interface->cur_altsetting;
 for (i = 0; i < iface_desc->desc.bNumEndpoints; ++i) {
@@ -907,14 +909,14 @@ if (!(dev->bulk_in_endpointAddr && dev->bulk_out_endpointAddr)) {
 
 This block of code first loops over every endpoint that is present in this interface and assigns a local pointer to the endpoint structure to make it easier to access later:
 
-```
+```c
 for (i = 0; i < iface_desc->desc.bNumEndpoints; ++i) {
     endpoint = &iface_desc->endpoint[i].desc;
 ```
 
 Then, after we have an endpoint, and we have not found a bulk IN type endpoint already, we look to see if this endpoint’s direction is IN. That can be tested by seeing whether the bitmask `USB_DIR_IN` is contained in the `bEndpointAddress` endpoint variable. If this is true, we determine whether the endpoint type is bulk or not, by first masking off the `bmAttributes` variable with the `USB_ENDPOINT_XFERTYPE_MASK` bitmask, and then checking if it matches the value `USB_ENDPOINT_XFER_BULK`:
 
-```
+```c
 if (!dev->bulk_in_endpointAddr &&
     (endpoint->bEndpointAddress & USB_DIR_IN) &&
     ((endpoint->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK)
@@ -923,7 +925,7 @@ if (!dev->bulk_in_endpointAddr &&
 
 If all of these tests are true, the driver knows it found the proper type of endpoint and can save the information about the endpoint that it will later need to communicate over it in a local structure:
 
-```
+```c
 /* we found a bulk in endpoint */
 buffer_size = endpoint->wMaxPacketSize;
 dev->bulk_in_size = buffer_size;
@@ -935,14 +937,14 @@ if (!dev->bulk_in_buffer) {
 }
 ```
 
-Because the USB driver needs to retrieve the local data structure that is associated with this `struct usb_interface` later in the lifecycle of the device, the function usb_set_intfdata can be called:
+Because the USB driver needs to retrieve the local data structure that is associated with this `struct usb_interface` later in the lifecycle of the device, the function *usb_set_intfdata* can be called:
 
-```
+```c
 /* save our data pointer in this interface device */
 usb_set_intfdata(interface, dev);
 ```
 
-This function accepts a pointer to any data type and saves it in the `struct usb_interface` structure for later access. To retrieve the data, the function usb_get_intfdata should be called:
+This function accepts a pointer to any data type and saves it in the `struct usb_interface` structure for later access. To retrieve the data, the function *usb_get_intfdata* should be called:
 
 ```c
 struct usb_skel *dev;
@@ -969,11 +971,11 @@ if (!dev) {
 
 *Figure: [PDF page 26](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=26)*
 
-usb_get_intfdata is usually called in the open function of the USB driver and again in the disconnect function. Thanks to these two functions, USB drivers do not need to keep a static array of pointers that store the individual device structures for all current devices in the system. The indirect reference to device information allows an unlimited number of devices to be supported by any USB driver.
+*usb_get_intfdata* is usually called in the *open* function of the USB driver and again in the *disconnect* function. Thanks to these two functions, USB drivers do not need to keep a static array of pointers that store the individual device structures for all current devices in the system. The indirect reference to device information allows an unlimited number of devices to be supported by any USB driver.
 
-If the USB driver is not associated with another type of subsystem that handles the user interaction with the device (such as input, tty, video, etc.), the driver can use the USB major number in order to use the traditional char driver interface with user space. To do this, the USB driver must call the usb_register_dev function in the probe function when it wants to register a device with the USB core. Make sure that the device and driver are in a proper state to handle a user wanting to access the device as soon as this function is called.
+If the USB driver is not associated with another type of subsystem that handles the user interaction with the device (such as input, tty, video, etc.), the driver can use the USB major number in order to use the traditional char driver interface with user space. To do this, the USB driver must call the *usb_register_dev* function in the *probe* function when it wants to register a device with the USB core. Make sure that the device and driver are in a proper state to handle a user wanting to access the device as soon as this function is called.
 
-```
+```c
 /* we can register the device now, as it is ready */
 retval = usb_register_dev(interface, &skel_class);
 if (retval) {
@@ -984,7 +986,7 @@ if (retval) {
 }
 ```
 
-The usb_register_dev function requires a pointer to a `struct usb_interface` and a pointer to a `struct usb_class_driver`. This `struct usb_class_driver` is used to define a number of different parameters that the USB driver wants the USB core to know when registering for a minor number. This structure consists of the following variables:
+The *usb_register_dev* function requires a pointer to a `struct usb_interface` and a pointer to a `struct usb_class_driver`. This `struct usb_class_driver` is used to define a number of different parameters that the USB driver wants the USB core to know when registering for a minor number. This structure consists of the following variables:
 
 ```
 char *name
@@ -996,9 +998,9 @@ The name that sysfs uses to describe the device. A leading pathname, if present,
 
 `struct file_operations *fops;` Pointer to the `struct file_operations` that this driver has defined to use to register as the character device. See Chapter 3 for more information about this structure. `mode_t mode;` The mode for the devfs file to be created for this driver; unused otherwise. A typical setting for this variable would be the value `S_IRUSR` combined with the value `S_IWUSR`, which would provide only read and write access by the owner of the device file.
 
-`int minor_base;` This is the start of the assigned minor range for this driver. All devices associated with this driver are created with unique, increasing minor numbers beginning with this value. Only 16 devices are allowed to be associated with this driver at any one time unless the `CONFIG_USB_DYNAMIC_MINORS` configuration option has been enabled for the kernel. If so, this variable is ignored, and all minor numbers for the device are allocated on a first-come, first-served manner. It is recommended that systems that have enabled this option use a program such as udev to manage the device nodes in the system, as a static /dev tree will
+`int minor_base;` This is the start of the assigned minor range for this driver. All devices associated with this driver are created with unique, increasing minor numbers beginning with this value. Only 16 devices are allowed to be associated with this driver at any one time unless the `CONFIG_USB_DYNAMIC_MINORS` configuration option has been enabled for the kernel. If so, this variable is ignored, and all minor numbers for the device are allocated on a first-come, first-served manner. It is recommended that systems that have enabled this option use a program such as *udev* to manage the device nodes in the system, as a static */dev* tree will
 
-When the USB device is disconnected, all resources associated with the device should be cleaned up, if possible. At this time, if usb_register_dev has been called to allocate a minor number for this USB device during the probe function, the function usb_deregister_dev must be called to give the minor number back to the USB core. In the disconnect function, it is also important to retrieve from the interface any data that was previously set with a call to usb_set_intfdata. Then set the data pointer in the `struct usb_interface` structure to `NULL` to prevent any further mistakes in accessing the data improperly:
+When the USB device is disconnected, all resources associated with the device should be cleaned up, if possible. At this time, if *usb_register_dev* has been called to allocate a minor number for this USB device during the *probe* function, the function *usb_deregister_dev* must be called to give the minor number back to the USB core. In the *disconnect* function, it is also important to retrieve from the interface any data that was previously set with a call to *usb_set_intfdata*. Then set the data pointer in the `struct usb_interface` structure to `NULL` to prevent any further mistakes in accessing the data improperly:
 
 ```text
 not work properly.
@@ -1031,7 +1033,7 @@ static void skel_disconnect(struct usb_interface *interface)
 
 *Figure: [PDF page 28](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=28)*
 
-Note the call to lock_kernel in the previous code snippet. This takes the big kernel lock, so that the disconnect callback does not encounter a race condition with the open call when trying to get a pointer to the correct interface data structure. Because the `open` is called with the big kernel lock taken, if the disconnect also takes that same lock, only one portion of the driver can access and then set the interface data pointer. Just before the disconnect function is called for a USB device, all urbs that are currently in transmission for the device are canceled by the USB core, so the driver does not have to explicitly call usb_kill_urb for these urbs. If a driver tries to submit a urb to a USB device after it has been disconnected with a call to usb_submit_urb, the submission will fail with an error value of `-EPIPE`.
+Note the call to *lock_kernel* in the previous code snippet. This takes the big kernel lock, so that the *disconnect* callback does not encounter a race condition with the open call when trying to get a pointer to the correct interface data structure. Because the `open` is called with the big kernel lock taken, if the *disconnect* also takes that same lock, only one portion of the driver can access and then set the interface data pointer. Just before the *disconnect* function is called for a USB device, all urbs that are currently in transmission for the device are canceled by the USB core, so the driver does not have to explicitly call *usb_kill_urb* for these urbs. If a driver tries to submit a urb to a USB device after it has been disconnected with a call to *usb_submit_urb*, the submission will fail with an error value of `-EPIPE`.
 
 ### Submitting and Controlling a Urb
 
@@ -1049,7 +1051,7 @@ goto error;
 
 After the urb is allocated successfully, a DMA buffer should also be created to send the data to the device in the most efficient manner, and the data that is passed to the driver should be copied into that buffer:
 
-```
+```c
 buf = usb_buffer_alloc(dev->udev, count, GFP_KERNEL, &urb->transfer_dma);
 if (!buf) {
     retval = -ENOMEM;
@@ -1063,7 +1065,7 @@ if (copy_from_user(buf, user_buffer, count)) {
 
 Once the data is properly copied from the user space into the local buffer, the urb must be initialized correctly before it can be submitted to the USB core:
 
-```
+```c
 /* initialize the urb properly */
 usb_fill_bulk_urb(urb, dev->udev,
           usb_sndbulkpipe(dev->udev, dev->bulk_out_endpointAddr),
@@ -1075,7 +1077,7 @@ urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
 
 Now that the urb is properly allocated, the data is properly copied, and the urb is properly initialized, it can be submitted to the USB core to be transmitted to the device:
 
-```
+```c
 /* send the data out the bulk port */
 retval = usb_submit_urb(urb, GFP_KERNEL);
 if (retval) {
@@ -1084,9 +1086,9 @@ if (retval) {
 }
 ```
 
-After the urb is successfully transmitted to the USB device (or something happens in transmission), the urb callback is called by the USB core. In our example, we initialized the urb to point to the function skel_write_bulk_callback, and that is the function that is called:
+After the urb is successfully transmitted to the USB device (or something happens in transmission), the urb callback is called by the USB core. In our example, we initialized the urb to point to the function *skel_write_bulk_callback*, and that is the function that is called:
 
-```
+```c
 static void skel_write_bulk_callback(struct urb *urb, struct pt_regs *regs)
 {
     /* sync/async unlink faults aren't errors */
@@ -1116,7 +1118,7 @@ Sometimes a USB driver does not want to go through all of the hassle of creating
 
 ### usb_bulk_msg
 
-usb_bulk_msg creates a USB bulk urb and sends it to the specified device, then waits for it to complete before returning to the caller. It is defined as:
+*usb_bulk_msg* creates a USB bulk urb and sends it to the specified device, then waits for it to complete before returning to the caller. It is defined as:
 
 ```c
 int usb_bulk_msg(struct usb_device *usb_dev, unsigned int pipe,
@@ -1132,7 +1134,7 @@ struct usb_device *usb_dev
 
 A pointer to the USB device to send the bulk message to.
 
-`unsigned int pipe` The specific endpoint of the USB device to which this bulk message is to be sent. This value is created with a call to either usb_sndbulkpipe or usb_rcvbulkpipe.
+`unsigned int pipe` The specific endpoint of the USB device to which this bulk message is to be sent. This value is created with a call to either *usb_sndbulkpipe* or *usb_rcvbulkpipe*.
 
 A pointer to the data to send to the device if this is an OUT endpoint. If this is an IN endpoint, this is a pointer to where the data should be placed after being
 
@@ -1156,7 +1158,7 @@ The length of the buffer that is pointed to by the `data` parameter.
 
 If the function is successful, the return value is `0`; otherwise, a negative error number is returned. This error number matches up with the error numbers previously described for urbs in the section “struct urb.” If successful, the `actual_length` parameter contains the number of bytes that were transferred or received from this message. The following is an example of using this function call:
 
-```
+```c
 /* do a blocking bulk read to get data from the device */
 retval = usb_bulk_msg(dev->udev,
               usb_rcvbulkpipe(dev->udev, dev->bulk_in_endpointAddr),
@@ -1177,20 +1179,20 @@ if (!retval) {
 
 This example shows a simple bulk read from an IN endpoint. If the read is successful, the data is then copied to user space. This is typically done in a `read` function for a USB driver.
 
-The usb_bulk_msg function cannot be called from within interrupt context or with a spinlock held. Also, this function cannot be canceled by any other function, so be careful when using it; make sure that your driver’s disconnect knows enough to wait for the call to complete before allowing itself to be unloaded from memory.
+The *usb_bulk_msg* function cannot be called from within interrupt context or with a spinlock held. Also, this function cannot be canceled by any other function, so be careful when using it; make sure that your driver’s *disconnect* knows enough to wait for the call to complete before allowing itself to be unloaded from memory.
 
 ### usb_control_msg
 
-The usb_control_msg function works just like the usb_bulk_msg function, except it allows a driver to send and receive USB control messages:
+The *usb_control_msg* function works just like the *usb_bulk_msg* function, except it allows a driver to send and receive USB control messages:
 
-```
+```c
 int usb_control_msg(struct usb_device *dev, unsigned int pipe,
                     __u8 request, __u8 requesttype,
                     __u16 value, __u16 index,
                     void *data, __u16 size, int timeout);
 ```
 
-The parameters of this function are almost the same as usb_bulk_msg, with a few important differences:
+The parameters of this function are almost the same as *usb_bulk_msg*, with a few important differences:
 
 ```
 struct usb_device *dev
@@ -1198,7 +1200,7 @@ struct usb_device *dev
 
 A pointer to the USB device to send the control message to.
 
-`unsigned int pipe` The specific endpoint of the USB device that this control message is to be sent to. This value is created with a call to either usb_sndctrlpipe or usb_rcvctrlpipe. `__u8 request`
+`unsigned int pipe` The specific endpoint of the USB device that this control message is to be sent to. This value is created with a call to either *usb_sndctrlpipe* or *usb_rcvctrlpipe*. `__u8 request`
 
 The USB request value for the control message.
 
@@ -1230,7 +1232,7 @@ If the function is successful, it returns the number of bytes that were transfer
 
 The parameters `request`, `requesttype`, `value`, and `index` all directly map to the USB specification for how a USB control message is defined. For more information on the valid values for these parameters and how they are used, see Chapter 9 of the USB specification.
 
-Like the function usb_bulk_msg, the function usb_control_msg cannot be called from within interrupt context or with a spinlock held. Also, this function cannot be canceled by any other function, so be careful when using it; make sure that your driver disconnect function knows enough to wait for the call to complete before allowing
+Like the function *usb_bulk_msg*, the function *usb_control_msg* cannot be called from within interrupt context or with a spinlock held. Also, this function cannot be canceled by any other function, so be careful when using it; make sure that your driver *disconnect* function knows enough to wait for the call to complete before allowing
 
 ```text
 itself to be unloaded from memory.
@@ -1242,7 +1244,7 @@ Other USB Data Functions
 
 A number of helper functions in the USB core can be used to retrieve standard information from all USB devices. These functions cannot be called from within interrupt context or with a spinlock held.
 
-The function usb_get_descriptor retrieves the specified USB descriptor from the specified device. The function is defined as:
+The function *usb_get_descriptor* retrieves the specified USB descriptor from the specified device. The function is defined as:
 
 ```c
 int usb_get_descriptor(struct usb_device *dev, unsigned char type,
@@ -1289,18 +1291,18 @@ A pointer to the buffer to which you copy the descriptor.
 
 The size of the memory pointed to by the `buf` variable.
 
-If this function is successful, it returns the number of bytes read from the device. Otherwise, it returns a negative error number returned by the underlying call to usb_control_msg that this function makes.
+If this function is successful, it returns the number of bytes read from the device. Otherwise, it returns a negative error number returned by the underlying call to *usb_control_msg* that this function makes.
 
-One of the more common uses for the usb_get_descriptor call is to retrieve a string from the USB device. Because this is quite common, there is a helper function for it called usb_get_string:
+One of the more common uses for the *usb_get_descriptor* call is to retrieve a string from the USB device. Because this is quite common, there is a helper function for it called *usb_get_string*:
 
 ```c
 int usb_get_string(struct usb_device *dev, unsigned short langid,
                    unsigned char index, void *buf, int size);
 ```
 
-If successful, this function returns the number of bytes received by the device for the string. Otherwise, it returns a negative error number returned by the underlying call to usb_control_msg that this function makes.
+If successful, this function returns the number of bytes received by the device for the string. Otherwise, it returns a negative error number returned by the underlying call to *usb_control_msg* that this function makes.
 
-If this function is successful, it returns a string encoded in the UTF-16LE format (Unicode, 16 bits per character, in little-endian byte order) in the buffer pointed to by the `buf` parameter. As this format is usually not very useful, there is another function, called usb_string, that returns a string that is read from a USB device and is already converted into an ISO 8859-1 format string. This character set is a 8-bit subset of Unicode and is the most common format for strings in English and other Western European languages. As this is typically the format that the USB device’s strings are in, it is recommended that the usb_string function be used instead of the usb_get_string function.
+If this function is successful, it returns a string encoded in the UTF-16LE format (Unicode, 16 bits per character, in little-endian byte order) in the buffer pointed to by the `buf` parameter. As this format is usually not very useful, there is another function, called *usb_string*, that returns a string that is read from a USB device and is already converted into an ISO 8859-1 format string. This character set is a 8-bit subset of Unicode and is the most common format for strings in English and other Western European languages. As this is typically the format that the USB device’s strings are in, it is recommended that the *usb_string* function be used instead of the *usb_get_string* function.
 
 *Figure: [PDF page 34](https://www.oreilly.com/catalog/linuxdrive3/book/ch13.pdf#page=34)*
 
@@ -1357,7 +1359,7 @@ struct usb_class_driver;
 
 A structure that describes a USB driver that wants to use the USB major number to communicate with user-space programs.
 
-```
+```c
 int usb_register_dev(struct usb_interface *intf, struct usb_class_driver
                      *class_driver);
 void usb_deregister_dev(struct usb_interface *intf, struct usb_class_driver
@@ -1387,7 +1389,7 @@ int usb_unlink_urb(struct urb *urb);
 
 Functions used to start and stop a USB data transmission.
 
-```
+```c
 void usb_fill_int_urb(struct urb *urb, struct usb_device *dev, unsigned int
   pipe, void *transfer_buffer, int buffer_length, usb_complete_t complete,
   void *context, int interval);

@@ -15,7 +15,7 @@ The SAMD21 microcontroller does not require an external oscillator but only some
 From an hardware perspective, this board relies on an *SAMD21* microcontroller and a *W25Q16JV* SPI Flash chip from *Winbond*. The firmware running on the SAMD21 microcontroller can read and write the content of the Flash chip, but also communicate with the user through a dedicated USART (*Univeral Syncrhonous/Asynchronous Receiver/Transmitter*). Fig [5](#fig-5) summarizes the main components that need to be emulated to run a basic firmware:
 
 ![Fig. 4](media/tame-the-qemu-sstic-2024-p011-80-147.jpg)
-*Fig. 4.* Quarkslab Lil’board
+**Fig. 4.** Quarkslab Lil’board
 
 - **SAMD21**: the microcontroller (*MCU*) this board is based on, that runs a dedicated firmware and interacts with the external SPI Flash.
 - **W25Q16**: the SPI Flash chip that contains a defined quantity of information and can be accessed by the *MCU*.
@@ -32,11 +32,10 @@ Note that Microchip’s SAMD21 *MCU* may also require other core hardware periph
 In order to emulate a full electronic board, we need to make sure that every single required component is supported. Based on our hardware specification, QEMU already provides the following components:
 
 - A Cortex-M0+ ARM CPU supporting the ARM v6m instruction set, as required by the SAMD21 *MCU*
+- A compatible SPI Flash in the form of the *M25P80* SSI slave device (not exactly our *W25Q16JV* chip but it provides others that are fully compatible with the Flash read/write operations)
 
 ![Fig. 5](media/tame-the-qemu-sstic-2024-p012-80-147.png)
-*Fig. 5.* Overview of our custom board architecture
-
-- A compatible SPI Flash in the form of the *M25P80* SSI slave device (not exactly our *W25Q16JV* chip but it provides others that are fully compatible with the Flash read/write operations)
+**Fig. 5.** Overview of our custom board architecture
 
 That means we will need to add the following components to QEMU:
 

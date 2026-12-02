@@ -16,7 +16,7 @@ QEMU can be started with a GDB server attached using the `-s` option that will o
  $ ./qemu-system-arm -M qb-lilboard -serial stdio -kernel ./firmware.bin -s -S
 ```
 
-*Listing 56.* Emulating our firmware with GDB server enabled
+**Listing 56.** Emulating our firmware with GDB server enabled
 
 And we can then use `gdb-multiarch` to debug the emulated board microcontroller:
 
@@ -40,4 +40,4 @@ determining executable automatically.  Try using the "file" command.
 Continuing.
 ```
 
-*Listing 57.* Debugging with *gdb-multiarch*
+**Listing 57.** Debugging with *gdb-multiarch*

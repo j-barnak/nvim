@@ -10,7 +10,7 @@ In the QEMU Object Model, devices follow a specific lifecycle: they are first cr
 
 The creation step is the most straightforward one as it consists in allocating in memory a structure corresponding to the device class instance. Once allocated, the device is initialized through a call to its *initialize()* callback function. If the corresponding device class has not been already initialized at this point, it is initialized first and then the device gets initialized. This is required as the device callbacks may reference its parent class members.
 
-Once initialized, the device’s properties can be set with the help of various *qdev_prop_set\*()* functions to assign values to some properties or link them to other existing objects such as memory regions. Setting the object properties is not enough as it will only set some members of its device state structure and will have no real effect until the device’s *realize()* callback is called.
+Once initialized, the device’s properties can be set with the help of various `qdev_prop_set*()` functions to assign values to some properties or link them to other existing objects such as memory regions. Setting the object properties is not enough as it will only set some members of its device state structure and will have no real effect until the device’s *realize()* callback is called.
 
 Device *realization* consists in setting up the real device based on its properties and its initial state, thus connecting everything and configuring the device for its use in the emulated machine. This step may fail, this is why the *realize()* callback has a dedicated `Error` pointer to report any error that might happen during the device *realization*. Some devices may also need to provide an *unrealize()* callback if they can be unplugged from the machine after creation.
 
@@ -28,7 +28,7 @@ struct ADS7846State {
 };
 ```
 
-*Listing 1.* ADS7846 class definition
+**Listing 1.** ADS7846 class definition
 
 QEMU’s official documentation details the QEMU Object Model[[8]](015%20References.md#ref-8) and provides some example code for new device class implementation including some very specific usages that are not covered in this document.
 
@@ -55,7 +55,7 @@ struct SSIPeripheral {
 };
 ```
 
-*Listing 2.* SSIPeripheral structure definition
+**Listing 2.** SSIPeripheral structure definition
 
 ```c
 typedef struct DeviceClass {
@@ -82,7 +82,7 @@ typedef struct DeviceClass {
 } DeviceClass;
 ```
 
-*Listing 3.* QEMU DeviceClass structure definition
+**Listing 3.** QEMU DeviceClass structure definition
 
 ```c
 /**
@@ -106,7 +106,7 @@ struct ObjectClass
 };
 ```
 
-*Listing 4.* QEMU ObjectClass type definition
+**Listing 4.** QEMU ObjectClass type definition
 
 Moreover, each class type is given a unique name that is used to reference it by other building blocks, and QEMU provides all the required primitives to instanciate an object based on its class name as well as access its properties from outside its implementation, this is covered later in this paper (see [5.2](006%205%20Step%202%3A%20adding%20a%20new%20SAMD21%20MCU%20in%20QEMU.md#section-5.2)).
 
@@ -115,10 +115,10 @@ Using nested structures and specific members for each of them allows QEMU to def
 Every declared class inherits from `ObjectClass` (defined in `include/qom/object.h`), a structure that stores critical information regarding an object but also a set of properties that this object exposes stored in its `properties` member (listing [4](#listing-4)).
 
 ![Fig. 1](media/tame-the-qemu-sstic-2024-p007-114-147.png)
-*Fig. 1.* QEMU type hierarchy example
+**Fig. 1.** QEMU type hierarchy example
 
 ![Fig. 2](media/tame-the-qemu-sstic-2024-p007-416-181.png)
-*Fig. 2.* Resulting structure for ADS7846 peripheral state
+**Fig. 2.** Resulting structure for ADS7846 peripheral state
 
 ## 2.3 Communication between objects
 
@@ -127,7 +127,7 @@ Creating objects is one thing but allowing them to interact with other objects i
 Basically, a *GPIO* is an output line that can hold a value (usually 0 or 1) and can be connected to an *IRQ* of another object. By doing so, each time this *GPIO* value is updated it may trigger a callback associated with the *IRQ* it is connected to and let an object trigger a specific behaviour of another object. Fig [3](#fig-3) shows how multiple peripherals of a machine can be connected to its *NVIC* to trigger a call to the corresponding interrupt handlers through dedicated *IRQ*s. Section [8](009%208%20Step%205%3A%20implementing%20SERCOM%20peripherals.md#section-8) below in this document demonstrates a possible use of this mechanism to handle events triggered by the user such as characters sent to a serial port by QEMU.
 
 ![Fig. 3](media/tame-the-qemu-sstic-2024-p008-294-146.png)
-*Fig. 3.* Example of peripherals connected to a NVIC
+**Fig. 3.** Example of peripherals connected to a NVIC
 
 ## 2.4 Assembling components like Lego bricks
 

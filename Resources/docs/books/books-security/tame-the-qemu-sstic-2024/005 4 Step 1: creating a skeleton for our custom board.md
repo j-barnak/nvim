@@ -43,14 +43,14 @@ struct LilboardMachineState {
 };
 ```
 
-*Listing 5.* Qb Lilboard state structure
+**Listing 5.** Qb Lilboard state structure
 
 ```c
 #define TYPE_LILBOARD_MACHINE MACHINE_TYPE_NAME("qb-lilboard")
 OBJECT_DECLARE_SIMPLE_TYPE(LilboardMachineState, LILBOARD_MACHINE)
 ```
 
-*Listing 6.* Custom board type creation
+**Listing 6.** Custom board type creation
 
 ```c
 /**
@@ -86,7 +86,7 @@ static void lilboard_machine_init(void)
 type_init(lilboard_machine_init);
 ```
 
-*Listing 7.* Custom board type definition
+**Listing 7.** Custom board type definition
 
 ```c
 static void lilboard_machine_class_init(ObjectClass *oc, void *data)
@@ -99,7 +99,7 @@ static void lilboard_machine_class_init(ObjectClass *oc, void *data)
 }
 ```
 
-*Listing 8.* Type initialization callback function
+**Listing 8.** Type initialization callback function
 
 ```c
 static void lilboard_init(MachineState *machine)
@@ -107,7 +107,7 @@ static void lilboard_init(MachineState *machine)
 }
 ```
 
-*Listing 9.* Type instance initialization callback function
+**Listing 9.** Type instance initialization callback function
 
 ## 4.4 Building QEMU
 
@@ -121,7 +121,7 @@ arm_ss.add(when: 'CONFIG_SABRELITE', if_true: files('sabrelite.c'))
 arm_ss.add(when: 'CONFIG_QBLILBOARD', if_true: files('qblilboard.c'))
 ```
 
-*Listing 10.* Meson build script for ARM boards
+**Listing 10.** Meson build script for ARM boards
 
 ```bash
 mkdir build && cd build
@@ -129,4 +129,4 @@ mkdir build && cd build
 make -j4
 ```
 
-*Listing 11.* Building QEMU for arm targets
+**Listing 11.** Building QEMU for arm targets
