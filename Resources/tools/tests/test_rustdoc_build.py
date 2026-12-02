@@ -87,9 +87,14 @@ ALLOW = {"Source"}
 ABSENT = ["Copy item path", "Expand description", "§", "ⓘ", "play.rust-lang.org",
           "^(⚠)", "[−]", "Show 1 more", "Notable traits for", "", ""]
 HEAD_SPAN = re.compile(r"^(#{1,6}) (`+)(.+?)\2(?:\s|$)")
-KIND = re.compile(r"^# (Struct|Enum|Trait|Trait Alias|Function|Macro|Attribute Macro|"
+# "Attribute" is rustdoc 1.100's page of a built-in attribute
+# (attribute.allow.html, h1 "Attribute allow"); a primitive, keyword or
+# attribute page of core/alloc/... names its crate, "(core)", since std's
+# page has the same bare title (rustdoc_prefilter.rewrite_title)
+KIND = re.compile(r"^# (Struct|Enum|Trait|Trait Alias|Function|Macro|Attribute Macro|Attribute|"
                   r"Derive Macro|Module|Constant|Static|Type Alias|Union|Primitive Type|"
-                  r"Keyword|Crate|Foreign Type) \S+$|^# List of all items$")
+                  r"Keyword|Crate|Foreign Type) \S+(?: \((?:alloc|core|proc_macro|test)\))?$"
+                  r"|^# List of all items$")
 
 
 def sha(u):

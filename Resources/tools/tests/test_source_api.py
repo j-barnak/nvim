@@ -129,6 +129,21 @@ def rustdoc_names(project, api):
     return out
 
 
+# (project, name) -> the first release that has it: older versions on disk
+# are not held to it (Capstone 2.x: cs_disasm_ex, no SKIPDATA)
+NEW_IN = {("capstone", "cs_disasm"): "3.0", ("capstone", "skipdata_mnem"): "3.0",
+          ("capstone", "cs_detail"): "3.0"}
+
+
+def _older(api, first):
+    """Is the version of this api dir before `first` ("3.0")?"""
+    if not first:
+        return False
+    import re
+    v = [int(x) for x in re.findall(r"\d+", os.path.basename(os.path.dirname(api)))]
+    return bool(v) and v < [int(x) for x in first.split(".")]
+
+
 class SourceApiSets(unittest.TestCase):
     def check_project(self, project):
         dirs = api_dirs(project)
@@ -153,10 +168,15 @@ class SourceApiSets(unittest.TestCase):
                         # source_api_extra.build_libafl's `have` filter: at the version
                         # the rustdoc set covers, the item is there)
                         continue
+                    if name not in by_name and _older(api, NEW_IN.get((project, name))):
+                        continue        # (the release predates the name)
                     self.assertTrue(name in by_name, "%s missing from %s/symbols.tsv" % (name, api))
                     hits = by_name[name]
                     if page:
-                        self.assertIn(page, [h[2] for h in hits], "%s not indexed on %s" % (name, page))
+                        # (an old release keeps its headers one level up: Capstone
+                        # 2.x include/capstone.h -> capstone.h.md)
+                        self.assertTrue(page in [h[2] for h in hits] or os.path.basename(page) in [h[2] for h in hits],
+                                        "%s not indexed on %s" % (name, page))
                     for _n, _k, rel, line in hits:
                         with open(os.path.join(api, rel), encoding="utf-8") as fh:
                             text = fh.read().split("\n")
@@ -520,9 +540,14 @@ EXTRA_EXPECT = {
               "afl_state_t": "afl-fuzz.h.md", "MAP_SIZE": "config.h.md"},
     "libafl": {"Accelerator": None, "DefaultDevices": None, "AcquireCommand": None, "IntelPTModule": None},
     # (names every binding has: 1.x/2.0 bindings/python/unicorn/unicorn.py, 2.1 unicorn_py3)
+    # the Python binding (the C names are SourceApiSets' EXPECT["capstone"])
+    "capstone": {"CsError": None, "cs_disasm_quick": None, "skipdata_mnem": None, "op_find": None},
     "unicorn": {"context_update": None, "emu_start": None, "UcError": None,
                 "UNICORN_ENGINE_H": "headers-guards-and-platform.md", "usleep": "headers-guards-and-platform.md"},
 }
+
+
+VERSIONED_EXTRA = ("aflpp", "libafl")
 
 
 class SourceApiExtraSets(SourceApiSets):
@@ -531,11 +556,19 @@ class SourceApiExtraSets(SourceApiSets):
     set reaching their page, and no visible markdown escape (ruling 13)."""
 
     def check_project(self, project):
-        saved = EXPECT.get(project)
+        global api_dirs
+        import source_api_extra as x
+        saved, saved_dirs = EXPECT.get(project), api_dirs
         EXPECT[project] = EXTRA_EXPECT[project]
+        if project in VERSIONED_EXTRA:
+            # names a release added (afl-cmin --as_queue, LibAFL's systemmode
+            # items): checked at the version :Docs shows; other versions get
+            # the page/index/row checks with the names they have
+            api_dirs = lambda p: [a for a in saved_dirs(p) if os.path.basename(os.path.dirname(a)) == x.VERSIONS[p]]  # noqa: E731
         try:
             SourceApiSets.check_project(self, project)
         finally:
+            api_dirs = saved_dirs
             if saved is None:
                 EXPECT.pop(project)
             else:
@@ -572,6 +605,9 @@ class SourceApiExtraSets(SourceApiSets):
 
     def test_unicorn_python(self):
         self.check_project("unicorn")
+
+    def test_capstone_python(self):
+        self.check_project("capstone")
 
     def test_unicorn_py3_binding(self):
         """2.1's unicorn_py3 package: its classes by short and full name."""

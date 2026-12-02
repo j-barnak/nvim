@@ -1177,6 +1177,42 @@ class InvariantHooks(unittest.TestCase):
             o = json.loads(opened[opened.index("{"):])
             self.assertFalse({k: v for k, v in o.items() if v > 200}, o)
 
+    def test_signoff_round_matching(self):
+        """Sign-off misses: markup inside a heading typed without it
+        ("Trap-`VM-Exit`", "(`-device nyx,...`)", "[`libafl_frida`](...)",
+        "`Debug`-formatted"); an index row pointing into the source checkout
+        (afl-cmin -A in src/aflpp/.../afl-cmin.bash) is source, not docs;
+        an api/ page's own heading before that page's lines that only use
+        the name (struct queue_entry); a longer name in an index (Appendix,
+        address_space_unmap) is a related row."""
+        import tempfile as _tf
+        d = _tf.mkdtemp(dir=os.environ.get("TMPDIR"))
+        f = os.path.join(d, "p.md")
+        with open(f, "w") as fh:
+            fh.write("## Device properties (`-device nyx,NAME=VALUE`)\n### 2.2 Trap-`VM-Exit` and Paravirtualization\n"
+                     "### [`libafl_frida`](https://github.com/AFLplusplus/LibAFL/tree/main/crates/libafl_frida)\n"
+                     "Causes `self` to use its `Octal` implementation when `Debug`-formatted.\n")
+        for qy, ln in (("Device properties (-device nyx,NAME=VALUE)", "1"), ("2.2 Trap-VM-Exit and Paravirtualization", "2"),
+                       ("[libafl_frida](https://github.com/AFLplusplus/LibAFL/tree/main/crates/libafl_frida)", "3"),
+                       ("its Octal implementation when Debug-formatted", "4")):
+            argv = fmt.rg_argv({}, qy, [f])
+            out = subprocess.run(argv[:1] + ["-n", "--no-filename"] + argv[1:], capture_output=True, text=True).stdout
+            self.assertTrue(out.startswith(ln), (qy, out[:80]))
+        shutil.rmtree(d, ignore_errors=True)
+        rows, _ = pipeline_rows("[libafl_frida](https://github.com/AFLplusplus/LibAFL/tree/main/crates/libafl_frida)",
+                                'd._set_scope("libafl")')
+        if have_set(DATA, "libafl", "0.16.1", "docs"):
+            self.assertTrue(rows and "crates.md:76" in rows[0], rows[:2])  # (the query is the link itself)
+        rows, _ = pipeline_rows("-A", 'd._set_scope("aflpp")')
+        if rows:
+            self.assertFalse(any("/src/aflpp/" in r for r in rows), rows[:3])
+        rows, _ = pipeline_rows("struct queue_entry", 'd._set_scope("aflpp")')
+        if rows:
+            self.assertIn("### struct queue_entry", rows[0])
+        q = fmt.Query("append", False)
+        lib = fmt.Lib({"paths": []})
+        self.assertTrue(q.grade("Appendix") >= 1)
+
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
                  "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]

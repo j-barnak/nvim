@@ -470,7 +470,9 @@ class Negative(unittest.TestCase):
         self.assertTrue(rows, rows)
         # (since 2026-12-01 also the Source API's env list, api/envs.md, which
         # renders include/envs.h: still no hand-written doc page)
-        self.assertFalse([r for r in rows if "include/envs.h" not in r and "/api/" not in r], rows)
+        # (the version's own index points its source-only rows at api/envs.md,
+        # that same rendered list: "\tapi/envs.md")
+        self.assertFalse([r for r in rows if "include/envs.h" not in r and "/api/" not in r and "\tapi/envs.md" not in r], rows)
 
     # root menu ----------------------------------------------------------------
     def root(self, key):

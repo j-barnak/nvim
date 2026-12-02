@@ -147,7 +147,24 @@ def source_pres(html, meta):
     for c in meta.get("chrome", []):
         for t in el.select(c):
             t.decompose()
+    # (what the recipe drops - copts "drop=sel|sel", fuzzingbook's div#citation
+    # BibTeX - is not article code)
+    for o in (meta.get("copts") or "").split(","):
+        if o.startswith("drop="):
+            for c in o[5:].split("|"):
+                for t in el.select(c):
+                    t.decompose()
     out = []
+    # (LaTeXML: a \lstlisting is no <pre> but a stack of lines plus its exact
+    # source as a base64 download link - webextract's latexml opt writes that)
+    import base64
+    for lst in el.select("div.ltx_listing"):
+        a = lst.select_one("div.ltx_listing_data a[href^='data:']")
+        payload = a["href"].split("base64,", 1) if a is not None else []
+        if len(payload) == 2:
+            t = norm_code(base64.b64decode(payload[1]).decode("utf-8", "replace"))
+            if t:
+                out.append(t)
     for pre in el.find_all("pre"):
         if pre.find_parent("pre") is not None:
             continue

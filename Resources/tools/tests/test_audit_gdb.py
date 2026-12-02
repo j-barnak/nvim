@@ -354,7 +354,7 @@ class Symbols(unittest.TestCase):
                 # (an alias the page never writes lands on the entry it
                 # indexes: "rec pt" on "record method", like the site audit's
                 # aliases landing on another name's heading)
-                if line > 1 and not all(w in ln for w in words[-1:]) and not (kind.endswith(":command") and term):
+                if line > 1 and not all(w in ln for w in words[-1:]) and not (kind.endswith((":command", ":alias")) and term):
                     bad.append((ver, name, kind, line, lines[line - 1][:70]))
         self.assertEqual(bad[:40], [])
 
@@ -367,11 +367,48 @@ class Symbols(unittest.TestCase):
             names = {r[0] for r in symbols(ver)}
             self.assertEqual(sorted(w for w in want if w not in names), [], ver)
 
-    def test_no_rows_on_python_nodes(self):
+    def test_aliases_and_spellings(self):
+        """Every alias the source registers whose command has a row is a
+        row on its command's line (br, tp, pi, info s ...); "maint X" and
+        "maintenance X" are both rows."""
+        for ver in VERSIONS:
+            syms = symbols(ver)
+            at = {}
+            for n, k, u, l in syms:
+                at.setdefault(n, (u, l))
+            src = [l.rstrip("\n").split("\t") for l in open(os.path.join(DOCS, "gdb-manual-" + ver,
+                                                                          "source-commands.txt"), encoding="utf-8")]
+            bad = []
+            for name, kind, tgt, _w in src:
+                if kind == "alias" and tgt in at and name not in at:
+                    bad.append((name, tgt))
+            self.assertEqual(bad, [], ver)
+            for a in ("br", "bre", "brea", "tp", "tr", "pi", "py", "inf", "rev", "info s"):
+                self.assertIn(a, at, (ver, a))
+            maint = [n for n in at if n.startswith("maint ")]
+            self.assertGreater(len(maint), 50)
+            self.assertEqual([n for n in maint if "maintenance " + n[6:] not in at], [], ver)
+
+    def test_commands_not_in_the_manual(self):
+        """The source's CLI names without a manual row are on the generated
+        page gdb-commands-<ver>, each a symbol row there."""
+        for ver in VERSIONS:
+            man = {r[0] for r in symbols(ver)}
+            path = os.path.join(DOCS, "gdb-commands-" + ver, "symbols.tsv")
+            self.assertTrue(os.path.exists(path), ver)
+            gen = {l.split("\t")[0] for l in open(path, encoding="utf-8")}
+            src = [l.rstrip("\n").split("\t") for l in open(os.path.join(DOCS, "gdb-manual-" + ver,
+                                                                          "source-commands.txt"), encoding="utf-8")]
+            cli = [n for n, k, _t, _w in src if k in ("command", "set", "show", "info", "alias", "class", "mi")]
+            self.assertEqual([n for n in cli if n not in man and n not in gen], [], ver)
+
+    def test_no_api_rows_on_python_nodes(self):
+        """The Python nodes' API names are gdb-python's rows (its CLI
+        commands - python, pi - are this set's)."""
         for ver in VERSIONS:
             py = {l.split("\t")[-1].strip() for l in open(os.path.join(DOCS, "gdb-python-" + ver, "index.tsv"),
                                                           encoding="utf-8")}
-            self.assertEqual([r for r in symbols(ver) if r[2] in py][:5], [])
+            self.assertEqual([r for r in symbols(ver) if r[2] in py and "." in r[0] and r[0][:1] not in "-$"][:5], [])
 
 
 class Oracle(unittest.TestCase):
@@ -431,6 +468,9 @@ out.scope_man = d._set_scopes("gdb-manual")
 captured = nil
 pcall(d._docs_file, d._set_scope_arg("gdb-manual"))
 out.files = vim.tbl_map(plain, rows(captured))
+captured = nil
+pcall(d._docs_file, d._set_scope_arg("gdb"))
+out.files_gdb = vim.tbl_map(plain, rows(captured))
 out.heads = {}
 for _, q in ipairs(req.heads) do
   local sc = d._set_scope("gdb-manual")
@@ -487,6 +527,13 @@ class Viewer(unittest.TestCase):
         self.assertEqual(self.r["scope_man"], [newest])
         self.assertIn(newest, self.r["scope_gdb"])
         self.assertFalse(any("std/gdb-manual" in s for s in self.r["scope_gdb"]))
+
+    def test_docsfile_lists_each_page_once(self):
+        """The gdb scope holds the manual and its Python API: their shared
+        pages are listed once."""
+        files = self.r["files_gdb"]
+        py = [f for f in files if "Python API" in f.split("\t")[0]]
+        self.assertLessEqual(len(py), 1, py)
 
     def test_docsfile_lists_every_node_by_title(self):
         files = "\n".join(self.r["files"])

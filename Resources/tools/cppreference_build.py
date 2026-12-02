@@ -318,7 +318,67 @@ def convert_page(html, rel, known=None):
     md, anchors = docsbuild.convert(frag, "content", SELECTOR, "", "anc", "", "anc")
     md, anchors = splice_tables(md, anchors, tables)
     md, anchors = tidy(md, anchors)
+    md, anchors = hard_breaks(md, anchors, rel)
     return md.rstrip("\n") + "\n", anchors
+
+
+# A line that is a call in a code span and ends in a hard break reads, to the
+# reader and to docs_lint, as a signature left as a paragraph. On the live
+# site two things make such lines: a symbol index lists names it has no page
+# for yet as plain `name()` (since C++26) lines between <br>s, and a table
+# cell breaks one expression over lines (`a.get_allocator()` / `==` / ...).
+_CALL_BREAK = re.compile(r"[ \t>]*`[A-Za-z_][^`]*\(.*\)[^`]*`.*  ")
+
+
+def hard_breaks(md, anchors, rel):
+    """A symbol index's run of <br>-separated entries that holds a name the
+    site has no page for becomes a list (one entry per item, nothing moves);
+    elsewhere a call-in-code-span line that
+    ends in a hard break is joined to the line after it (anchors below move
+    up)."""
+    # a list item whose content starts on the next line (a member whose type
+    # differs by revision) keeps no trailing space after its marker
+    md = re.sub(r"(?m)^([ \t>]*(?:[-*+]|\d+[.)])) +$", r"\1", md)
+    lines = md.split("\n")
+    if "/symbol_index" in "/" + rel or rel.endswith("symbol_index"):
+        i = 0
+        while i < len(lines):
+            j = i
+            while j < len(lines) and lines[j].endswith("  ") and lines[j].strip() and \
+                    not lines[j].startswith((" ", "-", "#", "|", ">", "*")):
+                j += 1
+            if j > i and j < len(lines) and lines[j].strip() and not lines[j].startswith((" ", "#", "|", ">")):
+                j += 1          # the run's last entry has no break
+            # only a run holding a name with no page (no link: the line would
+            # read as a signature); the others keep the site's <br> layout
+            if j - i >= 2 and any(_CALL_BREAK.fullmatch(lines[k] + ("" if lines[k].endswith("  ") else "  "))
+                                  for k in range(i, j)):
+                for k in range(i, j):
+                    lines[k] = "- " + lines[k].rstrip()
+                i = j
+            else:
+                i += 1
+        return "\n".join(lines), anchors
+    out, gone = [], []
+    for n, line in enumerate(lines, 1):
+        if out and gone and gone[-1] == -n:
+            # this line was joined onto the previous one
+            gone[-1] = n
+            prev = out.pop()
+            joined = prev[:-2].rstrip() + " " + line.strip()
+            out.append(joined)
+            if _CALL_BREAK.fullmatch(joined) and n < len(lines) and lines[n].strip():
+                gone.append(-(n + 1))
+            continue
+        out.append(line)
+        if _CALL_BREAK.fullmatch(line) and n < len(lines) and lines[n].strip() and \
+                (len(lines[n]) - len(lines[n].lstrip(" "))) == (len(line) - len(line.lstrip(" "))):
+            gone.append(-(n + 1))
+    gone = [g for g in gone if g > 0]
+    if gone:
+        import bisect
+        anchors = [[i, str(int(n) - bisect.bisect_left(gone, int(n)))] for i, n in anchors]
+    return "\n".join(out), anchors
 
 
 def read_source(src, rel):
@@ -417,7 +477,7 @@ def live_redirects():
 
 
 _SITE_HREF = re.compile(r'href="(?:https?://(?:en\.)?cppreference\.com)?(/[^"#?]*)?(#[^"]*)?"')
-_HL_DIV = re.compile(r'<div class="mw-highlight mw-highlight-lang-([\w+-]+)[^"]*"')
+_HL_DIV = re.compile(r'<div((?:\s+(?!class=)[\w-]+="[^"]*")*)\s+class="mw-highlight mw-highlight-lang-([\w+-]+)[^"]*"')
 
 
 def from_live(html, redirects=None):
@@ -440,7 +500,7 @@ def from_live(html, redirects=None):
             rel = redirects[rel]
         return 'href="/w/%s.html%s"' % (rel.replace('"', "&quot;"), frag)
     html = _SITE_HREF.sub(link, html)
-    return _HL_DIV.sub(lambda m: '<div class="mw-geshi %s source-%s"' % (m.group(1), m.group(1)),
+    return _HL_DIV.sub(lambda m: '<div%s class="mw-geshi %s source-%s"' % (m.group(1), m.group(2), m.group(2)),
                        html)
 
 
@@ -583,6 +643,64 @@ def build_one(args):
         return rel, "built", None
     except Exception as e:  # one bad page must not stop 6,639 others
         return rel, "failed", "%s: %s" % (type(e).__name__, str(e)[:300])
+
+
+# ── links to sections a page does not have ──────────────────────────────────
+
+_MDLINK = re.compile(r"(\[(?:[^\]\\]|\\.)*\])\((<?)([^)\s>#]*)#([^)\s>]+?)(>?)\)")
+
+
+def prune_fragments(pages, cache):
+    """A link to #section of a page (or of its own page) that the target
+    does not define - the live site links feature-test macros and index
+    letters its pages lack - loses the fragment: it opens the page instead
+    of failing (a same-page link becomes its text). The target's anchors are
+    its .anc ids and heading slugs, the same test the update's anchors gate
+    makes. Returns the number of links changed."""
+    from urllib.parse import unquote
+    have = {}
+
+    def targets(url):
+        if url not in have:
+            p = os.path.join(cache, sha(url) + ".txt")
+            if not os.path.exists(p):
+                have[url] = None
+            else:
+                ids = set(docsbuild.read_anc(p[:-4] + ".anc"))
+                with open(p, encoding="utf-8") as fh:
+                    slugs = docsbuild.heading_slugs(fh.read())
+                have[url] = (ids, slugs)
+        return have[url]
+    changed = 0
+    for rel in pages:
+        p = cache_path(rel, cache)
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding="utf-8") as fh:
+            md = fh.read()
+        here = url_of(rel)
+        n = [0]
+
+        def fix(m):
+            label, lt, page, frag, gt = m.groups()
+            url = page or here
+            if not url.startswith(BASE):
+                return m.group(0)
+            t = targets(url)
+            if t is None:
+                return m.group(0)
+            f = unquote(frag)
+            if f in t[0] or f.lower() in t[1]:
+                return m.group(0)
+            n[0] += 1
+            if not page or url == here:
+                return label[1:-1]
+            return "%s(%s%s%s)" % (label, lt, page, gt)
+        new = _MDLINK.sub(fix, md)
+        if n[0]:
+            docsbuild.write_atomic(p, new)
+            changed += n[0]
+    return changed
 
 
 # ── the archive ─────────────────────────────────────────────────────────────
@@ -928,6 +1046,10 @@ def main():
                     docsbuild.log("FAIL %s: %s" % (rel, why))
                 if n % 500 == 0:
                     docsbuild.log("  [%d/%d] %.0fs" % (n, len(todo), time.time() - t0))
+    if args.cmd == "build":
+        pruned = prune_fragments(pages, cache)
+        docsbuild.log("cppreference: %d #fragment links to sections their page lacks "
+                      "now link the page" % pruned)
     rows, missing = build_index(args.src, pages, lambda rel: cache_path(rel, cache))
     os.makedirs(out_dir, exist_ok=True)
     docsbuild.write_atomic(os.path.join(out_dir, "index.tsv"),

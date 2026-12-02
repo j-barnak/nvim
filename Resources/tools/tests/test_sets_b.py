@@ -66,8 +66,13 @@ def missing_words_ci(html_fragment, md, allow=()):
     allow = {w.lower() for w in allow}
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
     lost = []
+    bj = " " + " ".join(b) + " "
     for tag, i1, i2, _j1, _j2 in sm.get_opcodes():
         if tag in ("delete", "replace"):
+            if i2 - i1 >= 5 and (" " + " ".join(a[i1:i2]) + " ") in bj:
+                # moved, not lost: an inline note written as a footnote
+                # definition at the end of the page (ruling 1)
+                continue
             lost.extend((i, a[i]) for i in range(i1, i2) if a[i] not in allow)
     return lost
 
@@ -114,8 +119,11 @@ def _add(case):
         if el is not None:
             lost = missing_words_ci(str(el), md, allow=meta.get("allow", {}))
             self.assertEqual([], lost[:40], "words of the article lost")
+        prose = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", md)
         for s in meta.get("absent", []):
-            self.assertNotIn(s, md, "chrome that must be removed")
+            # (outside fenced code: ruling 7 keeps code byte-exact - the NBSPs
+            # of kAFL's workdir tree listing are the site's own)
+            self.assertNotIn(s, prose, "chrome that must be removed")
         for s in meta.get("present", []):
             self.assertIn(s, md, "text that must survive")
 
@@ -140,8 +148,11 @@ def _add(case):
             if tgt is None:
                 continue
             want = anchor_text(tgt)
-            got = [w.lower() for w in re.findall(r"[^\W_]+", lines[ln - 1])] \
-                if 0 < ln <= len(lines) else []
+            line = lines[ln - 1] if 0 < ln <= len(lines) else ""
+            if re.match(r"^>\s*\[!\w+\]", line) and ln < len(lines):
+                # (ruling 3: a callout's body starts on the line after its marker)
+                line += " " + lines[ln]
+            got = [w.lower() for w in re.findall(r"[^\W_]+", line)] if line else []
             if want and " ".join(want) not in " ".join(got):
                 bad.append((aid, ln, " ".join(want), lines[ln - 1][:80] if got else ""))
         self.assertEqual([], bad[:20])
