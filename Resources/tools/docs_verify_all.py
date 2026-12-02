@@ -990,7 +990,7 @@ def run_test_job(job, vdir, scale):
     env = {"DOCS_NO_TMUX": "1", "DOCS_NO_SPEED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.update(job.env)
     done = False
-    if RESUME and os.path.exists(out):
+    if RESUME and os.path.exists(out) and not job.env.get("ORACLE_TEST_RUN"):
         with open(out, encoding="utf-8", errors="replace") as fh:
             done = any('"t": "end"' in ln for ln in fh)
     if done:
@@ -1412,32 +1412,38 @@ def oracle_stats(e, vdir):
     out = []
     for f in e.oracle_files:
         projs, deps = oracle_projects(f)
-        if e.key in projs:
-            projs = [e.key]  # a shared module (man1..man8): this member's project only
+        shared = sum(1 for v in ORACLE_MAP.values() if f[len("test_oracle_"):-3] in v) > 1
+        if shared and e.key in projs:
+            projs = [e.key]  # a module shared by several entries (man1..man8): this member's project only
         for p in projs:
-            tsv = None
-            for base in (os.path.join(vdir, "oracle_scratch"), ORACLE_SHARED):
-                c = os.path.join(base, "oracle", p + ".tsv")
-                if os.path.exists(c):
-                    tsv = c
-                    break
+            # the newest TSV: the shared one (full runs) or the private one
+            # (sampled / judged-as-is copies of this runner)
+            cands = [os.path.join(b, "oracle", p + ".tsv") for b in (os.path.join(vdir, "oracle_scratch"), ORACLE_SHARED)]
+            cands = [c for c in cands if os.path.exists(c)]
+            tsv = max(cands, key=os.path.getmtime) if cands else None
             if not tsv:
                 out.append({"project": p, "missing_tsv": True})
                 continue
             with open(tsv, encoding="utf-8", errors="replace") as fh:
                 rows = list(csv.DictReader(fh, delimiter="\t"))
-            g = [r for r in rows if (r.get("rank") or "0") not in ("", "0")]
-            sym1 = [r for r in rows if r.get("sym_rank") == "1"]
-            gid = {id(r) for r in g}
-            both = [r for r in rows if id(r) in gid and r.get("sym_rank") == "1"]
+            # the oracle's own verdict per name: a documented name must be
+            # found (found == yes: grep / symbol / file as the oracle requires);
+            # a source-only name must be somewhere (docs or the Source API:
+            # found in {docs, api}). sym_rank is only set where the oracle ran
+            # the :DocsSymbol check; an empty one is "not checked", not a miss.
             doc = [r for r in rows if r.get("class") == "documented"]
+            dmiss = [r for r in doc if r.get("found") != "yes"]
+            snow = [r for r in rows if r.get("class") == "source-only" and r.get("found") == "no"]
+            symchk = [r for r in rows if (r.get("sym_rank") or "") != ""]
+            sym_not_first = [r for r in symchk if r.get("sym_rank") != "1"]
             where = [r.get("where") or "" for r in rows]
             from_docs = sum(1 for w in where if DOC_EXT.search(w.split(":")[0] if w else ""))
-            out.append({"project": p, "names": len(rows), "grep_found": len(g), "sym_first": len(sym1), "both": len(both),
-                        "documented": len(doc), "documented_missed": sum(r.get("found") != "yes" for r in doc),
-                        "source_only_nowhere": sum(r.get("class") == "source-only" and r.get("found") == "no" for r in rows),
+            out.append({"project": p, "names": len(rows), "missed": len(dmiss) + len(snow),
+                        "documented": len(doc), "documented_missed": len(dmiss), "source_only_nowhere": len(snow),
+                        "sym_checked": len(symchk), "sym_not_first": len(sym_not_first),
                         "from_doc_files": from_docs, "tsv": tsv,
                         "stale": not tsv_fresh(p, deps, ORACLE_SHARED)})
+            continue
     return out
 
 
@@ -1483,7 +1489,6 @@ def write_signoff(entries, out_dir, vdir, res=None):
         except (OSError, ValueError, KeyError):
             pass
         on = sum(x.get("names", 0) for x in o)
-        ob = sum(x.get("both", 0) for x in o)
         flags = []
         for x in o:
             if x.get("missing_tsv"):
@@ -1494,10 +1499,9 @@ def write_signoff(entries, out_dir, vdir, res=None):
                 if x["names"] and x["from_doc_files"] > 0.5 * x["names"]:
                     flags.append("%s: %d%% of names taken from documentation files, not source (shallow?)" % (
                         x["project"], 100 * x["from_doc_files"] // x["names"]))
-        og = sum(x.get("grep_found", 0) for x in o)
-        osym = sum(x.get("sym_first", 0) for x in o)
-        r = {"key": e.key, "oracle": o, "oracle_names": on, "oracle_missed": on - ob, "grep_missed": on - og,
-             "sym_not_first": on - osym,
+        r = {"key": e.key, "oracle": o, "oracle_names": on, "oracle_missed": sum(x.get("missed", 0) for x in o),
+             "source_only_nowhere": sum(x.get("source_only_nowhere", 0) for x in o),
+             "sym_checked": sum(x.get("sym_checked", 0) for x in o), "sym_not_first": sum(x.get("sym_not_first", 0) for x in o),
              "documented_missed": sum(x.get("documented_missed", 0) for x in o),
              "upstream_pages": up, "upstream_missing": miss, "local_pages": fi.get("pages"), "file_failures": nfail("File"),
              "headings": gi.get("headings"), "headings_checked": gi.get("headings_checked"),
@@ -1509,17 +1513,18 @@ def write_signoff(entries, out_dir, vdir, res=None):
     with open(os.path.join(out_dir, "signoff.json"), "w", encoding="utf-8") as fh:
         json.dump(js, fh, indent=1)
     L = ["# :Docs sign-off (zero misses required)", "",
-         "Generated %s from the last docs_verify_all.py run. Oracle: names = every name the oracle extracted; "
-         "missed = not (found by :DocsGrep AND exact-first in :DocsSymbol); documented missed = the oracle's "
-         "documented-upstream names not found. Headings: checked / total (the fast tier samples past a cap; "
+         "Generated %s from the last docs_verify_all.py run. Oracle: names = every name the oracle extracted "
+         "from the source / upstream; missed = documented-upstream names the oracle did not find (grep / symbol / "
+         "file as it requires) + source-only names in neither the docs nor the Source API; :DocsSymbol checked / "
+         "not first = names whose exact :DocsSymbol row the oracle checked / of them not the first row. Headings: checked / total (the fast tier samples past a cap; "
          "--full checks all). Src / UI: checked / failed." % datetime.datetime.now().isoformat(timespec="seconds"), "",
-         "| entry | oracle names / missed (grep missed, symbol not first) | documented missed | upstream pages / missing | local pages / File failures "
+         "| entry | oracle names / missed (documented not found, source-only nowhere) | :DocsSymbol checked / not first | upstream pages / missing | local pages / File failures "
          "| headings checked / total / Grep failures | Symbol failures | escapes | src | UI | unfinished | notes |",
          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         L.append("| `%s` | %s / %s | %s | %s / %s | %s / %s | %s / %s / %s | %s | %s | %s | %s | %s | %s |" % (
-            r["key"], r["oracle_names"] or "-", ("%d (%d, %d)" % (r["oracle_missed"], r["grep_missed"], r["sym_not_first"]))
-            if r["oracle_names"] else "-", r["documented_missed"],
+            r["key"], r["oracle_names"] or "-", ("%d (%d, %d)" % (r["oracle_missed"], r["documented_missed"], r["source_only_nowhere"]))
+            if r["oracle_names"] else "-", "%d / %d" % (r["sym_checked"], r["sym_not_first"]) if r["oracle_names"] else "-",
             r["upstream_pages"] or "-", r["upstream_missing"] if r["upstream_pages"] else "-",
             r["local_pages"] if r["local_pages"] is not None else "-", r["file_failures"],
             r["headings_checked"] if r["headings_checked"] is not None else "-", r["headings"] if r["headings"] is not None else "-",
@@ -1729,6 +1734,15 @@ def main(argv=None):
                 if args.oracle_rerun:
                     env["ORACLE_TEST_RUN"] = "1"  # every project re-run in full, whatever its TSV
                     stale = projs
+                    # and from scratch: oracle_run resumes from its checkpoint
+                    # (names judged by older code) unless the checkpoint goes
+                    if not REPORT_ONLY:
+                        for p in projs:
+                            for ck in glob.glob(os.path.join(ORACLE_SHARED, "oracle_work", "checkpoint-%s-*.jsonl" % p)):
+                                try:
+                                    os.remove(ck)
+                                except OSError:
+                                    pass
                 note = "full run of %s" % ", ".join(stale) if stale else ""
             elif stale:
                 # a private ORACLE_SCRATCH: fresh TSVs copied (mtime kept); a

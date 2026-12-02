@@ -512,7 +512,12 @@ def readme_headings(tree, depth=2):
                 continue
             m = re.match(r"^(#{1,4})\s+(.+?)\s*#*\s*$", ln)
             if m:
-                h = re.sub(r"[`*_]|\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2)).strip()
+                # the heading as displayed: link text, no backticks, no
+                # emphasis markers; intraword underscores (HYPERCALL_KAFL_*,
+                # new_from_loader) are part of the name and stay
+                h = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2)).replace("`", "")
+                h = re.sub(r"(?<![\w\\])[*_]{1,3}(?=\S)|(?<=[^\s\\])[*_]{1,3}(?!\w)", "", h)
+                h = re.sub(r"\\([^\w\s])", r"\1", h).strip()
                 if len(h) >= 3 and h not in seen:
                     seen.add(h)
                     rows.append({"name": h, "kind": "heading", "where": "%s:%d" % (rel, i)})

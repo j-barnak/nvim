@@ -1058,6 +1058,8 @@ class Judge(object):
             r = parsed[hits[0]]
             t = r["title"]
             bad = (not t) or HASHY.search(t) or PATHY.match(t) or t == u.get("base")
+            if bad and t and u.get("title") and plain(t) == plain(u["title"]) and not HASHY.search(t):
+                bad = False  # the upstream title itself ("Input/Output", "GDB/M2"), not a path
             if bad:
                 C.fail("file:title", "file:title %s" % ident, "listed as %r (a hash / raw path, not the page's title)" % t,
                        "build" if u["kind"] == "web" else "search")
@@ -1601,6 +1603,9 @@ class Judge(object):
         rk = make_ranker(rows, S.get("fzf_opts") or {}, spec, "sym")
         C.info["ranker"] = spec or "fzf"
         names = sorted(set(r["name"] for r in parsed))
+        bare_at = collections.defaultdict(set)
+        for r in parsed:
+            bare_at[r["name"]].add((r.get("path"), r.get("lnum")))
         pick = self.sample(names, self.T["sym_exact"])
         pick += [rp["q"] for rp in self.reg("symbol-exact")]
         C.info["exact_checked"] = len(pick)
@@ -1614,7 +1619,15 @@ class Judge(object):
                 C.info["exact_fzf_syntax_skipped"] += 1
                 continue
             order = rk.order(name)
-            if order and parsed[order[0]]["name"] == name:
+            top = parsed[order[0]] if order else None
+            if top is not None and top["name"] != name and \
+                    (top["name"].endswith("::" + name) or top["name"].endswith("." + name)) and \
+                    (top.get("path"), top.get("lnum")) in bare_at.get(name, ()):
+                # the qualified row of the same item the bare-name row
+                # points at (Type::member and its bare alias): the same answer
+                C.info["exact_qualified_same_item"] = C.info.get("exact_qualified_same_item", 0) + 1
+                C.ok()
+            elif top is not None and top["name"] == name:
                 C.ok()
             else:
                 first = parsed[order[0]]["shown"][:80] if order else "no row"
