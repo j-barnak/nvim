@@ -1021,6 +1021,105 @@ class Tmux(unittest.TestCase):
         s = self.wait_for(lambda s: "MENU>" in s, 30)
         self.assertIn("MENU>", s)
 
+    def docs_explore(self, tree_ver="v11.1.4", rel="system/vl.c"):
+        """Fresh nvim: :Docs qemu -> <ver> -> Explore source -> `rel`, the
+        cursor on a call (the sweep's route). Returns the menu's prompt."""
+        if not os.path.isfile(os.path.join(SRC, "qemu", tree_ver, rel)):
+            self.skipTest("qemu %s tree" % tree_ver)
+        subprocess.run(["tmux", "new-session", "-d", "-s", self.sess, "-x", "200", "-y", "50",
+                        "nvim; echo NVIM-EXITED; sleep 30"], cwd=CFG)
+        time.sleep(4)
+        self.keys(":Docs qemu", "Enter")
+        self.wait_for(lambda s: "\u258c " + tree_ver in s, 40)
+        time.sleep(1)
+        self.keys(tree_ver)
+        # (Enter only once the filtered list's first row is that version)
+        first = lambda s: next((l for l in s.split("\n") if "\u258c " in l), "")
+        self.wait_for(lambda s: ("\u258c " + tree_ver) in first(s), 30)
+        time.sleep(1)
+        self.keys("Enter")
+        menu = tree_ver + ">"
+        self.assertIn(menu, self.wait_for(lambda s: menu in s, 30))
+        self.keys("Explore source")
+        time.sleep(2)
+        self.keys("Enter")
+        self.wait_for(lambda s: "(0)" in s and tree_ver + "/" in s, 90)
+        self.keys(rel)
+        time.sleep(3)
+        self.keys("Enter")
+        time.sleep(4)
+        self.keys(":call search('qemu_init_subsystems()')", "Enter")
+        time.sleep(1)
+        return menu
+
+    def back_lands_on(self, menu):
+        self.keys("C-g")
+        s = self.wait_for(lambda s: menu in s or "src>" in s or "/v11.1.4/" in s.split("\n")[3] or "submodules (" in s, 40)
+        time.sleep(1)
+        return self.screen()
+
+    def test_back_after_hover(self):
+        """<leader>k hover -> Escape -> ctrl-g: the version menu (the sweep
+        got the tree's files picker)."""
+        menu = self.docs_explore()
+        self.keys("Space", "k")
+        time.sleep(5)
+        self.keys("Escape")
+        time.sleep(1)
+        s = self.back_lands_on(menu)
+        self.assertIn(menu, s)
+
+    def test_back_after_gd_to_another_file(self):
+        """gd into another file -> ctrl-g there: the version menu; and gd,
+        :buffer back to the first file, ctrl-g: the version menu."""
+        menu = self.docs_explore()
+        tree = os.path.join(SRC, "qemu", "v11.1.4")
+        self.keys(":lua vim.wait(60000, function() return require('config.src_lsp').ready_client(0, "
+                  "'textDocument/definition') end)", "Enter")
+        time.sleep(1)
+        self.keys("g", "d")
+        self.wait_for(lambda s: "vl.c" not in s.split("\n")[-2], 40)
+        time.sleep(2)
+        s = self.back_lands_on(menu)
+        self.assertIn(menu, s)
+        # again, then back to the first file with :buffer
+        self.keys("Escape")
+        time.sleep(1)
+        self.keys(":edit %s" % os.path.join(tree, "system/vl.c"), "Enter")
+        time.sleep(2)
+        self.keys(":call search('qemu_init_subsystems()')", "Enter")
+        self.keys("g", "d")
+        time.sleep(6)
+        self.keys(":buffer %s" % os.path.join(tree, "system/vl.c"), "Enter")
+        time.sleep(1)
+        s = self.back_lands_on(menu)
+        self.assertIn(menu, s)
+
+    def test_back_after_srcsubmodules(self):
+        """:SrcSubmodules -> Escape -> ctrl-g: the version menu, not the
+        submodules picker."""
+        menu = self.docs_explore()
+        self.keys(":SrcSubmodules", "Enter")
+        self.wait_for(lambda s: "submodules (enter fetches)>" in s, 60)
+        self.keys("Escape")
+        time.sleep(1.5)
+        s = self.back_lands_on(menu)
+        self.assertIn(menu, s)
+        self.assertNotIn("submodules (enter", s)
+        # Explore source again from that menu, the same file, :q: the menu
+        # again, nvim still up (the first file's buffer stayed in the window,
+        # reopening it armed nothing, and :q quit Neovim)
+        self.keys("Enter")
+        self.wait_for(lambda s: "(0)" in s and "v11.1.4/" in s, 60)
+        self.keys("system/vl.c")
+        time.sleep(3)
+        self.keys("Enter")
+        time.sleep(4)
+        self.keys(":q", "Enter")
+        s = self.wait_for(lambda s: menu in s or "NVIM-EXITED" in s, 30)
+        self.assertNotIn("NVIM-EXITED", s)
+        self.assertIn(menu, s)
+
     def test_quit_from_menu_explore_source(self):
         """:q in the (only) source window opened from a menu reopens the
         menu instead of quitting Neovim."""

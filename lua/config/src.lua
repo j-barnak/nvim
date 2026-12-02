@@ -76,7 +76,8 @@ local function scope_tags(dir, tagfile, restore_fn)
 		callback = function(ev)
 			vim.bo[ev.buf].tags = tagfile
 			if restore_fn then
-				vim.keymap.set("n", "<C-g>", function() vim.schedule(restore_fn) end,
+				-- (the tree's recorded back target, looked up when pressed)
+				vim.keymap.set("n", "<C-g>", function() vim.schedule(M._back[dir] or restore_fn) end,
 					{ buffer = ev.buf, silent = true, desc = "src: back to documentation" })
 			end
 		end,
@@ -285,7 +286,7 @@ function M.open(name, url, restore_fn, excl, ref, sub, sparse)
 	if not (have("git") and have("ctags")) then
 		return notify("git and ctags are needed for source exploration", vim.log.levels.WARN)
 	end
-	local win = vim.api.nvim_get_current_win()
+	local win = M._main_win()
 	-- Entered from a menu (the version picker's "Explore source", :Src)
 	-- rather than from a page: ctrl-g / :q go back to that menu instead.
 	local back = restore_fn or M._back_to_menu(win)
@@ -318,8 +319,43 @@ end
 -- the window showed, then reopen the picker that launched Explore source
 -- (fzf-lua's resume data, snapshotted now, before the files picker below
 -- replaces it), with its query.
+-- The window the source opens in: the current one, unless that is a float
+-- (a picker reopened by ctrl-g can still be current when its row's action
+-- runs): then the tab's last used normal window. With the float's id the
+-- :q-goes-back arm (arm_restore) never matched, and :q quit Neovim.
+function M._main_win()
+	local cur = vim.api.nvim_get_current_win()
+	if vim.api.nvim_win_get_config(cur).relative == "" then
+		return cur
+	end
+	local prev = vim.fn.win_getid(vim.fn.winnr("#"))
+	if prev ~= 0 and vim.api.nvim_win_get_config(prev).relative == "" then
+		return prev
+	end
+	for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if vim.api.nvim_win_get_config(w).relative == "" then
+			return w
+		end
+	end
+	return cur
+end
+
 function M._back_to_menu(win)
 	local prev = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) or nil
+	-- A :Docs menu row (Explore source) records the picker it was picked in
+	-- (docs M._last_action, made by the row's own action): that, not
+	-- fzf-lua's "last picker" data, is the menu to return to. fzf-lua's data
+	-- may by now be another picker's (the tree's files picker of an earlier
+	-- Explore source), which ctrl-g then reopened.
+	local docs = package.loaded["config.docs"]
+	local la = docs and docs._last_action
+	local dsnap = la and la.snap and (vim.uv.now() - (la.t or 0)) < 60000 and la.snap or nil
+	if dsnap then
+		-- (a copy: fzf-lua writes into the options of the pickers that run
+		-- meanwhile, and the menu came back titled "Files")
+		local okc, c = pcall(vim.deepcopy, dsnap)
+		dsnap = okc and c or dsnap
+	end
 	local snap
 	local ok, cfg = pcall(require, "fzf-lua.config")
 	if ok and type(cfg.__resume_data) == "table" and cfg.__resume_data.contents then
@@ -340,6 +376,15 @@ function M._back_to_menu(win)
 		local target = vim.api.nvim_win_is_valid(win) and win or vim.api.nvim_get_current_win()
 		if prev and vim.api.nvim_buf_is_valid(prev) then
 			pcall(vim.api.nvim_win_set_buf, target, prev)
+		elseif require("config.src_lsp").tree_of(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(target))) then
+			-- (the buffer it showed is gone: Neovim reuses an empty [No Name]
+			-- for the first file. The source must still leave the window, or
+			-- opening that same file again shows nothing new, no BufWinEnter
+			-- arms the :q-goes-back, and :q quit Neovim.)
+			pcall(vim.api.nvim_win_call, target, function() vim.cmd("enew") end)
+		end
+		if dsnap and docs._resume and docs._resume(dsnap) then
+			return
 		end
 		if snap then
 			-- Not fzf-lua's resume(): that first un-hides the files picker
@@ -529,7 +574,7 @@ end
 function M.open_dir(dir, opts)
 	opts = opts or {}
 	dir = vim.fs.normalize(dir):gsub("/$", "")
-	local win = vim.api.nvim_get_current_win()
+	local win = M._main_win()
 	local restore_fn = opts.restore or M._back_to_menu(win)
 	M._back[dir] = restore_fn
 	local tagfile = opts.tagfile or (vim.fn.stdpath("cache") .. "/src-tags/" .. vim.fn.sha256(dir):sub(1, 16) .. ".tags")

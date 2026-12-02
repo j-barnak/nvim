@@ -977,18 +977,22 @@ function M.setup_buffer(buf)
 		map("<leader>k", M.hover, "hover")
 		map("<leader>fs", symbols(false), "document symbols")
 		map("<leader>fS", symbols(true), "workspace symbols")
-		-- ctrl-g is "back" in source buffers (src.lua binds it to the doc or
-		-- menu that opened the tree, after this runs); a file opened some other
-		-- way gets the alternate file.
-		if vim.fn.maparg("<C-g>", "n", false, true).buffer ~= 1 then
-			map("<C-g>", function()
-				if vim.fn.bufnr("#") > 0 and vim.fn.bufnr("#") ~= buf then
-					vim.cmd("buffer #")
-				else
-					notify("src: nothing to go back to", vim.log.levels.INFO)
-				end
-			end, "back (alternate file)")
-		end
+		-- ctrl-g is "back" in every buffer of the tree, however it was opened
+		-- (the files picker, gd, gr, a tag, :buffer): to the doc or menu that
+		-- opened the tree (src.lua's M._back, recorded when Explore source ran,
+		-- looked up when the key is pressed); a tree opened some other way
+		-- goes to the alternate file.
+		map("<C-g>", function()
+			local back = (require("config.src")._back or {})[vim.b[buf].src_tree or tree or ""]
+			if back then
+				return vim.schedule(back)
+			end
+			if vim.fn.bufnr("#") > 0 and vim.fn.bufnr("#") ~= buf then
+				vim.cmd("buffer #")
+			else
+				notify("src: nothing to go back to", vim.log.levels.INFO)
+			end
+		end, "back (to the doc or menu that opened this tree)")
 		map("<leader>fk", readonly_note, "no formatting in source trees", { "n", "x" })
 		map("==", readonly_note, "no formatting in source trees", { "n", "x" })
 	end
