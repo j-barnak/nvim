@@ -110,6 +110,91 @@ def _calls(text):
         yield m.group(1), args, text[:m.start()].count("\n") + 1
 
 
+def _calls_at(text):
+    """(func, [args], line, offset) for every add_*(...) call (as _calls)."""
+    starts = [m.start() for m in re.finditer(r"\badd_(\w+)\s*\(", text)]
+    for (fn, args, ln), off in zip(_calls(text), starts):
+        yield fn, args, ln, off
+
+
+def _full_names(tree):
+    """[(rel, line, offset, func, full name or None, target var, list
+    var)] of every registration, in file order, with the full spelling the
+    command gets (through the prefix lists, as extract() spells it)."""
+    files = []
+    for pat in ("gdb/*.c", "gdb/cli/*.c", "gdb/mi/*.c", "gdb/tui/*.c", "gdb/python/*.c"):
+        files += glob.glob(os.path.join(tree, pat))
+    calls = []
+    for f in sorted(files):
+        txt = open(f, errors="replace").read()
+        for fn, args, ln, off in _calls_at(txt):
+            # the variable the call's result goes into: "c = add_cmd (",
+            # "cmd_list_element *break_cmd\n    = add_com (", "auto cmds = add_setshow_..."
+            before = txt[max(0, off - 120):off]
+            vm = re.search(r"(\w+)\s*=\s*$", before)
+            calls.append((os.path.relpath(f, tree), ln, fn, args, vm.group(1) if vm else None))
+    return calls
+
+
+def aliases(tree):
+    """{alias full name: (command full name, "file:line")} of every alias
+    the source registers: add_com_alias ("br", break_cmd, ...), add_info_alias,
+    add_alias_cmd ("set", c, class_info, 0, &infolist) - the target is the
+    command its variable last held (set_show_commands: cmds.set / cmds.show)."""
+    prefix = dict(ROOTS)
+    calls = _full_names(tree)
+    for _ in range(4):
+        for rel, ln, fn, args, var in calls:
+            nm = _str(args[0]) if args else None
+            ls = _lists(args)
+            if not nm:
+                continue
+            if fn in ("prefix_cmd", "basic_prefix_cmd", "show_prefix_cmd", "prefix_cmd_suppress_notification") \
+                    and len(ls) >= 2 and ls[-1] in prefix:
+                prefix.setdefault(ls[0], (prefix[ls[-1]] + " " + nm).strip())
+            elif fn == "setshow_prefix_cmd" and len(ls) >= 4:
+                for own, parent in ((ls[0], ls[2]), (ls[1], ls[3])):
+                    if parent in prefix:
+                        prefix.setdefault(own, (prefix[parent] + " " + nm).strip())
+    held, out = {}, {}
+    for rel, ln, fn, args, var in calls:
+        nm = _str(args[0]) if args else None
+        ls = _lists(args)
+        full = None
+        if nm and fn in ("com", "prefix_command"):
+            full = nm
+        elif nm and fn == "info":
+            full = "info " + nm
+        elif nm and fn in ("cmd", "prefix_cmd", "basic_prefix_cmd", "show_prefix_cmd", "abbrev_prefix_cmd",
+                           "prefix_cmd_suppress_notification", "cmd_suppress_notification") and ls and ls[-1] in prefix:
+            full = (prefix[ls[-1]] + " " + nm).strip()
+        elif nm and fn.startswith("setshow_") and fn.endswith("_cmd") and len(ls) >= 2:
+            if var:
+                if ls[-2] in prefix:
+                    held[var + ".set"] = (prefix[ls[-2]] + " " + nm, "%s:%d" % (rel, ln))
+                if ls[-1] in prefix:
+                    held[var + ".show"] = (prefix[ls[-1]] + " " + nm, "%s:%d" % (rel, ln))
+            continue
+        if full and var:
+            held[var] = (full, "%s:%d" % (rel, ln))
+        if fn in ("com_alias", "info_alias", "alias_cmd") and nm and len(args) >= 2:
+            tgt = re.sub(r"[&\s]", "", args[1])
+            target = held.get(tgt, (None,))[0]
+            if target is None:
+                ts = _str(args[1])
+                if ts and fn == "alias_cmd" and ls and ls[-1] in prefix:
+                    target = (prefix[ls[-1]] + " " + ts).strip()
+            if fn == "com_alias":
+                alias = nm
+            elif fn == "info_alias":
+                alias = "info " + nm
+            else:
+                alias = (prefix[ls[-1]] + " " + nm).strip() if ls and ls[-1] in prefix else None
+            if alias and target:
+                out.setdefault(alias, (target, "%s:%d" % (rel, ln)))
+    return out
+
+
 def _str(a):
     m = re.match(r'^(?:_\()?\s*"([^"]*)"', a)
     return m.group(1) if m else None

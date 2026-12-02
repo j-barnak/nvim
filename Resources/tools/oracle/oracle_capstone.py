@@ -9,6 +9,7 @@ source-only = declared, never documented
 Checked against `:DocsGrep capstone`.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,7 +48,14 @@ def py_rows(tree):
 
 
 def extract(tree):
-    return py_rows(tree) + U.header_rows(tree, ["include/capstone/*.h"], ('CAPSTONE_EXPORT', 'CAPSTONE_API', 'CAPSTONE_DEPRECATED',))
+    hdr = U.header_rows(tree, ["include/capstone/*.h"], ('CAPSTONE_EXPORT', 'CAPSTONE_API', 'CAPSTONE_DEPRECATED',))
+    # an include guard (CAPSTONE_ARM_H, CAPSTONE_ENGINE_H) is not API
+    hdr = [r for r in hdr if not (r.get("kind") == "macro" and re.match(r"^CAPSTONE_\w+_H$", r["name"]))]
+    cnames = {r["name"] for r in hdr}
+    # a binding method that wraps a C function (CsInsn.reg_read -> cs_reg_read)
+    # is the C function's name: the C row covers it
+    py = [r for r in py_rows(tree) if "cs_" + r["name"] not in cnames]
+    return py + hdr
 
 
 def classify(rows, docs):

@@ -1885,6 +1885,14 @@ def judge_acts(checks, expect, A, key):
         lv = levels.get(rec.get("level")) or {}
         route = " > ".join((lv.get("route") or []) + [rec.get("label", "")])[:160]
         oc = rec.get("outcome")
+        notes = rec.get("notes") or ""
+        notes = " | ".join(notes) if isinstance(notes, list) else str(notes)
+        if oc in ("NOTHING", "TIMEOUT") and "ui.open " in notes and not rec.get("err"):
+            # a row that opens a web page through vim.ui.open by design (the
+            # GDB Internals wiki): the recorded open is the outcome
+            M.ok()
+            M.info["opened_in_browser"] = M.info.get("opened_in_browser", 0) + 1
+            continue
         if oc in ("ERROR", "NOTHING", "TIMEOUT"):
             M.fail("menus:row", "menus:row %s" % route, "%s: %s" % (oc, (rec.get("err") or rec.get("notes") or "")[:300]), "viewer")
             continue

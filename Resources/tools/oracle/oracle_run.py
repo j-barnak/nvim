@@ -185,7 +185,7 @@ def check(row, docs, mod):
             # "sym": the name :DocsSymbol lists when the manual writes a
             # shorter one (GDB's Block.end is the symbol gdb.Block.end)
             sname = row.get("sym") or name
-            if sname in docs.sym_names:
+            if sname in docs.sym_names or getattr(docs, "sym_live", None):
                 got = docs.sym_filter(sname)
                 sr = next((i for i, g in enumerate(got, 1) if C.sym_row_name(g) == sname), 0)
                 out["sym_rank"] = sr or ">50"

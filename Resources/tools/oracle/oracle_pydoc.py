@@ -112,8 +112,11 @@ def extract(tree):
             src = path if path and path.endswith(".py") else None
             names = _public(src) if src and os.path.isfile(src) else None
             for n in names or []:
+                # a module not rendered yet has no page: its name-index row
+                # ("API index, not rendered yet"), which opens the page, is
+                # where :DocsGrep / :DocsSymbol pydoc show the name
                 rows.append({"name": "%s.%s" % (m, n), "kind": "name", "where": "%s (%s)" % (src, d["name"]),
-                             "cls": "documented", "need": "def", "api": True, "member": True,
+                             "cls": "documented", "need": "def" if rendered else "mention", "api": True, "member": True,
                              "evidence": "page rendered" if rendered else "page NOT rendered"})
     return rows
 

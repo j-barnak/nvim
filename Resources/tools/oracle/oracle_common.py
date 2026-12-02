@@ -302,7 +302,7 @@ local d = require("config.docs")
 local fzf = require("fzf-lua")
 local got
 fzf.fzf_exec = function(e, o) got = { e, o or {} } end
-fzf.fzf_live = function(e, o) got = { {}, o or {} } end
+fzf.fzf_live = function(e, o) got = { {}, o or {}, live = type(e) == "string" and e or nil } end
 local function rows(e)
   if type(e) == "table" then return e end
   if type(e) == "string" then
@@ -319,6 +319,10 @@ local function capture(fn, file)
   local ok, err = pcall(fn)
   vim.wait(120000, function() return got ~= nil end, 20)
   if not got then return { n = 0, opts = {}, err = tostring(err) } end
+  if got.live then
+    -- a LIVE search (pydoc's :DocsSymbol): no list to capture, its command
+    return { n = 0, opts = got[2].fzf_opts or {}, prompt = got[2].prompt or "", live = got.live }
+  end
   local r = rows(got[1])
   local fh = assert(io.open(file, "wb"))
   for _, v in ipairs(r) do fh:write(tostring(v), "\n") end
@@ -405,6 +409,8 @@ class Docs:
         self.sym_args = fzf_args(st.get("sym", {}).get("opts"))
         self.file_args = fzf_args(st.get("file", {}).get("opts"))
         self.sym_names = {}
+        # a live :DocsSymbol (pydoc): the command it runs per keystroke
+        self.sym_live = st.get("sym", {}).get("live")
         self._sym_rows = []
         if os.path.exists(self.symfile):
             with open(self.symfile, "rb") as fh:
@@ -471,10 +477,20 @@ class Docs:
             rows.append(f)
         return rows, header, partial
 
+    def sym_live_rows(self, query):
+        """The rows the live :DocsSymbol search shows for `query` (its own
+        command, header line dropped)."""
+        cmd = self.sym_live.replace("<query>", shlex.quote(query))
+        p = subprocess.run(["sh", "-c", cmd], capture_output=True, timeout=300)
+        lines = [ANSI.sub("", x) for x in p.stdout.decode("utf-8", "replace").splitlines()]
+        return lines[1:51] if lines else []
+
     def sym_filter(self, query):
         """fzf --filter over the :DocsSymbol rows with the picker's options.
         Rows that cannot match (field 1 lacks the query) are left out first;
         a query with a space or a non-ASCII character uses the whole list."""
+        if self.sym_live:
+            return self.sym_live_rows(query)
         if " " in query or not query.isascii() or "--nth" not in self.sym_args:
             return fzf_filter(self.symfile, query, self.sym_args)
         import bisect
