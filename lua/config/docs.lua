@@ -3331,13 +3331,20 @@ local function ensure_repo(dir, url, sparse, marker, cb, ref)
 	-- Kill-atomic: build into <dir>.tmp then rename, so a clone/checkout killed
 	-- midway never leaves a partial tree that the marker check treats as done.
 	local tmp = dir .. ".tmp"
+	-- What was already in <dir> but is not part of the clone (a Source API
+	-- set built there first: api/, symbols.tsv, …) is carried into the new
+	-- tree before the swap; deleting <dir> up front used to wipe it.
+	local keep = 'for f in "$1"/* "$1"/.[!.]*; do [ -e "$f" ] || continue; b=${f##*/}; '
+		.. '[ -e "$2/$b" ] || mv "$f" "$2/"; done'
 	local script = table.concat({
-		"rm -rf " .. shq(tmp) .. " " .. shq(dir),
+		"rm -rf " .. shq(tmp),
 		"git -c core.autocrlf=false clone -n --depth=1 --filter=blob:none "
 			.. (ref and ("--branch " .. shq(ref) .. " ") or "")
 			.. shq(url) .. " " .. shq(tmp),
 		"git -C " .. shq(tmp) .. " sparse-checkout set --no-cone " .. table.concat(vim.tbl_map(shq, vim.split(sparse, " ", { trimempty = true })), " "),
 		"git -C " .. shq(tmp) .. " checkout",
+		"{ [ ! -d " .. shq(dir) .. " ] || sh -c " .. shq(keep) .. " keep " .. shq(dir) .. " " .. shq(tmp) .. "; }",
+		"rm -rf " .. shq(dir),
 		"mv " .. shq(tmp) .. " " .. shq(dir),
 	}, " && ")
 	vim.system({ "sh", "-c", script }, { text = true, timeout = 180000 }, function(res)
@@ -3350,6 +3357,8 @@ local function ensure_repo(dir, url, sparse, marker, cb, ref)
 		end)
 	end)
 end
+
+M._ensure_repo = ensure_repo -- (tests)
 
 -- name -> { url, sparse (checkout paths), marker (dir proving success),
 --          browse (subdir to fuzzy-browse, "" = whole clone), exts, prompt }
