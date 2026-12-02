@@ -1206,7 +1206,46 @@ def convert_row(title, url, html, status, recipe, page_fragments, want_anchors=T
     if title and not opens_with_heading(md):
         md = "# " + title + "\n\n" + md
         anchors = [[i, str(int(n) + 2)] for i, n in anchors]
+    if mine.get("localhtml"):
+        md = drop_dead_fragments(md, page, html, recipe)
     return md, anchors
+
+
+_LOCAL_IDS = {}
+
+
+def drop_dead_fragments(md, page, html, recipe):
+    """localhtml= sets (every target page is a local file): a link whose
+    #fragment the target page itself does not define - rustdoc's shared doc
+    text linking "#method.to_ascii_uppercase" on core's [u8] page, which has
+    no such method, or "index.html#insert-and-complex-keys" - keeps its link
+    to the page and loses the fragment, so it goes where it can."""
+    ids_rx = re.compile(r'\b(?:id|name)\s*=\s*["\']([^"\']+)["\']')
+    host = "%s://%s/" % urllib.parse.urlsplit(page)[:2]
+
+    def ids_of(u):
+        if u == page:
+            if page not in _LOCAL_IDS:
+                _LOCAL_IDS[page] = set(ids_rx.findall(html))
+            return _LOCAL_IDS[page]
+        if u not in _LOCAL_IDS:
+            src = fetch_source(recipe, u)
+            data = read_bytes(src[5:]) if src.startswith("file+") else None
+            _LOCAL_IDS[u] = set(ids_rx.findall(decode(data))) if data is not None else None
+            if len(_LOCAL_IDS) > 4096:
+                _LOCAL_IDS.clear()
+        return _LOCAL_IDS[u]
+
+    def fix(m):
+        target, frag = m.group(1), m.group(2)
+        u = page if not target else target
+        if u != page and not u.startswith(host):
+            return m.group(0)
+        got = ids_of(u)
+        if got is None or frag in got or urllib.parse.unquote(frag) in got:
+            return m.group(0)
+        return "](%s)" % (target or page)
+    return re.sub(r"\]\(([^)\s#]*)#([^)\s]+)\)", fix, md)
 
 
 def collapse_fragments(index, rows):

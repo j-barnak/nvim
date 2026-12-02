@@ -339,6 +339,16 @@ def rows(index, text, anc, log=None):
                 cat = re.sub(r"[^a-z]+", "-", m.group("cat").lower()).strip("-")
                 add(nm.group(1), "gdb:" + cat, page, i)
     _source_rows(index, text, out, add)
+    # both spellings of every maintenance command ("maint info sections" /
+    # "maintenance info sections"), on the same line
+    have = {r[0] for r in out}
+    for name, kind, page, line in list(out):
+        if kind == "gdb:command":
+            other = ("maintenance " + name[6:]) if name.startswith("maint ") else \
+                ("maint " + name[12:]) if name.startswith("maintenance ") else None
+            if other and other not in have:
+                add(other, kind, page, line)
+                have.add(other)
     return out
 
 

@@ -119,6 +119,26 @@ def norm_code(text):
     return "\n".join(lines)
 
 
+def same_code(src, block):
+    """`block` is the <pre> text `src` without what ruling 14 removes and the
+    site's markup put into the text: a line-number gutter printed into each
+    line ("1void check_buf(...", " 2    char *last;" - the number, and the one
+    space a gutter cell leaves) and U+00A0 that a generator (TeX4ht) writes
+    for every space of a listing."""
+    s_lines = src.replace("\u00a0", " ").split("\n")
+    b_lines = block.replace("\u00a0", " ").split("\n")
+    if len(s_lines) != len(b_lines) or len(s_lines) < 2:
+        return False
+    for i, (sl, bl) in enumerate(zip(s_lines, b_lines), 1):
+        m = re.match(r"^\s*%d(?!\d)" % i, sl)
+        if not m:
+            return False
+        rest = sl[m.end():].rstrip()
+        if rest != bl and not (rest.startswith(" ") and rest[1:] == bl):
+            return False
+    return True
+
+
 def source_pres(html, meta):
     """Normalised text of every <pre> in the article the selector picks
     (for a cppreference page: in the prefilter's output, which is what the
@@ -189,11 +209,13 @@ def problems(area, case, prop):
         blocks = [(n, norm_code(t)) for n, _i, t in fenced_blocks(md)[0]]
         if prop == "code_exact":
             have = set(pres)
-            return [(n, t[:120]) for n, t in blocks if t and t not in have]
+            return [(n, t[:120]) for n, t in blocks
+                    if t and t not in have and not any(same_code(p, t) for p in pres)]
         have = set(t for _n, t in blocks)
         # a one-line <pre> inside a table cell can only survive as a code span
         return [t[:120] for t in pres if t not in have
-                and not ("\n" not in t and "`" + t + "`" in md)]
+                and not ("\n" not in t and "`" + t + "`" in md)
+                and not any(same_code(t, b) for _n, b in blocks)]
     prose = list(util.prose_lines(md))
     if prop == "long_lines":
         return [(n, len(l)) for n, l in prose if len(l) > 4000]

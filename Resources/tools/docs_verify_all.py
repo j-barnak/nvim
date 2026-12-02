@@ -132,13 +132,16 @@ FOCUS = [
     "cmake",
 ]
 
-# --scope core (owner, 2026-12-01): QEMU (+ its two books, the QMP library),
-# Linux (+ the man pages it uses), GDB (+ its Python API), Python + pydoc,
-# LibAFL, AFL++ and its companion repos (qemuafl, unicornafl, qemu-nyx, ...),
-# Nyx, man pages, Rust (std, Reference, books), Unicorn, Capstone, angr,
-# cppreference (C and C++ pages). File / Grep / Symbol are the sign-off.
-CORE = ["qemu", "tame-the-qemu-sstic-2024", "qemu-internals", "qemu-qmp", "kernel", "gdb", "gdb-python", "python",
-        "pydoc", "libafl", "aflpp", "aflpp-repos", "nyx", "manpages", "rust", "unicorn", "capstone", "angr", "cppreference"]
+# --scope core (owner, 2026-12-01, widened the same day): QEMU (+ its two
+# books, the QMP library), Linux, Ghidra, LIEF, Clang, LLVM, OSDev wiki,
+# Binary Ninja, MaskRay, the linkers (ld, lld), kAFL, GDB (+ its Python API),
+# ELF (+ DWARF / psABI / TLS), GAS, bpftrace, Python + pydoc, LibAFL, AFL++
+# and its companion repos, Nyx, man pages, Rust, Unicorn, Capstone, angr,
+# cppreference, pwntools. File / Grep / Symbol are the sign-off.
+CORE = ["qemu", "tame-the-qemu-sstic-2024", "qemu-internals", "qemu-qmp", "kernel", "ghidra", "lief", "clang", "llvm",
+        "osdev", "binja", "maskray-linker", "ld", "lld", "kafl", "gdb", "gdb-python", "elf-tis", "elf-series", "dwarf",
+        "abi", "tls", "as", "bpftrace", "python", "pydoc", "libafl", "aflpp", "aflpp-repos", "nyx", "manpages", "rust",
+        "unicorn", "capstone", "angr", "cppreference", "pwntools"]
 
 # ── test files -> entries (explicit; files named after a key are added) ──────
 # file -> keys it covers. A failure goes to the keys it names, else to all.

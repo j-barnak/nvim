@@ -263,6 +263,28 @@ def extract(tree):
                 hclass = fn == "cmd" and len(args) == 4 and re.match(r'^(?:_\()?\s*"', args[2] or "")
                 add(prefix[ls[-1]] + " " + nm, "alias" if fn == "alias_cmd" else "class" if hclass else "command",
                     rel, ln)
+    # settings made from an option table (gdb::option): add_setshow_cmds_for_options
+    # (class, &opts, value_print_option_defs, &setprintlist, &showprintlist)
+    # makes "set/show print <name>" for every *_option_def { "name", ... }
+    for fn, args, rel, ln in calls:
+        if fn != "setshow_cmds_for_options" or len(args) < 5:
+            continue
+        defs = re.sub(r"[&\s]", "", args[2])
+        ls = _lists(args)
+        txt = open(os.path.join(tree, rel), errors="replace").read()
+        m = re.search(r"\b%s\s*\[\s*\]\s*=\s*\{" % re.escape(defs), txt)
+        if not m or len(ls) < 2:
+            continue
+        depth, i = 1, m.end()
+        while depth and i < len(txt):
+            depth += {"{": 1, "}": -1}.get(txt[i], 0)
+            i += 1
+        body = txt[m.end():i]
+        for om in re.finditer(r"_option_def\b(?:\s*<[^>]*>)?\s*\{\s*\"([\w-]+)\"", body):
+            oln = txt[:m.end() + om.start()].count("\n") + 1
+            for lst, kind in ((ls[-2], "set"), (ls[-1], "show")):
+                if lst in prefix:
+                    add(prefix[lst] + " " + om.group(1), kind, rel, oln)
     _other_names(tree, files, add)
     return rows
 

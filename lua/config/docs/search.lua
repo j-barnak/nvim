@@ -957,6 +957,22 @@ function S.setup(M, E)
 		-- A link can also open right after an opening bracket and close right
 		-- before a closing punctuation mark: "qbdi_terminateVM([VMInstanceRef](#x)
 		-- instance)", "see [foo](x).". The text between stays literal.
+		-- A file another process may read while this one writes it (the search
+		-- context, its scope list and title map: several nvims and the test
+		-- harnesses share them): written beside it and renamed into place, so
+		-- a reader sees the whole file or none - a half-written scope list
+		-- made a search come back empty under load.
+		M._write_atomic = function(lines, path)
+			local tmp = path .. ".tmp" .. vim.uv.os_getpid() .. "." .. vim.uv.hrtime()
+			local ok = pcall(vim.fn.writefile, lines, tmp)
+			if ok then
+				ok = vim.uv.fs_rename(tmp, path)
+			end
+			if not ok then
+				pcall(vim.uv.fs_unlink, tmp)
+			end
+			return ok
+		end
 		M._lp_open = function(c)
 			-- (and markup opening right after it: "(`-device nyx,...`)")
 			return (c == "(" or c == "[" or c == "{") and "\\[?[*_`]*" or ""
@@ -1538,7 +1554,7 @@ function S.setup(M, E)
 				n = n + 1
 				out[n] = sha .. "\t" .. c(m.provider) .. "\t" .. c(m.title) .. "\t" .. c(m.url)
 			end
-			pcall(vim.fn.writefile, out, path)
+			M._write_atomic(out, path)
 			grep_map_file = { map = map, path = path }
 			return path
 		end
@@ -1583,7 +1599,7 @@ function S.setup(M, E)
 			end
 			local f = dir .. "/conv-" .. vim.fn.sha256(table.concat(lines, "\n")):sub(1, 16) .. ".tsv"
 			if vim.fn.filereadable(f) ~= 1 then
-				pcall(vim.fn.writefile, lines, f)
+				M._write_atomic(lines, f)
 			end
 			conv_memo[key] = f
 			return f
@@ -1613,7 +1629,7 @@ function S.setup(M, E)
 				table.sort(keys)
 				scope_file = dir .. "/scope-" .. vim.fn.sha256(table.concat(keys, "\n")):sub(1, 16) .. ".txt"
 				if vim.fn.filereadable(scope_file) ~= 1 then
-					pcall(vim.fn.writefile, keys, scope_file)
+					M._write_atomic(keys, scope_file)
 				end
 			end
 			local scope_map
@@ -1625,7 +1641,7 @@ function S.setup(M, E)
 				table.sort(lines)
 				scope_map = dir .. "/titles-" .. vim.fn.sha256(table.concat(lines, "\n")):sub(1, 16) .. ".tsv"
 				if vim.fn.filereadable(scope_map) ~= 1 then
-					pcall(vim.fn.writefile, lines, scope_map)
+					M._write_atomic(lines, scope_map)
 				end
 			end
 			local ctx = {
@@ -1670,7 +1686,7 @@ function S.setup(M, E)
 			local js = vim.json.encode(ctx)
 			local f = dir .. "/ctx-" .. vim.fn.sha256(js):sub(1, 16) .. ".json"
 			if vim.fn.filereadable(f) ~= 1 then
-				pcall(vim.fn.writefile, { js }, f)
+				M._write_atomic({ js }, f)
 			end
 			return f
 		end
@@ -3077,7 +3093,7 @@ function S.setup(M, E)
 			local js = vim.json.encode(ctx)
 			local ctxfile = dir .. "/sym-" .. vim.fn.sha256(js):sub(1, 16) .. ".json"
 			if vim.fn.filereadable(ctxfile) ~= 1 then
-				pcall(vim.fn.writefile, { js }, ctxfile)
+				M._write_atomic({ js }, ctxfile)
 			end
 			return ctxfile
 		end
