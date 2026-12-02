@@ -1937,6 +1937,7 @@ function S.setup(M, E)
 				return nil
 			end
 			local t, fm = nil, false
+			local prev, first_line
 			for i = 1, 30 do
 				local l = fh:read("*l")
 				if not l then
@@ -1958,9 +1959,21 @@ function S.setup(M, E)
 						t = h:gsub("`", "")
 						break
 					end
+					-- a setext heading ("Unicorn Engine" over "=====")
+					if prev and prev:match("%S") and not prev:match("^%s*[%[!<|>*-]") and l:match("^%s*[=-][=-][=-]+%s*$") then
+						t = vim.trim(prev):gsub("`", "")
+						break
+					end
+					if not first_line and l:match("%a") and not l:match("^%s*[%[!<|>`]") and #vim.trim(l) <= 80 then
+						first_line = vim.trim(l):gsub("[.:]$", "")
+					end
+					prev = l
 				end
 			end
 			fh:close()
+			-- (no heading: its first line of prose - docs/README.md's
+			-- "Documention of Unicorn engine")
+			t = t or first_line
 			return t and t:gsub("[\t\n]", " ") or nil
 		end
 
@@ -2081,6 +2094,11 @@ function S.setup(M, E)
 							mbook, mtitle = M._mdbook_label(root, rel)
 						end
 						title = mtitle or title
+						if not title and rel:match("%.txt$") then
+							-- a text file with no heading (an ASCII-art logo): named by
+							-- its path, "unicorn1 logo", never by the bare file name alone
+							title = base:gsub("%.txt$", ""):gsub("[-_]+", " ")
+						end
 						-- the file name first (`frida` -> frida.md, before the example
 						-- READMEs whose titles merely contain Frida), then the title
 						local lead = title and (base .. "  " .. title) or base
@@ -2479,7 +2497,7 @@ function S.setup(M, E)
 			end
 			st(data_root .. "/.webcache/rendered.tsv")
 			st(data_root .. "/.webcache/local/rendered.tsv")
-			return vim.fn.sha256("rows-v30;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v31;" .. table.concat(parts, ";"))
 		end
 		local function file_cache_paths()
 			return FILE_CACHE_DIR .. "/all-docs.tsv", FILE_CACHE_DIR .. "/all-source.tsv", FILE_CACHE_DIR .. "/stamp"
@@ -2614,7 +2632,7 @@ function S.setup(M, E)
 		-- -> (cache file) when cached, else (nil, rows, label)
 		M._scope_file_cache = function(scope, source, build_only)
 			local scopes = type(scope) == "table" and scope or { scope }
-			local parts = { "scope-v24", tostring(source) }
+			local parts = { "scope-v25", tostring(source) }
 			for _, sc in ipairs(scopes) do
 				parts[#parts + 1] = sc
 				if sc:match("^fly:") then
@@ -2686,7 +2704,7 @@ function S.setup(M, E)
 				local st = vim.uv.fs_stat(f)
 				parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.size) or "-")
 			end
-			return vim.fn.sha256("rows-v30;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v31;" .. table.concat(parts, ";"))
 		end
 		M._symbol_cache_build = function()
 			vim.fn.mkdir(FILE_CACHE_DIR, "p")
