@@ -274,6 +274,20 @@ arg = sys.argv[2] if len(sys.argv) > 2 else ""
 base = sys.argv[3] if len(sys.argv) > 3 else ""
 opts = set(x for x in (sys.argv[4] if len(sys.argv) > 4 else "").split(",") if x)
 raw = sys.stdin.read()
+# A PDF served under a URL that does not say so (jstage ".../_pdf",
+# iopscience ".../pdf", lpc.events attachments) reached this HTML pipeline
+# and came out as 2 MB of PDF object syntax with thousands of soft hyphens.
+# It is not a page this tool can convert: say so, so the build fails the
+# page (or routes it to the PDF converter) instead of shipping the bytes.
+if mode in ("content", "mediawiki") and raw.lstrip()[:5] == "%PDF-":
+    sys.exit("webextract.py: the input is a PDF document, not HTML")
+# A text/plain page (isec.pl's .txt advisories, phrack's raw philes) has no
+# markup at all: as HTML its whole text is one paragraph, the exploit's C
+# source run into the prose. It is shown as written: one preformatted block.
+if mode == "content" and raw.strip() and not re.search(
+        r"<(?:html|head|body|div|p|pre|article|table|br|h[1-6])\b", raw[:20000], re.I):
+    import html as _html
+    raw = "<html><body><article><pre>" + _html.escape(raw) + "</pre></article></body></html>"
 
 
 def opt(name):
@@ -1426,12 +1440,15 @@ def drop_blank_paragraphs(el):
         if getattr(nxt, "name", None) in ("p", "h1", "h2", "h3", "h4", "h5", "h6"):
             nxt.insert(0, a.extract())
     for p in el.find_all("p"):
-        if p.get_text().strip(" \t\r\n\u00a0") or p.find(["img", "svg", "video", "iframe",
+        if p.get_text().strip(" \t\r\n\u00a0\u200b\u200c\u200d\u2060\ufeff\u00ad") or \
+                p.find(["img", "svg", "video", "iframe",
                                                               "code", "input"]) is not None \
                 or p.find(id=True) is not None or p.get("id"):
             continue
         if p.find("br") is not None or "\u00a0" in p.get_text():
             p.decompose()
+        elif re.fullmatch(r"[\s\u200b\u200c\u200d\u2060\ufeff\u00ad]+", p.get_text()):
+            p.decompose()       # a paragraph of only zero-width characters (a spacer)
 
 
 def para_breaks(el):
@@ -5772,10 +5789,35 @@ if mode == "content":
             if not m:
                 continue
             user, gid, fname = m.groups()
-            path = os.path.join(gist, fname or gid)
-            if not os.path.exists(path):
+            # the gist directory may be given relative to the repository
+            gdir = gist if os.path.isabs(gist) or os.path.isdir(gist) else \
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", gist)
+            path = os.path.join(gdir, fname or gid)
+            body = None
+            if os.path.exists(path):
+                body = open(path, encoding="utf-8", errors="replace").read()
+            else:
+                # not in the directory: the gist itself, fetched once and kept
+                # in the HTML cache (a build of the whole post needs every one)
+                import hashlib
+                import urllib.request
+                raw_url = "https://gist.githubusercontent.com/%s/%s/raw/%s" % (user, gid, fname or "")
+                cdir = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                                    "nvim", "docs-html", "gist")
+                cp = os.path.join(cdir, hashlib.sha256(raw_url.encode()).hexdigest())
+                if os.path.exists(cp):
+                    body = open(cp, encoding="utf-8", errors="replace").read()
+                else:
+                    try:
+                        req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0 docs-viewer"})
+                        with urllib.request.urlopen(req, timeout=30) as r:
+                            body = r.read().decode("utf-8", "replace")
+                        os.makedirs(cdir, exist_ok=True)
+                        open(cp, "w", encoding="utf-8").write(body)
+                    except Exception:
+                        body = None
+            if body is None:
                 sys.exit("webextract.py: gist file not fetched: " + path)
-            body = open(path, encoding="utf-8", errors="replace").read()
             lang = "c" if (fname or "").endswith((".c", ".h")) else ""
             sc.replace_with(code_block(body.rstrip("\n") + "\n", lang, s))
 
