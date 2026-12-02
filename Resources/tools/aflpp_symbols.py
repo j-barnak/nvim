@@ -131,7 +131,8 @@ def main(vdir):
         start, end = 0, len(lines)
         if section is not None:
             hs = [i for i, l in enumerate(lines) if l.startswith("## ")]
-            at = next((i for i in hs if section in lines[i]), None)
+            # "`afl-cc usage" names afl-cc's section, never afl-cmin's
+            at = next((i for i in hs if re.search(re.escape(section) + r"(?:\(\))?`", lines[i])), None)
             if at is None:
                 return None
             start = at
@@ -149,11 +150,15 @@ def main(vdir):
             if kind.startswith("env"):
                 hit = api_at("envs.md", re.compile(r"`%s`" % re.escape(name)))
             elif kind == "tool":
-                hit = api_at("tool-usage.md", re.compile(r"^## `%s usage\(\)`" % re.escape(name)))
+                hit = api_at("tool-usage.md", re.compile(r"^## `%s usage(?:\(\))?`" % re.escape(name)))
             elif kind == "option":
                 tool, _, opt = name.partition(" ")
-                hit = api_at("tool-usage.md", re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(opt)),
-                             section="`%s usage()`" % tool)
+                # the line that defines it ("  -i dir  - input ..."), else its
+                # first mention in the tool's help text
+                hit = api_at("tool-usage.md", re.compile(r"""(?:["']|echo\s+)\s{2,}%s(?![\w-])""" % re.escape(opt)),
+                             section="`%s usage" % tool) or \
+                    api_at("tool-usage.md", re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(opt)),
+                           section="`%s usage" % tool)
             else:
                 hit = None
             if hit is None:

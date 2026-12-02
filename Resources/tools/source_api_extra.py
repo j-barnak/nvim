@@ -1228,15 +1228,18 @@ def aflpp_pages(root, tag):
                 pg.heading(2, nm, blob(f, i + 1), [(nm, "c:function")], extra or None)
     out.append(("custom-mutator-api.md", pg, "Overview", title_of("Custom mutator API (afl_custom_*)", pg.syms)))
     # each tool's usage()
-    pg = Page("AFL++ tools: usage() of afl-fuzz, afl-showmap, afl-tmin, afl-analyze, afl-cmin", "AFL++", tag, blob("src"))
-    pg.add("The help text each tool prints (`-h`), as its `usage()` writes it.", "")
-    for tool in ("afl-fuzz", "afl-showmap", "afl-tmin", "afl-analyze", "afl-cmin"):
+    pg = Page("AFL++ tools: usage() of afl-fuzz, afl-showmap, afl-tmin, afl-analyze, afl-cmin, afl-cc; "
+              "help text of afl-addseeds, afl-whatsup, afl-wine-trace", "AFL++", tag, blob("src"))
+    pg.add("The help text each tool prints (`-h`), as its `usage()` writes it (afl-cc: `maybe_usage()`), "
+           "and the help text of the scripts at the top of the tree.", "")
+    for tool, fn in (("afl-fuzz", "usage"), ("afl-showmap", "usage"), ("afl-tmin", "usage"),
+                     ("afl-analyze", "usage"), ("afl-cmin", "usage"), ("afl-cc", "maybe_usage")):
         f = "src/%s.c" % tool
         p = os.path.join(root, f)
         if not os.path.exists(p):
             continue
         src = open(p, encoding="utf-8", errors="replace").read()
-        m = re.search(r"static void usage\(.*?\n\}", src, re.S)
+        m = re.search(r"static void %s\(.*?\n\}" % fn, src, re.S)
         if not m:
             continue
         start = src[:m.start()].count("\n") + 1
@@ -1246,12 +1249,40 @@ def aflpp_pages(root, tag):
         pg.add(*_fence(body, "c"))
         seen = set()
         for k, ln in enumerate(body):
-            for o in re.findall(r'"\s{2,}(-{1,2}[A-Za-z][\w-]*)\b', ln):
+            # an option line ("  -i dir ...") or a quoted option (afl-cc's
+            # 'use "-hh"')
+            for o in re.findall(r'"\s{2,}(-{1,2}[A-Za-z][\w-]*)\b', ln) + \
+                    re.findall(r'\\"(-{1,2}[A-Za-z][\w-]*)\\"', ln):
                 if o not in seen:
                     seen.add(o)
                     pg.syms.append((o, "cli:option", at + k))
     cmin_py_section(pg, root, blob)
-    out.append(("tool-usage.md", pg, "Overview", "Tool options: usage() of afl-fuzz, afl-showmap, afl-tmin, afl-analyze, afl-cmin"))
+    # the scripts' own help text: from the usage line to the last option line
+    for tool in ("afl-addseeds", "afl-whatsup", "afl-wine-trace"):
+        p = os.path.join(root, tool)
+        if not os.path.isfile(p):
+            continue
+        src = open(p, encoding="utf-8", errors="replace").read().split("\n")
+        first = next((i for i, l in enumerate(src) if re.search(r"(?i)\b(usage|syntax)\b", l)
+                      and re.search(r"echo|print", l)), None)
+        if first is None:
+            continue
+        last = first
+        for i in range(first, min(len(src), first + 30)):
+            if re.match(r"""^\s*(?:echo|print\()\s*["']?\s{0,4}-{1,2}[A-Za-z]""", src[i]):
+                last = i
+        body = src[first:last + 1]
+        pg.heading(2, "%s usage" % tool, blob(tool, first + 1), [])
+        at = len(pg.lines) + 3
+        pg.add(*_fence(body, "python" if src[0].endswith("python3") else "sh"))
+        seen = set()
+        for k, ln in enumerate(body):
+            for o in re.findall(r"""^\s*(?:echo|print\()\s*["']?\s{0,4}(-{1,2}[A-Za-z][\w-]*)\s""", ln):
+                if o not in seen:
+                    seen.add(o)
+                    pg.syms.append((o, "cli:option", at + k))
+    out.append(("tool-usage.md", pg, "Overview", "Tool options: usage() of afl-fuzz, afl-showmap, afl-tmin, afl-analyze, "
+                "afl-cmin, afl-cc; afl-addseeds, afl-whatsup, afl-wine-trace"))
     return [(rel_, *pg_.text(), sec_, title_) for rel_, pg_, sec_, title_ in out]
 
 
