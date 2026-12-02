@@ -20,6 +20,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,23 @@ io.stdout:write(vim.json.encode(res))
     return json.loads(p.stdout)
 
 
+def rustdoc_names(project, api):
+    """Last path parts of the frozen rustdoc set that covers this API set's
+    version (libafl-api for libafl <its docs.rs version>), else empty."""
+    if project != "libafl":
+        return set()
+    ver = os.path.basename(os.path.dirname(api))
+    sym = os.path.join(NVIM_CFG, "Resources", "docs", "libafl-api", "symbols.tsv")
+    out = set()
+    if os.path.exists(sym):
+        with open(sym, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                c = ln.split("\t")
+                if len(c) > 2 and "/%s/" % ver in c[2]:
+                    out.add(c[0].split("::")[-1].rstrip("!"))
+    return out
+
+
 class SourceApiSets(unittest.TestCase):
     def check_project(self, project):
         dirs = api_dirs(project)
@@ -128,7 +146,13 @@ class SourceApiSets(unittest.TestCase):
                 for r in rows:
                     by_name.setdefault(r[0], []).append(r)
                 pairs = []
+                rustdoc = rustdoc_names(project, api)
                 for name, page in EXPECT[project].items():
+                    if name not in by_name and name in rustdoc:
+                        # (the source set holds only the items with no rustdoc page -
+                        # source_api_extra.build_libafl's `have` filter: at the version
+                        # the rustdoc set covers, the item is there)
+                        continue
                     self.assertTrue(name in by_name, "%s missing from %s/symbols.tsv" % (name, api))
                     hits = by_name[name]
                     if page:
@@ -280,6 +304,60 @@ class SourceApiMembers(unittest.TestCase):
                         with open(os.path.join(api, rel), encoding="utf-8") as fh:
                             text = fh.read().split("\n")[line - 1]
                         self.assertRegex(text, r"\b%s\b" % n.split(".")[1], "%s -> %s:%d" % (n, rel, line))
+
+
+class SourceApiSkipsBuildDirs(unittest.TestCase):
+    """The source navigation builds into the tree (kernel_cdb.py: O=<tree>/.cdb/<arch>):
+    its generated .c files are no source. v7.2/v7.3 had index rows and pages
+    exports/.cdb_x86_64.md ("EXPORT_SYMBOL in .cdb/x86_64/")."""
+
+    def test_dot_dirs_are_not_scanned(self):
+        import source_api_build as sab
+        saved = sab.P
+        tmp = tempfile.mkdtemp(prefix="sab-skip-", dir=os.environ.get("TMPDIR"))
+        try:
+            sab.P = sab.PROJECTS["linux"]
+            for rel in ("lib/a.c", ".cdb/x86_64/lib/raid/tables.c", "fs/.build/gen.c"):
+                os.makedirs(os.path.join(tmp, os.path.dirname(rel)), exist_ok=True)
+                with open(os.path.join(tmp, rel), "w") as fh:
+                    fh.write("int %s(void) { return 0; }\nEXPORT_SYMBOL(%s);\n" % ((os.path.basename(rel)[:-2],) * 2))
+            out = sab.linux_extras(tmp, "v7.3")
+            self.assertEqual([r[0] for r in out], ["exports/lib.md"])
+            self.assertTrue(all(not f.startswith(".") and "/." not in f for f in sab.source_files(tmp)))
+        finally:
+            sab.P = saved
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AflCminPyOptions(unittest.TestCase):
+    """AFL++ before v4.40c has no src/afl-cmin.c: afl-cmin is afl-cmin.py,
+    its options an argparse parser. tool-usage.md lists them (v4.33c-v4.35c
+    had no --as_queue row)."""
+
+    def test_argparse_options_indexed_on_their_lines(self):
+        import source_api_extra as sae
+        tmp = tempfile.mkdtemp(prefix="cmin-", dir=os.environ.get("TMPDIR"))
+        try:
+            with open(os.path.join(tmp, "afl-cmin.py"), "w") as fh:
+                fh.write("import argparse\n\nparser = argparse.ArgumentParser()\n"
+                         "group = parser.add_argument_group(\"Misc\")\n"
+                         "group.add_argument(\n    \"-T\",\n    dest=\"workers\",\n)\n"
+                         "group.add_argument(\n    \"--as_queue\",\n    action=\"store_true\",\n)\n"
+                         "group.add_argument(\"--no-dedup\", action=\"store_true\")\n"
+                         "parser.add_argument(\"exe\", metavar=\"/path/to/target_app\")\n\n"
+                         "args = parser.parse_args()\n")
+            pg = sae.Page("t", "AFL++", "v4.33c", "u")
+            sae.cmin_py_section(pg, tmp, sae.gh("AFLplusplus/AFLplusplus", "v4.33c"))
+            md, syms = pg.text()
+            lines = md.split("\n")
+            got = {n: lines[ln - 1] for n, _k, ln in syms}
+            self.assertEqual(sorted(got), ["--as_queue", "--no-dedup", "-T"])
+            for n, line in got.items():
+                self.assertIn('"%s"' % n, line)
+            self.assertIn("afl-cmin.py#L3", md)
+            self.assertNotIn("parse_args", md)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class SourceApiEnumerators(unittest.TestCase):

@@ -749,7 +749,6 @@ class GrepRank(unittest.TestCase):
     a lookup whose answer is one of several matching files has no stable
     position today: those are presence-only (ranked_now None) above."""
 
-    @unittest.expectedFailure
     def test_order_is_deterministic(self):
         """:DocsGrep gdb tbreak gave 5 different top-3 orders in 6 runs."""
         if not os.path.isdir(GDBM):
@@ -1432,7 +1431,8 @@ R2_BASH = [
 ]
 R2_MAKE = [
     ("MK04", "g", "makefile-tutorial", "$^", ["Automatic Variables"], 3, r"\$\^", None),
-    ("MK10", "g", "", "Static Pattern Rules", ["GNU Make manual"], 3, r"Static Pattern", None),
+    ("MK10", "g", "", "Static Pattern Rules", ["GNU Make manual"], 3, r"Static Pattern",
+     ("scope", "GNU Make is not in the owner's list (2026-12); the tutorial's headings rank first")),
     ("MK11", "f", "", "GNU Make manual", ["GNU Make manual"], 3, None, None),
 ]
 R2_CRYPTO = [
@@ -1628,11 +1628,22 @@ def r2_menus():
     return _R2MENUS
 
 
+def shown_prompt(p):
+    """A prompt as the picker shows it (lua/config/docs/search.lua: wider than
+    40 columns, cut at a word near 31 characters and ended with an ellipsis)."""
+    if len(p) <= 40:
+        return p
+    body = re.sub(r">\s*$", "", p)[:31]
+    m = re.match(r"^(.*\S)\s+\S*$", body)
+    body = re.sub(r"[\s,;:(+/-]+$", "", m.group(1) if m else body)
+    return body + "\u2026> "
+
+
 def _r2_menu_test(i, route, prompt, typed, want, n, gap):
     def t(self):
         if not FZF:
             self.skipTest("fzf not installed")
-        pk = r2_menus().get(prompt)
+        pk = r2_menus().get(prompt) or r2_menus().get(shown_prompt(prompt))
         self.assertIsNotNone(pk, "picker %r not reached by %s; reached: %s" % (prompt, route, sorted(r2_menus())[:12]))
         got = r2_fzf(pk["rows"], typed, pk.get("opts") or {})
         r = next((k for k, row in enumerate(got, 1) if row.startswith(want)), 0)

@@ -303,6 +303,12 @@ class Rendering(unittest.TestCase):
         bad = []
         for ver, url, md, _box in self.pages:
             urls = {r[2] for r in index(ver)}
+            # the whole manual of the same release is in the library too (gdbpy_prefilter.set_pages
+            # keeps links to its nodes local): a link to one of its pages is in the library
+            man = os.path.join(DOCS, "gdb-manual-" + ver, "index.tsv")
+            if os.path.exists(man):
+                with open(man, encoding="utf-8") as fh:
+                    urls |= {l.rstrip("\n").split("\t")[-1] for l in fh if "\t" in l}
             for m in re.finditer(r"\]\(([^)\s]+)\)", md):
                 href = m.group(1)
                 target, _, frag = (url + href).partition("#") if href.startswith("#") else href.partition("#")
@@ -661,7 +667,8 @@ class Viewer(unittest.TestCase):
 
     def test_gdb_menu_row(self):
         self.assertIn("Python API (gdb module)", self.r["gdb_menu"])
-        self.assertEqual(self.r["gdb_menu"][0], "User Manual (PDF)")
+        # the PDF split was replaced by the per-node HTML manual (gdb-manual-<v>), as test_audit_gdb pins
+        self.assertEqual(self.r["gdb_menu"][0], "User Manual (Debugging with GDB)")
         # one row per entry: the key is not a second root row
         self.assertFalse(any("GDB Python API" in r for r in self.r["root"]))
 

@@ -354,4 +354,6 @@ for _, symf in ipairs(vim.fn.globpath(frozen_root, "*/symbols.tsv", false, true)
 end
 
 report("\n%s", failures == 0 and "PASS: nothing missed" or ("FAIL: " .. failures .. " problems"))
-os.exit(failures == 0 and 0 or 1)
+-- (:cquit, not os.exit: VimLeavePre must run, or the background jobs config.docs
+-- started - pydoc's names-scan - outlive this nvim)
+vim.cmd("cquit " .. (failures == 0 and 0 or 1))

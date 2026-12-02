@@ -246,7 +246,8 @@ class Prose(unittest.TestCase):
                   "(stands for *SER*ial *COM*munication)",
                   "(for *G*eneral *P*urpose *I*nput/*O*utput)",
                   "**to understand why it has been implemented this way**",
-                  "various *qdev_prop_set\\*()* functions"):
+                  # ruling 13: an identifier with a literal * is a code span, no escape
+                  "various `qdev_prop_set*()` functions"):
             self.assertIn(s, md)
         # two paragraphs a listing's gutter numbers used to run together
         self.assertRegex(md, r"after creation\.\n\n")
@@ -312,7 +313,8 @@ class Prose(unittest.TestCase):
         md = "\n".join(read(f) for f in files())
         # alt text = the label only (the viewer shows it; the caption follows)
         # (the caption on the line right under its image: one figure block)
-        imgs = re.findall(r"^!\[([^\]]*)\]\((media/[^)]+)\)\n\*Fig\. (\d+)\.\* \S", md, re.M)
+        # (ruling 23: the label is bold, as the PDF sets it)
+        imgs = re.findall(r"^!\[([^\]]*)\]\((media/[^)]+)\)\n\*\*Fig\. (\d+)\.\*\* \S", md, re.M)
         self.assertEqual(list(range(1, 13)), [int(i[2]) for i in imgs])
         for alt, path, n in imgs:
             self.assertTrue(os.path.getsize(os.path.join(BOOK, path)) > 500, path)

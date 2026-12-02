@@ -1476,7 +1476,9 @@ class T15Check(UpdateTest):
         h = h.stdout + h.stderr
         opts = []
         if "--skip" in h:
-            opts = ["--skip", "tests,entries"]
+            # (tests, entries and verify run the whole config's suites / entry
+            # oracles against the real library - not this hermetic one)
+            opts = ["--skip", "tests,entries" + (",verify" if "verify" in h else "")]
         else:
             for o in ("--no-tests", "--no-entries", "--no-audit-entries"):
                 if o in h:

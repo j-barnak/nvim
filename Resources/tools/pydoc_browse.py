@@ -3038,6 +3038,23 @@ def render_one(python, idx, module, outdir, stdout=False):
     return cf, n, data.get("ok"), data.get("error")
 
 
+def _die_with_group():
+    """A SIGTERM (the editor's VimLeavePre, or setpriv --pdeathsig when the
+    editor that started this background job dies) ends its worker processes
+    too: they share this job's own session (setsid), never the editor's."""
+    import signal
+
+    def term(_sig, _frm):
+        try:
+            if os.getpgid(0) == os.getpid():
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                os.killpg(0, signal.SIGTERM)
+        except OSError:
+            pass
+        os._exit(143)
+    signal.signal(signal.SIGTERM, term)
+
+
 def main(argv=None):
     a = _args(sys.argv[1:] if argv is None else argv)
     if a.cmd == "index":
@@ -3047,6 +3064,8 @@ def main(argv=None):
     if a.cmd == "symbols":
         print(rebuild_symbols(a.dir))
         return 0
+    if a.cmd in ("names-scan", "names-build"):
+        _die_with_group()
     if a.cmd == "names-scan":
         return cmd_names_scan(a.out, a.jobs)
     if a.cmd == "names-ext":

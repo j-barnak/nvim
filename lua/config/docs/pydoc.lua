@@ -1222,6 +1222,12 @@ function P.setup(M, E)
 	M._pydoc_names_dir = LOCAL .. "/pydoc-names"
 	M._PYDOC_NAMES_V = "7" -- 7: content-keyed pages, foreign pages pruned; 6: __all__ names bound at run time and from other distributions; 5: page keys r3; 2: re-exports (pexpect.spawn, star imports); 3: a row for every module; 4: __all__ names
 	local function bg(argv, cb)
+		-- (dies with this nvim however it ends: VimLeavePre kills the jobs, but an
+		-- nvim that is killed - a docsbuild audit's, by its reaper - runs no
+		-- autocommand, and a 15-minute names-scan outlived it)
+		if have("setpriv") then
+			argv = vim.list_extend({ "setpriv", "--pdeathsig", "TERM" }, argv)
+		end
 		if have("nice") then
 			table.insert(argv, 1, "nice")
 		end

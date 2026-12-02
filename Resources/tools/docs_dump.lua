@@ -1157,7 +1157,7 @@ if mode == "walkall" or mode == "searchall" then
 		shell_lines = shell_lines, cached = cached,
 	}
 	dofile(config .. "/Resources/tools/docs_walk_all.lua")(H, A)
-	os.exit(0)
+	vim.cmd("cquit 0")
 end
 if mode == "roots" then
 	local names, keys = roots()
@@ -1167,7 +1167,7 @@ if mode == "roots" then
 		out.roots[i] = { name = n, key = keys[i] }
 	end
 	finish(A[2], out)
-	os.exit(0)
+	vim.cmd("cquit 0")
 elseif mode == "docsfile" then
 	-- docsfile <scope|-> <paths-file> <out.json>: which of the paths (one per
 	-- line) the :DocsFile list for that scope lacks
@@ -1178,7 +1178,7 @@ elseif mode == "docsfile" then
 		if p ~= "" and not fe.bypath[vim.fs.normalize(p)] then missing[#missing + 1] = p end
 	end
 	finish(A[4], { scope = A[2], entries = #fe.entries, missing = missing })
-	os.exit(0)
+	vim.cmd("cquit 0")
 elseif mode == "page" then
 	local file, dir = A[2], A[3] ~= "" and A[3] or nil
 	outdir = A[4] or vim.fn.tempname()
@@ -1194,7 +1194,7 @@ elseif mode == "page" then
 	OUT.notes = R.notes
 	finish(outdir .. "/" .. entry_slug .. ".json", OUT)
 	io.stdout:write(outdir .. "/" .. entry_slug .. ".json\n")
-	os.exit(0)
+	vim.cmd("cquit 0")
 elseif mode == "walk" then
 	local entry = A[2]
 	outdir = A[3]
@@ -1278,8 +1278,8 @@ elseif mode == "walk" then
 	OUT.seconds = (vim.uv.hrtime() - t0) / 1e9
 	finish(outdir .. "/" .. entry_slug .. ".json", OUT)
 	io.stdout:write(outdir .. "/" .. entry_slug .. ".json\n")
-	os.exit(0)
+	vim.cmd("cquit 0")
 else
 	io.stderr:write("usage: docs_dump.lua roots <out.json> | page <file> [dir] [outdir] | walk <entry> <outdir> [--clone] [--no-search] [--pages N]\n")
-	os.exit(2)
+	vim.cmd("cquit 2")
 end

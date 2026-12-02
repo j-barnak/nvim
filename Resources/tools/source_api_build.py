@@ -1617,6 +1617,14 @@ def log_items_page(root, tag):
     return "\n".join(out) + "\n", [(r[0], "qemu:log-item", 9 + i) for i, r in enumerate(rows)]
 
 
+def _hidden(name):
+    """A dot directory of the tree is no source: .git, and the build outputs
+    the source navigation writes into it (kernel_cdb.py's O=<tree>/.cdb/<arch>
+    with its generated .c files, .build) - their EXPORT_SYMBOLs came out as
+    "exports/.cdb_x86_64.md" pages."""
+    return name.startswith(".")
+
+
 _C_SKIP = {"tools", "samples", "scripts", "Documentation", "arch", "usr", ".git", "rust"}
 
 
@@ -1644,9 +1652,10 @@ def source_files(root):
                 out += [os.path.relpath(os.path.join(dp, f), root) for f in fns if f.endswith(".h")]
     if P["c_files"]:
         for top in sorted(os.listdir(root)):
-            if top in _C_SKIP or top == "include" or not os.path.isdir(os.path.join(root, top)):
+            if top in _C_SKIP or _hidden(top) or top == "include" or not os.path.isdir(os.path.join(root, top)):
                 continue
             for dp, dn, fns in os.walk(os.path.join(root, top)):
+                dn[:] = [x for x in dn if not _hidden(x)]
                 for f in fns:
                     if not f.endswith(".c"):
                         continue
@@ -1685,10 +1694,10 @@ def linux_extras(root, tag):
     [source] link; every row on a line that shows its name."""
     found = {"tp": [], "sys": [], "mod": [], "boot": [], "exp": []}
     for top in sorted(os.listdir(root)):
-        if top in _EXTRA_SKIP or not os.path.isdir(os.path.join(root, top)):
+        if top in _EXTRA_SKIP or _hidden(top) or not os.path.isdir(os.path.join(root, top)):
             continue
         for dp, dn, fns in os.walk(os.path.join(root, top)):
-            dn[:] = sorted(x for x in dn if x != ".git")
+            dn[:] = sorted(x for x in dn if not _hidden(x))
             for f in sorted(fns):
                 if not f.endswith((".c", ".h")):
                     continue

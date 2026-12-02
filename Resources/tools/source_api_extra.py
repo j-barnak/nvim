@@ -1139,6 +1139,32 @@ sab.PROJECTS.setdefault("aflpp", dict(
     c_files=False, ext=True, line_docs=("//",)))
 
 
+def cmin_py_section(pg, root, blob):
+    """afl-cmin before src/afl-cmin.c (v4.40c) is the Python afl-cmin.py: its
+    options are an argparse parser (--as_queue, --crash-dir, -T all). Its
+    section follows the C tools' usage() for every version that ships it."""
+    f = "afl-cmin.py"
+    p = os.path.join(root, f)
+    if os.path.exists(p):
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            src = fh.read().split("\n")
+        a = next((i for i, ln in enumerate(src) if re.match(r"\s*parser\s*=\s*argparse\.ArgumentParser\(", ln)), None)
+        b = next((i for i, ln in enumerate(src) if a is not None and i > a and re.match(r"\s*args\s*=\s*parser\.parse_args\(", ln)), None)
+        if a is not None and b is not None:
+            body = src[a:b]
+            while body and not body[-1].strip():
+                body.pop()
+            pg.heading(2, "afl-cmin.py options (argparse)", blob(f, a + 1), [])
+            at = len(pg.lines) + 3
+            pg.add(*_fence(body, "python"))
+            seen = set()
+            for k, ln in enumerate(body):
+                for o in re.findall(r'''["'](-{1,2}[A-Za-z][\w-]*)["']''', ln):
+                    if o not in seen:
+                        seen.add(o)
+                        pg.syms.append((o, "cli:option", at + k))
+
+
 def aflpp_pages(root, tag):
     blob = gh("AFLplusplus/AFLplusplus", tag)
     out = []
@@ -1220,6 +1246,7 @@ def aflpp_pages(root, tag):
                 if o not in seen:
                     seen.add(o)
                     pg.syms.append((o, "cli:option", at + k))
+    cmin_py_section(pg, root, blob)
     out.append(("tool-usage.md", pg, "Overview", "Tool options: usage() of afl-fuzz, afl-showmap, afl-tmin, afl-analyze, afl-cmin"))
     return [(rel_, *pg_.text(), sec_, title_) for rel_, pg_, sec_, title_ in out]
 

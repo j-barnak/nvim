@@ -46,9 +46,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+import sys
 import unittest
 
-import test_tasks_libafl as TL
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_tasks_libafl as TL  # noqa: E402
 
 CONFIG = TL.CONFIG
 DATA = TL.DATA

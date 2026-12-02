@@ -902,6 +902,14 @@ def classify(q, text, title):
             if q.name_eq(name) or q.name_eq(name.split("(")[0].strip()) or q.name_eq(name + "="):
                 return 2, 0, len(name)
             g = q.grade(name)
+            cont = q.rx.match(name) if (g == 1 and q.rx is not None) else None
+            if cont and re.fullmatch(r"[A-Za-z_]\w*", q.norm or "") and re.match(r"\w", name[cont.end():][:1]) \
+                    and not re.fullmatch(r"e?s", (name[cont.end():].split() or [""])[0]):
+                # a longer identifier it begins, as a term (a parameter list's
+                # "- **true_set** (frozenset)" for true): a related name, ranked
+                # as the heading of one is - after the exact definitions and
+                # the generated reference's entry, before mere mentions
+                return 4, -0.5, len(name)
             if g <= 1:
                 return 2, g, len(name)
             break
@@ -1017,6 +1025,16 @@ def parse(lib, q, raw, prev):
                     # (StdFuzzer::objective) after the docs' headings named so or
                     # starting so, before headings that merely contain the word
                     tier, sub = 1, 1.5
+            elif tier == 0 and MEMBER_KIND_RE.search(kindname) and not kindname.startswith("rust:") \
+                    and not re.search(r"\.|::", sym) and not q.regex and not SYMBOL_VIEW \
+                    and re.fullmatch(r"[a-z]+", q.norm or ""):
+                # a member's bare copy (qemu_sitesyms: "icount" beside
+                # SnapshotInfo.icount, ReplayInfo.icount): one of many fields of
+                # that name, ranked as its owner-qualified row is - after the
+                # docs' headings and pages about the word (TCG Instruction
+                # Counting for icount). (Rust's bare members: below.) A hair
+                # after it, so the place shows the owner-qualified name.
+                tier, sub = 1, 1.51
         if tier == 2 and sub >= 2:
             tier = 4  # the query inside a longer name: a related item, not the answer
         if tier == 2 and "/api/" in path:
@@ -1587,6 +1605,10 @@ def rank(lib, hits, q=None):
     out = []
     strong_pages = {g for g, hs in pages.items() if any(x.tier == 0 for x in hs)}
     seen_single = set()
+    if SYMBOL_VIEW:
+        # (:DocsGrep rows carry the page title - "Trait libafl::mutators::Mutator" -
+        # and show exact names as they come; the symbol view leads with the name)
+        _fold_rust_bare_hits(singles)
     singles.sort(key=lambda h: (h.tier, h.sub, h.aux))  # (so the best name of a place is the one kept)
     # A query that only begins a family of names (hw_compat -> hw_compat_9_2,
     # hw_compat_9_1, ... 40 of them in boards.h): the family is one row, after
@@ -2174,6 +2196,40 @@ def list_grade(q, names, shown, sens):
     return None
 
 
+def _page_sizes_of(lines):
+    """{"pages": {page: rust rows}, "ends": {page: line where its own members end}}
+    of symbol-list rows (_list_page_sizes, rank_rows_auto)."""
+    pages = collections.Counter()
+    for ln in lines:
+        f = ln.split("\t", 5)
+        if len(f) > 4 and "(rust:" in f[1]:
+            pages[f[3]] += 1
+    # where each page's own methods end ("## Methods from `Deref<...>`",
+    # "## Trait Implementations"): a member listed after it is another
+    # type's (slice::windows on Vec's page) or a trait's
+    roots = {"@F": os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")),
+             "@D": os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "nvim", "docs")}
+    real = {}
+    for pg in pages:
+        pre = pg[:2]
+        real[roots[pre] + pg[2:] if pre in roots else pg] = pg
+    ends = {}
+    files = [f for f in real if os.path.exists(f)]
+    import subprocess
+    for k in range(0, len(files), 2000):
+        try:
+            o = subprocess.run(["rg", "--no-config", "-n", "-m", "1", "--with-filename", "--field-match-separator", SEP,
+                                "-e", r"^## (?:Methods from|Trait Implementations|Auto Trait|Blanket Impl)", "--"]
+                               + files[k:k + 2000], capture_output=True, text=True, errors="replace").stdout
+        except OSError:
+            break
+        for ln in o.split("\n"):
+            f = ln.split(SEP, 2)
+            if len(f) == 3 and f[1].isdigit() and f[0] in real:
+                ends[real[f[0]]] = int(f[1])
+    return {"pages": pages, "ends": ends}
+
+
 def _list_page_sizes(path):
     """{page: rows} of a symbol list (the size of each type's API: Vec's push
     before ByteString's), cached beside the list by its mtime."""
@@ -2187,35 +2243,9 @@ def _list_page_sizes(path):
                 return d
         except (OSError, ValueError, KeyError):
             pass
-        pages = collections.Counter()
         with open(path, encoding="utf-8", errors="replace") as fh:
-            for ln in fh:
-                f = ln.split("\t", 5)
-                if len(f) > 4 and "(rust:" in f[1]:
-                    pages[f[3]] += 1
-        # where each page's own methods end ("## Methods from `Deref<...>`",
-        # "## Trait Implementations"): a member listed after it is another
-        # type's (slice::windows on Vec's page) or a trait's
-        roots = {"@F": os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")),
-                 "@D": os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "nvim", "docs")}
-        real = {}
-        for pg in pages:
-            pre = pg[:2]
-            real[roots[pre] + pg[2:] if pre in roots else pg] = pg
-        ends = {}
-        files = [f for f in real if os.path.exists(f)]
-        import subprocess
-        for k in range(0, len(files), 2000):
-            try:
-                o = subprocess.run(["rg", "--no-config", "-n", "-m", "1", "--with-filename", "--field-match-separator", SEP,
-                                    "-e", r"^## (?:Methods from|Trait Implementations|Auto Trait|Blanket Impl)", "--"]
-                                   + files[k:k + 2000], capture_output=True, text=True, errors="replace").stdout
-            except OSError:
-                break
-            for ln in o.split("\n"):
-                f = ln.split(SEP, 2)
-                if len(f) == 3 and f[1].isdigit() and f[0] in real:
-                    ends[real[f[0]]] = int(f[1])
+            d = _page_sizes_of(fh)
+        pages, ends = d["pages"], d["ends"]
         try:
             tmp = cache + ".%d" % os.getpid()
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -2226,6 +2256,67 @@ def _list_page_sizes(path):
         return {"pages": pages, "ends": ends}
     except OSError:
         return None
+
+
+def _fold_rust_bare_hits(singles):
+    """The search's form of _fold_rust_bare_items: a rustdoc item's bare-name
+    row (`Mutator`) and its path row (libafl::mutators::Mutator) are one
+    place; the place is kept once (seen_single), so the bare hit - the better
+    grade - takes the path's name, and among equal grades the shorter path
+    leads (the trait libafl::mutators::Mutator before nautilus' struct)."""
+    full = {}
+    for h in singles:
+        if h.sym and "::" in h.sym and (h.kindname or "").startswith("rust:") and not MEMBER_KIND_RE.search(h.kindname):
+            k = (h.path, h.lnum, h.kindname, h.sym.rsplit("::", 1)[-1])
+            # (the item's own path - the page's title - before a re-export's,
+            # then the shorter)
+            rank = (0 if re.search(r"(?:^|\s)" + re.escape(h.sym) + r"(?:\s|$)", h.title or "") else 1, len(h.sym))
+            if k not in full or rank < full[k][0]:
+                full[k] = (rank, h)
+    if not full:
+        return
+    for h in singles:
+        if h.sym and "::" not in h.sym and "." not in h.sym and (h.kindname or "").startswith("rust:"):
+            p = full.get((h.path, h.lnum, h.kindname, h.sym))
+            p = p and p[1]
+            if p is not None:
+                h.name = p.name
+                h.aux = p.aux
+                h.sym = p.sym
+
+
+def _fold_rust_bare_items(scored):
+    """A rustdoc item is indexed under its path and under its bare name
+    (docsbuild.compute_symbols: the name code writes after a `use`), both at
+    the item's title line. When both match, the picker lists the item ONCE:
+    the path row (it says where the item lives, with its "(also ...)" forms),
+    ranked with the bare name's grade, and among equal grades by the path's
+    place in the list (shortest path first: libafl::mutators::Mutator before
+    libafl::common::nautilus::grammartec::mutator::Mutator). Members keep
+    their own rule (one row per place, the Type::member form)."""
+    full = {}
+    for k, x in enumerate(scored):
+        f = ANSI_RE.sub("", x[3]).split("\t")
+        if len(f) > 4 and "::" in f[0]:
+            mk = re.match(r"\s*\((rust:[^)]*)\)", f[1])
+            if mk and not MEMBER_KIND_RE.search(mk.group(1)):
+                full.setdefault((f[3], f[4], mk.group(1), f[0].rsplit("::", 1)[-1]), []).append(k)
+    if not full:
+        return scored
+    drop, out = set(), []
+    for k, x in enumerate(scored):
+        f = ANSI_RE.sub("", x[3]).split("\t")
+        mk = re.match(r"\s*\((rust:[^)]*)\)", f[1]) if len(f) > 4 and "::" not in f[0] else None
+        ks = full.get((f[3], f[4], mk.group(1), f[0])) if mk else None
+        if ks:
+            # (the item's own path - the page's title - before a re-export's)
+            best = min(ks, key=lambda j: scored[j][1][1:2] + (scored[j][2],))
+            if best not in drop:
+                drop.add(best)
+                y = scored[best]
+                x = (min(x[0], y[0]), min(x[1], y[1]), y[2], y[3])
+        out.append(x)
+    return [x for k, x in enumerate(out) if k not in drop]
 
 
 def rank_list(rows, query, kind, sizes=None):
@@ -2274,6 +2365,8 @@ def rank_list(rows, query, kind, sizes=None):
                 canon = 0 if (len(f2) > 1 and "::" in nm and re.search(r"\] [A-Z][\w ]* " + re.escape(nm) + r"(?:\s|$)", f2[1])) else 1
                 g = tuple(g[:1]) + (canon,) + tuple(g[1:]) if g[0] < 2 else g
             scored.append((nondoc, g, i, r))
+    if kind == "sym":
+        scored = _fold_rust_bare_items(scored)
     scored.sort(key=lambda x: x[:3])
     if kind == "sym":
         # rustdoc indexes a member three times (std::vec::Vec::push,
@@ -2324,7 +2417,19 @@ def rank_rows_auto(rows, query):
     """rank_list for a list picker's rows, None for anything else: the
     helper the task harnesses call where they used fzf --filter."""
     kind = list_kind(rows)
-    return rank_list(rows, query, kind) if kind else None
+    if not kind:
+        return None
+    # (the live command's tie rule for Rust members: the larger API first)
+    sizes = None
+    if kind == "sym" and any("(rust:" in r for r in rows[:2000]):
+        key = (len(rows), rows[0], rows[-1])
+        sizes = _SIZES_MEMO.get(key)
+        if sizes is None:
+            sizes = _SIZES_MEMO[key] = _page_sizes_of(rows)
+    return rank_list(rows, query, kind, sizes)
+
+
+_SIZES_MEMO = {}
 
 
 def list_main(path, kind, query):

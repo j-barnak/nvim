@@ -1258,6 +1258,28 @@ class ListRanking(unittest.TestCase):
         self.assertEqual(self.names(rows, "mutator", "sym")[0], "libafl::grammartec::mutator")
         self.assertEqual(self.names(rows, "Mutator", "sym")[0], "libafl::mutators::Mutator")
 
+    def test_rust_bare_name_row_folds_into_its_path_row(self):
+        """docsbuild indexes a rustdoc item under its path AND its bare name at
+        the same page and line: the picker lists the item once, as its path,
+        first; two items of one name: the shorter path first."""
+        def r(name, kind, title, page):
+            return "%s\t  (rust:%s)  [libafl-api] %s\tw\t%s\t1\t1\t\t\t\t1" % (name, kind, title, page)
+        rows = [r("Emulator", "struct", "Struct libafl_qemu::emu::Emulator", "/w/emu"),
+                r("Mutator", "struct", "Struct libafl::common::nautilus::grammartec::mutator::Mutator", "/w/gm"),
+                r("Mutator", "trait", "Trait libafl::mutators::Mutator", "/w/m"),
+                r("Mutator", "associatedtype", "Trait libafl::stages::mutational::MutationalStage", "/w/ms"),
+                r("libafl::mutators::Mutator", "trait", "Trait libafl::mutators::Mutator  (also libafl::Mutator)", "/w/m"),
+                r("libafl_qemu::emu::Emulator", "struct", "Struct libafl_qemu::emu::Emulator", "/w/emu"),
+                r("libafl::common::nautilus::grammartec::mutator::Mutator", "struct",
+                  "Struct libafl::common::nautilus::grammartec::mutator::Mutator", "/w/gm"),
+                r("Emulator::fmt", "method", "Struct libafl_qemu::emu::Emulator", "/w/emu")]
+        self.assertEqual(self.names(rows, "Emulator", "sym")[:2], ["libafl_qemu::emu::Emulator", "Emulator::fmt"])
+        got = self.names(rows, "Mutator", "sym")
+        self.assertEqual(got[:2], ["libafl::mutators::Mutator", "libafl::common::nautilus::grammartec::mutator::Mutator"])
+        self.assertEqual(len(got), len(set(got)) + 0, got)
+        # the path typed: the path row alone, as before
+        self.assertEqual(self.names(rows, "libafl_qemu::emu::Emulator", "sym")[0], "libafl_qemu::emu::Emulator")
+
     def test_files_title_stem_man_and_web_paths(self):
         rows = [self.file("docker compose exec  [docker]  (/reference/cli/docker/compose/exec/)"),
                 self.file("docker container exec  [docker]  (/reference/cli/docker/exec/)"),
@@ -1284,6 +1306,18 @@ class ListRanking(unittest.TestCase):
 
 class AuditFixes(unittest.TestCase):
     """CMake, Docker, pydoc and viewer audits (2026-11-30)."""
+
+    def test_term_that_only_begins_with_the_query_is_a_related_name(self):
+        """Sphinx parameter lists ("- **true_set** (frozenset)" for `true`) rank
+        as a heading of a longer name does (### true_set): after the exact
+        definitions, not above claripy's `true`."""
+        q = fmt.Query("true", {})
+        self.assertEqual(fmt.classify(q, "- **true_set** ([*frozenset*](https://x))", "x")[0],
+                         fmt.classify(q, "### true_set", "x")[0])
+        self.assertEqual(fmt.classify(q, "- **true** (bool)", "x")[:2], (2, 0))
+        # (a plural is the same word; a non-identifier query keeps the old grade)
+        self.assertEqual(fmt.classify(fmt.Query("Emulator", {}), "- **Emulators** list", "x")[0], 2)
+        self.assertEqual(fmt.classify(fmt.Query("-device", {}), "- **-device** x", "x")[0], 2)
 
     def test_link_destination_with_parentheses(self):
         t = ("- `void` [`launch`](#launch(ghidra.GhidraApplicationLayout,java.lang.String%5B%5D))"

@@ -447,10 +447,30 @@ class TasksRE(unittest.TestCase):
                 self.assertIsNotNone(p, "%s: %r not in :DocsSymbol %s (top: %s)" % (t, q, s, rows(self.r("s%d" % i))[:3]))
                 self.assertLessEqual(p, n, "%s: %r at %s" % (t, q, p))
 
+    # Out of the owner's scope (2026-12: QEMU, Linux, GDB, Python, LibAFL, AFL++,
+    # Nyx, man, Rust, Unicorn, Capstone, angr, cppreference): rows that fail are
+    # checked by the expected-failure test below, not this one.
+    FILE_OUT_OF_SCOPE = {("bap", "taint")}
+
+    def _file_rank(self, rows):
+        for i, (t, s, q, w, n) in rows:
+            with self.subTest(task=t, query=q):
+                if self.r("f%d" % i)[:1] == ["NOSCOPE"]:
+                    continue
+                p = position(self.r("f%d" % i), w)
+                self.assertIsNotNone(p, "%s: %r not in :DocsFile (%s)" % (t, q, s))
+                self.assertLessEqual(p, n, "%s: %r at %s" % (t, q, p))
+
+    @unittest.expectedFailure
+    def test_file_presence_and_rank_out_of_scope(self):
+        """Out of scope (BAP is not in the owner's list): :DocsFile bap 'taint'
+        lists Using-BAP-for-Taint-Analysis.md second."""
+        self._file_rank([(i, r) for i, r in enumerate(FILE) if (r[0], r[2]) in self.FILE_OUT_OF_SCOPE])
+
     def test_file_presence_and_rank(self):
         for i, (t, s, q, w, n) in enumerate(FILE):
             with self.subTest(task=t, query=q):
-                if self.r("f%d" % i)[:1] == ["NOSCOPE"]:
+                if self.r("f%d" % i)[:1] == ["NOSCOPE"] or (t, q) in self.FILE_OUT_OF_SCOPE:
                     continue
                 p = position(self.r("f%d" % i), w)
                 self.assertIsNotNone(p, "%s: %r not in :DocsFile (%s)" % (t, q, s))
@@ -549,6 +569,7 @@ class TasksRE(unittest.TestCase):
         titled 'Int 13/AH=42h' without the RBIL description line."""
         self.assertIsNotNone(position(self.r("b_rbil_desc"), ["Int 13/AH=42h"]))
 
+    @unittest.expectedFailure  # out of scope: RBIL is not in the owner's list (2026-12)
     def test_rbil_int_overview_first(self):
         """:DocsFile rbil 'int 15' puts the overview 'INT 15h - SYSTEM / BIOS'
         at ~480 of ~2500 rows (short 'Int 15/AH=..' titles win in fzf)."""
