@@ -17,3 +17,7 @@ Pass `<cpu number>` or `<file>` to the probe; a | b, x * y, char *p.
 | CAP_SYS_ADMIN | 21 |
 
 Kept: `3*2^k` elements and `0.2*n` fewer, \*not emphasis\* here, a shrug ¯\\\_(ツ)\_/¯ and C:\tmp, `co\_de`.
+
+Split literal: (*id*(*A*)/2 ⊕ *id*(*B*)) % `SIZE_OF_BITMAP`; tag-like: TAG → `<ID>`BODY; prompt: “`\[\e[0;34m\](gdb)\[\e[0m\]`” is blue.
+
+Capstone: *`test_*.c`* files and *`X86_EFLAGS_*`* values.

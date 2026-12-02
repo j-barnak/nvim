@@ -5780,6 +5780,49 @@ if mode == "content":
             sc.replace_with(code_block(body.rstrip("\n") + "\n", lang, s))
 
     if opt("sphinx"):
+        # A MyST link written inside a literal ("`kafl fuzz [--trace](../
+        # reference/fuzzer_configuration.md#trace)`", kAFL): the source's
+        # markdown printed raw in the code. The author meant the link: the
+        # literal around it stays code, the link is a link (its .md target
+        # the rendered .html page).
+        _mdlink = re.compile(r"\[([^\]\n]+)\]\(([^()\s]+)\)")
+        for c in el.find_all("code"):
+            if c.find_parent(["pre", "a"]) is not None or c.find("a") is not None:
+                continue
+            txt = c.get_text()
+            ml = _mdlink.search(txt)
+            # (a literal that IS a markdown link, or one to an absolute URL,
+            # is an example of the syntax: furo's "`[alt text](https://...)`")
+            if not ml or ml.group(0) == txt.strip() or \
+                    re.match(r"[a-z][a-z0-9+.-]*:", ml.group(2)):
+                continue
+            parts, pos = [], 0
+            for m in _mdlink.finditer(txt):
+                if m.start() > pos:
+                    parts.append(("code", txt[pos:m.start()]))
+                href = m.group(2)
+                if not re.match(r"[a-z][a-z0-9+.-]*:|/|#", href):
+                    href = re.sub(r"\.md(?=#|$)", ".html", href)
+                parts.append(("link", (m.group(1), href)))
+                pos = m.end()
+            if pos < len(txt):
+                parts.append(("code", txt[pos:]))
+            for kind, val in parts:
+                if kind == "code":
+                    lead, core, trail = re.match(r"(\s*)(.*?)(\s*)$", val, re.S).groups()
+                    if lead:
+                        c.insert_before(NavigableString(lead))
+                    if core:
+                        nc = s.new_tag("code"); nc.string = core
+                        c.insert_before(nc)
+                    if trail:
+                        c.insert_before(NavigableString(trail))
+                else:
+                    a = s.new_tag("a", href=urljoin(base, val[1]) if base else val[1])
+                    nc = s.new_tag("code"); nc.string = val[0]
+                    a.append(nc)
+                    c.insert_before(a)
+            c.decompose()
         # Sphinx's smartquotes turn "--accel" written in prose into
         # "–accel" (QEMU: multi-thread-tcg, build-system, ebpf_rss,
         # zoned-storage): copied, it is a broken option. An en dash that

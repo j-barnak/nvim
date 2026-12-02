@@ -105,6 +105,11 @@ def _protected(line):
             out.append((i, close))
             i = close
     for m in re.finditer(r"\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+\"[^\"]*\")?\)", line):
+        k, bs = m.start() - 1, 0
+        while k >= 0 and line[k] == "\\":
+            bs, k = bs + 1, k - 1
+        if bs % 2:
+            continue                # an escaped "]" closes no link text
         out.append((m.start() + 1, m.end()))
     for m in re.finditer(r"(?<!\\)<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>", line):
         out.append((m.start(), m.end()))
@@ -203,6 +208,20 @@ def _edit_text(seg, line_start, in_table, aggressive=False):
     # in a kernel doc comment: markdown ate the backslash and showed
     # "_SB.GPO1"): a code span shows it as the author wrote it
     seg = _acpi_code(seg)
+    # a quoted literal holding the author's own backslashes
+    # (“\\\\\\[\\e\\[0;34m\\\\\\](gdb)...”: a prompt's escape sequences) is code,
+    # its text as the page shows it
+    def _lit(m):
+        body = m.group(2)
+        # (only when markdown escapes hide part of it: "\\[" ... ; a literal
+        # whose only backslashes are the author's own "\\\\" already reads right)
+        if not re.search(r"(?<!\\)(?:\\\\)*\\[\[\]_*<>`]", body):
+            return m.group(0)
+        shown = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", body)
+        return m.group(1) + _code(shown) + m.group(3)
+    seg = re.sub(r"([“\"])([^\s“”\"]*\\\\[^\s“”\"]*)([”\"])", _lit, seg)
+    # "\\<ID>BODY": a tag-like name whose closing ">" pandoc left bare
+    seg = re.sub(r"\\<([A-Za-z][\w.-]*)>", lambda m: _code("<" + m.group(1) + ">"), seg)
     # "#include", "#define": a preprocessor directive word is code
     seg = re.sub(r"(?<![\w`\\])\\#((?:include|define|undef|ifdef|ifndef|if|elif|else|endif|"
                  r"pragma|error|warning|line|import|!)\b)", lambda m: _code("#" + m.group(1)), seg)
@@ -277,9 +296,20 @@ def _drop_escapes(s, at_start, in_table, aggressive=False):
 _PREFIX = re.compile(r"^((?:[ \t]*>)*[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)")
 
 
+def _join_spans(line):
+    """`SIZE`\\_`OF`\\_`BITMAP`: code spans the source split at an escaped
+    underscore (or other escaped punctuation) are one identifier."""
+    def rep(m):
+        parts = re.split(r"`\\([_*.\-])`", m.group(0)[1:-1])
+        text = "".join(p if k % 2 == 0 else p for k, p in enumerate(parts))
+        return _code(text)
+    return re.sub(r"`[^`\s]+`(?:\\[_*.\-]`[^`\s]+`)+", rep, line)
+
+
 def _edit_line(line, aggressive=False):
     if "\\" not in line:
         return line
+    line = _join_spans(line)
     pm = _PREFIX.match(line)
     pre, body = line[:pm.end()], line[pm.end():]
     in_table = body.lstrip().startswith("|")
