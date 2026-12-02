@@ -69,7 +69,12 @@ def missing_words_ci(html_fragment, md, allow=()):
     bj = " " + " ".join(b) + " "
     for tag, i1, i2, _j1, _j2 in sm.get_opcodes():
         if tag in ("delete", "replace"):
-            if i2 - i1 >= 5 and (" " + " ".join(a[i1:i2]) + " ") in bj:
+            run_ = a[i1:i2]
+            while run_ and run_[0] in allow:
+                run_ = run_[1:]  # (the note's own marks: "1 1" before its text)
+            while run_ and run_[-1] in allow:
+                run_ = run_[:-1]
+            if len(run_) >= 5 and (" " + " ".join(run_) + " ") in bj:
                 # moved, not lost: an inline note written as a footnote
                 # definition at the end of the page (ruling 1)
                 continue

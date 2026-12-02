@@ -1233,6 +1233,41 @@ class InvariantHooks(unittest.TestCase):
             self.skipTest("numpy not in the pydoc index")
         self.assertNotIn("as written", strip_ansi(lines[0]))
 
+    def test_search_never_silently_empty(self):
+        """Under load a capstone enumerator came back "No match" now and then:
+        the search context and its scope list (ctx-*.json, scope-*.txt) were
+        written in place by one nvim while another process read them, so a
+        half-written scope list dropped the page. They are written to a
+        temporary file and renamed (M._write_atomic). And a search past its
+        time budget with nothing kept yet keeps reading (up to HARD_EXTRA),
+        and says it timed out instead of "No match"."""
+        src = open(os.path.join(CONFIG, "lua", "config", "docs", "search.lua"), encoding="utf-8").read()
+        for f in ("{ js }, f)", "keys, scope_file)", "lines, scope_map)", "{ js }, ctxfile)"):
+            self.assertIn("M._write_atomic(" + f, src)
+            self.assertNotIn("pcall(vim.fn.writefile, " + f, src)
+        out = nvim_lua("local p = vim.fn.tempname()\nlocal ok = d._write_atomic({ 'a', 'b' }, p)\n"
+                       "io.stdout:write(vim.json.encode({ ok = ok and true or false, l = vim.fn.readfile(p) }))")
+        r = json.loads(out[out.index("{"):])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["l"], ["a", "b"])
+        # the collector: past the deadline with no hit it reads on
+        q = fmt.Query("NEEDLE_X", False)
+        lib = fmt.Lib({"paths": []})
+        c = fmt.Collector(lib, q, time.monotonic() - 1, 10 ** 6)
+        lines = [b"/nonexistent/a.md\x01x\x011\x01unparsed\n" for i in range(3000)]  # (lines kept as nothing)
+        lines.append(b"/nonexistent/a.md\x013001\x011\x01## NEEDLE_X\n")
+        c.feed(lines)
+        self.assertFalse(c.truncated)
+        self.assertTrue(c.hits)
+        old = fmt.HARD_EXTRA
+        try:
+            fmt.HARD_EXTRA = 0
+            c = fmt.Collector(lib, q, time.monotonic() - 1, 10 ** 6)
+            c.feed(lines)
+            self.assertTrue(c.truncated)
+        finally:
+            fmt.HARD_EXTRA = old
+
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
                  "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]
