@@ -70,7 +70,7 @@ def strip_ansi(s):
 
 # ───────────────────────────── unit tests ─────────────────────────────
 
-QUERIES = ["qmp", "qemu_plugin_install", "--enable-kvm", "-device", "kmalloc(", "*args", "list[int]",
+QUERIES = ["foo\u00a0bar", "foo\u202fbar baz", "qmp", "qemu_plugin_install", "--enable-kvm", "-device", "kmalloc(", "*args", "list[int]",
            "os.path.join(", "lag compensation", "vector<int>", "a\\b", "it's \u201cquoted\u201d", "x \u2014 y",
            "wait...", "50%", "a|b", "{x}", "$HOME", "^x=y+z&", "foo:bar;baz@q?", "C++", "a.b.c",
            "local-dynamic", "machinestate", "\u00fcber stra\u00dfe", "x" * 300,
@@ -1267,6 +1267,25 @@ class InvariantHooks(unittest.TestCase):
             self.assertTrue(c.truncated)
         finally:
             fmt.HARD_EXTRA = old
+
+    def test_no_break_spaces_are_spaces(self):
+        """Pages keep U+00A0 / U+202F / U+2007 in prose: a typed space finds
+        them, a typed no-break space finds a plain space (rg pattern, Lua
+        mirror - PatternParity - and the list pickers' matching)."""
+        import tempfile as _tf
+        d = _tf.mkdtemp(dir=os.environ.get("TMPDIR"))
+        f = os.path.join(d, "p.md")
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("one foo\u00a0bar two\nthree foo bar four\nfive foo\u202fbar six\nseven foo\u2007bar\n")
+        for qy, want in (("foo bar", 4), ("foo\u00a0bar", 4), ("foo\u202fbar", 4)):
+            argv = fmt.rg_argv({}, qy, [f])
+            out = subprocess.run(argv, capture_output=True, text=True).stdout
+            self.assertEqual(len(out.splitlines()), want, (qy, out))
+        shutil.rmtree(d, ignore_errors=True)
+        rows = ["Foo\u00a0Bar guide  [x] a.md\tf\t/a.md\t1\t1", "Other  [x] b.md\tf\t/b.md\t1\t1"]
+        self.assertTrue(fmt.rank_list(rows, "foo bar", "file")[0].startswith("Foo\u00a0Bar"))
+        rows = ["Foo Bar guide  [x] a.md\tf\t/a.md\t1\t1"]
+        self.assertTrue(fmt.rank_list(rows, "foo\u00a0bar", "file"))
 
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",

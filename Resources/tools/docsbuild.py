@@ -3944,6 +3944,13 @@ def _set_pages(name, rows, stage, bi, nbi, ctx, res):
                 info.update(kind="failed", reason=why)
             return info
         info["recipe"] = recipe
+        if recipe.get("mode") == "pdf" and os.path.exists(os.path.join(WEBCACHE, key + ".txt")) and \
+                key not in bi["pages"]:
+            # a PDF page made outside this pipeline (pdf_build.sh's XY-cut of
+            # a two-column paper, a slide deck with its watermark dropped) is
+            # better than plain pdftotext: kept as it is
+            info.update(kind="skipped", reason="kept: a PDF page built by pdf_build.sh")
+            return info
         mine, _ = split_opts(recipe["copts"])
         f = fetch_ex(fetch_source(recipe, url), refresh=ctx.refresh, delay=ctx.delay)
         info["fetch"] = f.status

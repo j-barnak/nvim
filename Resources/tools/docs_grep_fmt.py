@@ -1839,7 +1839,7 @@ def rank(lib, hits, q=None):
 
 # ── the literal-mode pattern (a port of literal_pattern in docs.lua; the
 # tests compare both on a list of queries) ──
-WS_ALT = r"(?:[ \t\x{a0}]|\\?\r?\n[ \t>]*)+"
+WS_ALT = r"(?:[ \t\x{a0}\x{202f}\x{2007}]|\\?\r?\n[ \t>]*)+"
 SPACE_PAT = (r"(?:<[^>\n]*>`_{0,2})?(?:</[a-zA-Z][\w:.-]*>)*[*_`]*(?:\]\([^)\n]*\))?[*_`]*" + WS_ALT
              + r"(?:<[^>\n]*>`_{0,2}" + WS_ALT + r")?(?::[a-z][\w:+-]*:)?[*_`\[]*(?:<[a-zA-Z][^>\n]*>)*")
 ESC_PUNCT = set("_*[]#|~`!$^=+.(){}&")
@@ -1879,8 +1879,8 @@ def literal_pattern(q):
     while i < n:
         c = chars[i]
         nxt = chars[i + 1] if i + 1 < n else ""
-        if c in " \t\n\v\f\r":
-            while i + 1 < n and chars[i + 1] in " \t\n\v\f\r":
+        if c in " \t\n\v\f\r\u00a0\u202f\u2007":  # (a typed no-break space is a space)
+            while i + 1 < n and chars[i + 1] in " \t\n\v\f\r\u00a0\u202f\u2007":
                 i += 1
             # two plain words also match joined ("work queue" finds
             # "workqueue", "page cache" "pagecache" or "page-cache")
@@ -1894,7 +1894,7 @@ def literal_pattern(q):
             i += 1
         elif c == "-" and i > 0 and is_word(chars[i - 1]) and is_word(nxt):
             # (markup on either side: "Trap-`VM-Exit`")
-            out.append(r"[*_`]*(?:\\?[-\x{2010}-\x{2015}\x{2212}]|[ \t\x{a0}]+|\r?\n[ \t>]*)[*_`]*")
+            out.append(r"[*_`]*(?:\\?[-\x{2010}-\x{2015}\x{2212}]|[ \t\x{a0}\x{202f}\x{2007}]+|\r?\n[ \t>]*)[*_`]*")
             multiline = True
         elif c == "-":
             out.append(r"\\?[-\x{2010}-\x{2015}\x{2212}]")
@@ -2212,7 +2212,8 @@ def list_grade(q, names, shown, sens):
     holds it as a word, 5 holds it, 6 the row shows it elsewhere, 7 every
     word somewhere; casefit 0 when that name has it in the case typed.
     None when the row does not match."""
-    cmpf = (lambda x: x) if sens else (lambda x: x.lower())
+    nb = str.maketrans({"\u00a0": " ", "\u202f": " ", "\u2007": " "})  # (no-break spaces are spaces)
+    cmpf = (lambda x: x.translate(nb)) if sens else (lambda x: x.translate(nb).lower())
     qq = " ".join(q.split())
     ql = cmpf(qq)
     best = None
@@ -2242,13 +2243,13 @@ def list_grade(q, names, shown, sens):
             g = 4 if re.search(r"(?<![\w])" + re.escape(ql) + r"(?![\w])", c) else 5
         else:
             continue
-        key = (g, 0 if qq in n else 1)
+        key = (g, 0 if qq in n.translate(nb) else 1)
         best = key if best is None else min(best, key)
     if best is not None:
         return best
     s = cmpf(shown)
     if ql in s:
-        return (6, 0 if qq in shown else 1)
+        return (6, 0 if qq in shown.translate(nb) else 1)
     if all(t in s for t in ql.split()):
         # (the rows that have the words as words first: "Implementing
         # Deserialize [serde-guide]" before serdeany::DeserializeCallback)

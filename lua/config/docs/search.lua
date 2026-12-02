@@ -987,8 +987,11 @@ function S.setup(M, E)
 			local i = 1
 			while i <= #chars do
 				local c = chars[i]
-				if c:match("%s") then
-					while chars[i + 1] and chars[i + 1]:match("%s") do
+				local function blank(x)
+					return x and (x:match("^%s$") or x == "\u{a0}" or x == "\u{202f}" or x == "\u{2007}")
+				end
+				if blank(c) then -- (a typed no-break space is a space)
+					while blank(chars[i + 1]) do
 						i = i + 1
 					end
 					-- Inline markup the reader does not see may close a word before
@@ -997,7 +1000,7 @@ function S.setup(M, E)
 					-- function") must still match "the [kmalloc](...) function".
 					-- RST writes a link as "`text <url>`_" and a role as ":ref:`text`":
 					-- the target may sit between the words too.
-					local ws = "(?:[ \\t\\x{a0}]|\\\\?\\r?\\n[ \\t>]*)+"
+					local ws = "(?:[ \\t\\x{a0}\\x{202f}\\x{2007}]|\\\\?\\r?\\n[ \\t>]*)+"
 					-- A DocBook / HTML source closes and opens elements there:
 					-- "with <emphasis>x</emphasis> and".
 					-- (":ref:`offsets<offset>` will": the target with no space before it.)
@@ -1019,7 +1022,7 @@ function S.setup(M, E)
 					-- between two word characters a hyphen also matches a space
 					-- or a line break: "local-dynamic" finds "local dynamic"
 					-- (markup on either side: "Trap-`VM-Exit`")
-					out[#out + 1] = "[*_`]*(?:\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]|[ \\t\\x{a0}]+|\\r?\\n[ \\t>]*)[*_`]*"
+					out[#out + 1] = "[*_`]*(?:\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]|[ \\t\\x{a0}\\x{202f}\\x{2007}]+|\\r?\\n[ \\t>]*)[*_`]*"
 					multiline = true
 				elseif c == "-" then
 					out[#out + 1] = "\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]"
