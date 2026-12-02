@@ -1528,7 +1528,21 @@ class Judge(object):
                 _, rows, msgs = grep_rows(o)
                 leak(rows, q, kind)
                 paths = [r["path"] for r in rows]
+
+                def own_page(r, q=q):
+                    # a crate / module / package name's own page or README is
+                    # the answer for that name, not a page that mentions it
+                    d = r.get("disp") or ""
+                    if re.search(r"\b(Crate|Module|Package|Namespace)\s+(\S+::)?%s\b" % re.escape(q), d):
+                        return True
+                    if re.search(r"\]\s+(pydoc\s+)?%s\s+\(" % re.escape(q), d):
+                        return True
+                    base = os.path.basename(r.get("path") or "").lower()
+                    return base.startswith("readme") and os.path.basename(os.path.dirname(r.get("path") or "")) == q
                 if p in paths[:5]:
+                    C.ok()
+                elif kind == "identifier" and rows and any(own_page(r) for r in rows[:2]):
+                    C.info["identifier_own_page"] = C.info.get("identifier_own_page", 0) + 1
                     C.ok()
                 elif p in paths and len(set(paths[:paths.index(p)])) >= 5:
                     C.info["sentence_ambiguous"] += 1

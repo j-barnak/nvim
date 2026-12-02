@@ -106,7 +106,7 @@ As we can not overload all AST operators only the following operators are overlo
 
 By default, Triton represents semantics in [SMT-LIB](http://smtlib.cs.uiowa.edu/) which is an international initiative aimed at facilitating research and development in Satisfiability Modulo Theories (SMT). However, Triton also allows you to display your AST using a Python syntax.
 
-``` python
+```
 >>> ctxt = TritonContext()
 >>> ctxt.setArchitecture(ARCH.X86_64)
 >>> ctxt.setAstRepresentationMode(AST_REPRESENTATION.PYTHON)

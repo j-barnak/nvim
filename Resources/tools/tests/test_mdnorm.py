@@ -205,6 +205,7 @@ class Rules(unittest.TestCase):
 
     def test_needed_escapes_stay(self):
         for s in ("3\\) macros with arguments\n", "1\\. not a list\n", "\\# not a heading\n",
+                  "\\*really bad\\* prose\n",
 "Report bugs to \\<xen-devel@lists.xenproject.org\\>.\n"):
             self.same(s, s)
 
@@ -222,13 +223,12 @@ class Rules(unittest.TestCase):
                   "`reg=*_el2` and `CONFIG_*` and `*.c` and #include x\n")
         self.same("\\#define FOO 1\n", "#define FOO 1\n")    # (no space: not a heading)
 
-    def test_stressed_words_are_emphasis(self):
-        # words set off by literal asterisks (the plain-text way of stressing
-        # them: Javadoc, wikis, mailing lists) are the emphasis the author
-        # meant; a pointer, a wildcard or a product is not touched
-        self.same("\\*really bad\\* prose\n", "*really bad* prose\n")
-        self.same("it \\*immediately\\* dominates\n", "it *immediately* dominates\n")
-        self.same("char \\*p and 3\\*2^k\n", "char `*p` and `3*2^k`\n")
+    def test_mail_id_in_table_is_code(self):
+        # ruling 13: a Message-ID in a table cell (without its escapes an
+        # email autolink) is code; a mailbox in prose keeps its escapes
+        src = ("| **Message-ID**: | \\<20200623172327.5701-1-kristen@linux.intel.com\\> |\n"
+               "|---|---|\n| a | b |\n")
+        self.same(src, src.replace("\\<2020", "`<2020").replace("com\\>", "com>`"))
 
     def test_acpi_names_are_code(self):
         # an ACPI path written raw in a kernel doc comment: markdown ate its
@@ -300,10 +300,7 @@ class Guarantee(unittest.TestCase):
         # and output, for the cases whose text must not change at all
         for case in ("literal_backslash", "tables", "consistency"):
             src = read(os.path.join(FIX, case + ".input"))
-            # (one intended change: words set off by literal asterisks are
-            # emphasis now, ruling 13 / owner 2026-12, so the reader sees the
-            # stressed words without the asterisks)
-            want = re.sub(r"(?<![\w*])\*([A-Za-z][A-Za-z' -]{0,60}[A-Za-z])\*(?![\w*])", r"\1", plain(src))
+            want = plain(src)
             self.assertEqual(want, plain(read(os.path.join(FIX, case + ".md"))), case)
 
     def test_second_run_is_free(self):

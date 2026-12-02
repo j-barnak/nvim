@@ -10,7 +10,7 @@ The MODE namespace contains all kinds of modes.
 
 ## Example
 
-``` python
+```
 >>> setMode(MODE.ONLY_ON_TAINTED, True)
 ```
 

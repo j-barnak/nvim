@@ -31,7 +31,6 @@ graph TD
         tools
     end
     emu --- plugs --- fe
-
 ```
 
 High-level block diagram of Styx components.

@@ -94,7 +94,7 @@ if __name__ == "__main__":
 
 As Triton is able to convert a Triton's AST to a Z3's AST and vice versa, you can benefit to the power of Z3 to simplify your expression, then, come back to a Triton's AST and apply your own rules.
 
-``` python
+```
 >>> var = ctx.newSymbolicVariable(8)
 >>> a = ctx.getAstContext().variable(var)
 >>> b = bv(0x38, 8)
@@ -113,7 +113,7 @@ As Triton is able to convert a Triton's AST to a Z3's AST and vice versa, you ca
 
 Note that applying a SMT simplification doesn't means that your expression will be more readable by an humain. For example, if we perform a simplification of a bitwise operation (as described in the previous section), the new expression is not really useful for an humain.
 
-``` python
+```
 >>> a = ctx.getAstContext().variable(var)
 >>> b = bv(2, 8)
 >>> c = (~b & a) | (~a & b) # a ^ b

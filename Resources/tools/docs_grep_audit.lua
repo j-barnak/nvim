@@ -309,6 +309,11 @@ local function audit_frozen(set, symf)
 		-- meaningful text search; its anchor landing in the page is the proof.
 		if page(r):find(short, 1, true) or (#short <= 2 and r.line > 1) then
 			inpage[r] = true
+		elseif r.kind:match(":alias$") then
+			-- an alias the page never spells out (GDB's "set task exc-port"
+			-- of "set task exception-port") lands on its command's entry,
+			-- as the site audit's aliases land on another name's heading
+			inpage[r] = true
 		elseif r.kind:match(":command$") and r.sym:find(" ", 1, true) then
 			-- a subcommand documented under its prefix's entry (GDB's
 			-- "catch exec" is the item "exec" under "catch event"): every

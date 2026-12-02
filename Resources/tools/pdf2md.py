@@ -1108,7 +1108,7 @@ def strip_num(t):
 
 
 class Block:
-    __slots__ = ("kind", "lines", "level", "page", "y", "x0", "x1", "data", "marker", "indent", "chunk")
+    __slots__ = ("kind", "lines", "level", "page", "y", "x0", "x1", "data", "marker", "indent", "chunk", "gutter")
 
     def __init__(self, kind, line=None, **kw):
         self.kind = kind
@@ -1122,6 +1122,7 @@ class Block:
         self.data = kw.get("data")
         self.marker = kw.get("marker")
         self.indent = kw.get("indent", 0)
+        self.gutter = None
 
 
 class Note:
@@ -2205,7 +2206,7 @@ def code_lines(builder, blk):
     groups = collections.OrderedDict()
     for l in blk.lines:
         groups.setdefault(l.chunk, []).append(l)
-    out = []
+    out, onum = [], []
     for gi, (ch, ls) in enumerate(groups.items()):
         adv = []
         for l in ls:
@@ -2237,18 +2238,21 @@ def code_lines(builder, blk):
             if numbered:
                 # the numbers say where the blank lines are
                 out.append(code_text(l, X0, cw).rstrip())
+                onum.append(l.num)
                 continue
             if prev is not None and pitch:
                 gap = int(round((l.base - prev.base) / pitch)) - 1
                 for _ in range(max(0, min(gap, 2))):
                     out.append("")
+                    onum.append(None)
             prev = l
             line = code_text(l, X0, cw)
             out.append(line.rstrip())
+            onum.append(None)
     # wrap glyphs: a line ending in ⤦ continues on the next (which may open
     # with a hook)
-    res = []
-    for ln in out:
+    res, rnum = [], []
+    for ln, num in zip(out, onum):
         if res and re.match(r"^\s*(\ufffd|↩)→", ln):
             # minted's hooked arrow opens a wrapped line
             res[-1] = res[-1].rstrip() + " " + re.sub(r"^\s*(\ufffd|↩)→\s*", "", ln)
@@ -2263,6 +2267,7 @@ def code_lines(builder, blk):
         if re.search(r"\s*[⤦↩↵]$", ln):
             ln = re.sub(r"\s*[⤦↩↵]$", "", ln) + "\x01"
         res.append(ln)
+        rnum.append(num)
     res = [ln.replace("\x01", "") for ln in res]
     # common indentation (not when the listing's code column is known)
     ind = min((len(x) - len(x.lstrip()) for x in res if x.strip()), default=0)
@@ -2271,9 +2276,56 @@ def code_lines(builder, blk):
     res = [x[ind:] for x in res]
     while res and not res[0].strip():
         res.pop(0)
+        rnum.pop(0)
     while res and not res[-1].strip():
         res.pop()
+        rnum.pop()
+    # the gutter's numbers, line for line (None: no number), for a caller
+    # that keeps them (see cited_lines)
+    blk.gutter = rnum if any(n is not None for n in rnum) else None
     return res
+
+
+LINE_CITE = re.compile(r"\b[Ll]ines?\s+(\d{1,4})\b")
+LISTING_REF = re.compile(r"\b(?:[Ll]isting|[Ll]st\.)s?\s*\[?(\d+)")
+
+
+def cited_lines(blocks, i, gutter):
+    """Does the prose around code block i cite ITS line numbers ("Line 4",
+    "Lines 6 and 8")?  Then the numbers are content: the reader needs them
+    to follow the text.  Looked for in the listing's own caption and the
+    paragraphs up to three blocks either side (not past another listing or
+    another listing's caption); a paragraph that names a listing counts only
+    when it names this one (Tame the QEMU's "listing 16 ... (line 6)" is about
+    the next listing), and only numbers the gutter has count."""
+    have = {n for n in gutter if n is not None}
+
+    def text(blk):
+        return " ".join("".join(c[0] for c in l.chars) for l in blk.lines)
+    own = None
+    for j in range(max(0, i - 2), min(len(blocks), i + 3)):
+        if blocks[j].kind == "cap":
+            m = re.match(r"\s*(?:Listing|Lst\.)\s*(\d+)", text(blocks[j]), re.I)
+            if m:
+                own = m.group(1)
+                break
+    for step in (-1, 1):
+        j = i + step
+        while 0 <= j < len(blocks) and abs(j - i) <= 3 and blocks[j].kind != "code":
+            if blocks[j].kind in ("p", "cap", "li"):
+                txt = text(blocks[j])
+                if blocks[j].kind == "cap":
+                    m = re.match(r"\s*(?:Listing|Lst\.)\s*(\d+)", txt, re.I)
+                    if m and m.group(1) != own:
+                        break           # another listing's caption
+                    refs = []
+                else:
+                    refs = LISTING_REF.findall(txt)
+                if (not refs or own in refs) and \
+                        any(int(n) in have for n in LINE_CITE.findall(txt)):
+                    return True
+            j += step
+    return False
 
 
 SHELL_CMD = re.compile(
@@ -2523,6 +2575,11 @@ def render_blocks(ctx, blocks, title=None, shift=0):
             emit([txt])
         elif k == "code":
             ls = code_lines(b, blk)
+            gut = getattr(blk, "gutter", None)
+            if ls and gut and len(gut) == len(ls) and cited_lines(blocks, i, gut):
+                # the prose cites the listing's line numbers: keep them
+                w = max(len(str(n)) for n in gut if n is not None)
+                ls = [("%*s   " % (w, "" if n is None else n) + x).rstrip() for n, x in zip(gut, ls)]
             if ls:
                 fence = "```"
                 while any(fence in x for x in ls):

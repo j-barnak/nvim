@@ -225,6 +225,13 @@ def _edit_text(seg, line_start, in_table, aggressive=False):
     # "#include", "#define": a preprocessor directive word is code
     seg = re.sub(r"(?<![\w`\\])\\#((?:include|define|undef|ifdef|ifndef|if|elif|else|endif|"
                  r"pragma|error|warning|line|import|!)\b)", lambda m: _code("#" + m.group(1)), seg)
+    # "\<20200623172327.5701-1-kristen@linux.intel.com\>" in a table cell (a
+    # mail header's Message-ID / In-Reply-To on a list archive): without the
+    # escapes an email autolink, so the bracketed id is code, as the page
+    # shows it (ruling 13; a mailbox in prose keeps its needed escapes)
+    if in_table:
+        seg = re.sub(r"\\<([^\s<>\\|`]+@[^\s<>\\|`]+)\\>",
+                     lambda m: _code("<" + m.group(1) + ">"), seg)
     # "<?>" after a generic type (Ghidra's Javadoc "Types.BPrim\<?>"): a
     # processing instruction to markdown, so code
     seg = re.sub(r"\\<\?((?:\s*(?:extends|super)\s+[\w.]+)?)\\?>",
@@ -353,6 +360,7 @@ def _autolink_text(k):
     return k
 
 
+_MAIL_ID = re.compile(r"<([^\s<>@`]+@[^\s<>@`]+)>$")
 _URL_IN_BRACKETS = re.compile(r"<((?:https?|ftp)://[^\s<>]*?)\\?>")
 
 
@@ -361,6 +369,22 @@ def _norm(x):
     if isinstance(x, list):
         out = []
         for k in x:
+            mail = isinstance(k, dict) and k.get("t") == "Code" and \
+                _MAIL_ID.match(k["c"][1])
+            if mail:
+                # a bracketed mail id made code reads as what gfm made of the
+                # escaped text: "<", the address autolinked, ">"
+                addr = mail.group(1)
+                x2 = [{"t": "Str", "c": "<"},
+                      {"t": "Link", "c": [["", [], []], [{"t": "Str", "c": addr}],
+                                          ["mailto:" + addr, ""]]},
+                      {"t": "Str", "c": ">"}]
+                for k2 in _norm(x2):
+                    if k2.get("t") == "Txt" and out and out[-1].get("t") == "Txt":
+                        out[-1]["c"] += k2["c"]
+                    else:
+                        out.append(k2)
+                continue
             k = _norm(_autolink_text(k))
             if isinstance(k, dict) and k.get("t") in ("Str", "Space", "Code") and \
                     out and isinstance(out[-1], dict) and out[-1].get("t") == "Txt":
@@ -416,41 +440,7 @@ def _code_like(line):
 
 
 def unescape(text, budget=400):
-    new, k = _unescape(text, budget)
-    new, k2 = stress_marks(new)
-    return new, k + k2
-
-
-_STRESS = re.compile(r"(?<![\w*\\])\\\*([A-Za-z][A-Za-z' -]{0,60}[A-Za-z])\\\*(?![\w*])")
-
-
-def stress_marks(text):
-    """Words set off by literal asterisks, the plain-text way of stressing
-    them ("it \\*immediately\\* dominates", "\\*mostly correct\\*": Javadoc,
-    wiki prose, mailing lists), become the emphasis the author meant. This
-    changes the document on purpose (the owner: no visible escapes), so it
-    is not judged by the pandoc check: only letters, spaces, hyphens and
-    apostrophes between the marks and no word character touching them from
-    outside, so a pointer, a wildcard or a product never matches.
-    -> (new text, number of backslashes removed)."""
-    if "\\*" not in text:
-        return text, 0
-    lines = text.split("\n")
-    cls = _classify(lines)
-    n = 0
-    for i, (ln, c) in enumerate(zip(lines, cls)):
-        if c in "fci" or "\\*" not in ln:
-            continue
-        out = []
-        for part, ed in _segments(ln):
-            if ed:
-                new, k = _STRESS.subn(lambda m: "*" + m.group(1) + "*", part)
-                n += 2 * k
-                out.append(new)
-            else:
-                out.append(part)
-        lines[i] = "".join(out)
-    return "\n".join(lines), n
+    return _unescape(text, budget)
 
 
 def _unescape(text, budget=400):

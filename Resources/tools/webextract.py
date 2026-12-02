@@ -111,6 +111,10 @@ and every one is documented at the point it runs:
     drop=CSS   delete in-article site chrome no selector can leave out;
                several selectors are separated by "|" (the opts string is
                split on commas): drop=div.lwptoc|ul.tags|span.post__read
+    drop_tail=RE  cut a promo that closes a paragraph: in each <p>, the first
+               direct child (element or text) whose text starts with a
+               match of RE goes, with everything after it and the <br>s
+               before it (no commas in RE): drop_tail=Go further\b
     toph1      shift every heading so the highest one is the h1: for a page
                that is one section of a longer document (a {fragment} row)
     doxygen    Doxygen: div.title becomes the h1 and the body's headings move
@@ -2287,7 +2291,15 @@ def mermaid(el, s):
     for d in el.select("div.mermaid, pre.mermaid, p.mermaid"):   # (p: Hugo book)
         if d.find(["svg"]) is not None:
             continue  # already rendered server-side: nothing textual to keep
-        lines = [l.rstrip() for l in d.get_text().strip("\n").split("\n")]
+        lines = [l.rstrip() for l in d.get_text().split("\n")]
+        # (the template's indentation before the closing tag is a line of
+        # spaces, not a blank line of the graph)
+        while lines and not lines[-1]:
+            lines.pop()
+        while lines and not lines[0]:
+            lines.pop(0)
+        if not lines:
+            continue
         # The first line carries the template's indentation; the rest lose
         # as much only when all of them have it (when the template indented
         # the opening line alone, their own indentation is the graph's).
@@ -3818,6 +3830,28 @@ if mode == "content":
                 for t in el.select(css.strip()):
                     t.decompose()
 
+    tail = opt("drop_tail")
+    if isinstance(tail, str) and tail:
+        # drop_tail=<regex>: a promo run on at the END of a paragraph, after
+        # a <br>, with the article's own last sentences before it in the same
+        # <p> (mobilehackinglab's "Go further - full chain, hands-on" course
+        # pitch in the Conclusion), so no CSS selector can take it alone.
+        _tail = re.compile(tail)
+        for para in el.find_all("p"):
+            kids = list(para.children)
+            for i, k in enumerate(kids):
+                txt = k if isinstance(k, str) else k.get_text()
+                if not _tail.match(str(txt).strip()):
+                    continue
+                for t in kids[i:]:
+                    t.extract()
+                for t in reversed(kids[:i]):
+                    if getattr(t, "name", None) == "br" or (isinstance(t, str) and not t.strip()):
+                        t.extract()
+                    else:
+                        break
+                break
+
     if opt("man7"):
         # man7.org serves each manual page as a flat run of <h2>/<pre> section
         # blocks directly under <body>, with no article container, framed by
@@ -4490,8 +4524,9 @@ if mode == "content":
                 dl.decompose()
         for pre in el.select("pre.doxfragment"):
             text = pre.get_text()
-            lang = "pycon" if text.lstrip().startswith(">>> ") else dox_lang
-            pre.replace_with(code_block(text, lang, s))
+            # the page's language (doxygen=LANG) or none: a ">>>" prompt is
+            # no language the page states (ruling: never guessed)
+            pre.replace_with(code_block(text, dox_lang, s))
         # MathJax: Doxygen passes \\( ... \\) and \\[ ... \\] through for the
         # browser to typeset. As text, pandoc eats the backslashes, so the
         # TeX source goes through as literal markdown between dollars.

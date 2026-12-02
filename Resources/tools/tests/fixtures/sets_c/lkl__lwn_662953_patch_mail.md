@@ -2,12 +2,12 @@
 
 |  |  |
 |----|----|
-| **From**: | Octavian Purdila \<octavian.purdila@intel.com\> |
+| **From**: | Octavian Purdila `<octavian.purdila@intel.com>` |
 | **To**: | linux-arch@vger.kernel.org |
 | **Subject**: | [RFC PATCH 00/28] Linux Kernel Library |
 | **Date**: | Tue, 3 Nov 2015 22:20:31 +0200 |
-| **Message-ID**: | \<1446582059-17355-1-git-send-email-octavian.purdila@intel.com\> |
-| **Cc**: | linux-kernel@vger.kernel.org, thehajime@gmail.com, Octavian Purdila \<octavian.purdila@intel.com\> |
+| **Message-ID**: | `<1446582059-17355-1-git-send-email-octavian.purdila@intel.com>` |
+| **Cc**: | linux-kernel@vger.kernel.org, thehajime@gmail.com, Octavian Purdila `<octavian.purdila@intel.com>` |
 | **Archive‑link**: | [Article](https://lore.kernel.org/all/1446582059-17355-1-git-send-email-octavian.purdila@intel.com/) |
 
 ```

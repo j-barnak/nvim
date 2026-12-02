@@ -8,7 +8,7 @@
 
 This object is used to represent an Instruction.
 
-``` python
+```
 >>> from __future__ import print_function
 >>> from triton import TritonContext, ARCH, Instruction, OPERAND, EXCEPTION
 
@@ -90,7 +90,7 @@ This object is used to represent an Instruction.
 
 ## Constructor
 
-``` python
+```
 >>> inst = Instruction()
 >>> inst.setAddress(0x40000)
 >>> inst.setOpcode(b"\x48\xC7\xC0\x01\x00\x00\x00")
@@ -100,7 +100,7 @@ This object is used to represent an Instruction.
 0x40000: mov rax, 1
 ```
 
-``` python
+```
 >>> inst = Instruction(b"\x48\xC7\xC0\x01\x00\x00\x00")
 >>> inst.setAddress(0x40000)
 >>> ctxt.processing(inst)
@@ -109,7 +109,7 @@ This object is used to represent an Instruction.
 0x40000: mov rax, 1
 ```
 
-``` python
+```
 >>> inst = Instruction(0x40000, b"\x48\xC7\xC0\x01\x00\x00\x00")
 >>> ctxt.processing(inst)
 0

@@ -353,7 +353,7 @@ class Symbols(unittest.TestCase):
                     bad.append((ver, name, line, "blank"))
                     continue
                 ln = re.sub(r"\\(\W)", r"\1", lines[line - 1]).lower()
-                words = name.lower().split() if kind.endswith(":command") else [name.lower()]
+                words = name.lower().split() if kind.endswith((":command", ":alias")) else [name.lower()]
                 term = re.match(r"^\s*(?:#{1,6} |[-*+] \*\*|\*\*)", lines[line - 1]) is not None
                 # (an alias the page never writes lands on the entry it
                 # indexes: "rec pt" on "record method", like the site audit's
