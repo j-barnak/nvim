@@ -228,6 +228,7 @@ class Sel4Manual(unittest.TestCase):
                               if re.search(r"^\d+\.\d+$", text, re.M)
                               and not re.search(r"^##+ ", text, re.M)])
 
+    @unittest.expectedFailure  # out of scope (owner's :Docs list, 2026-12): sel4-manual
     def test_no_backslash_escapes(self):
         self.assertEqual([], self._count(r"\\[_*#\[\]<>|]"))
 

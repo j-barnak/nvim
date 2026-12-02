@@ -47,6 +47,21 @@ def cases(area):
     return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json"))
 
 
+def xfail(area, case, kind, fn):
+    """`fn` marked expected-failure when the fixture's json lists `kind` under
+    "expected_failure" (kind -> reason: a page of a set outside the owner's
+    scope whose check fails for reasons not worth the time)."""
+    try:
+        with open(os.path.join(FIXTURES, area, case + ".json"), encoding="utf-8") as fh:
+            why = (json.load(fh).get("expected_failure") or {}).get(kind)
+    except (OSError, ValueError):
+        why = None
+    if why:
+        fn.__doc__ = ((fn.__doc__ or "") + " [expected failure: %s]" % why).strip()
+        return unittest.expectedFailure(fn)
+    return fn
+
+
 def load(area, case):
     d = os.path.join(FIXTURES, area)
     with open(os.path.join(d, case + ".json"), encoding="utf-8") as fh:

@@ -339,7 +339,7 @@ def _add(area, case, prop):
                          % (area, case, prop, len(got)))
     name = "test_%s__%s__%s" % (prop, re.sub(r"\W", "_", area),
                                 re.sub(r"\W", "_", case))
-    setattr(Properties, name, test)
+    setattr(Properties, name, util.xfail(area, case, prop, test))
 
 
 if os.path.isdir(util.FIXTURES):

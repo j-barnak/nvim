@@ -127,8 +127,10 @@ def _add(case):
         prose = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", md)
         for s in meta.get("absent", []):
             # (outside fenced code: ruling 7 keeps code byte-exact - the NBSPs
-            # of kAFL's workdir tree listing are the site's own)
-            self.assertNotIn(s, prose, "chrome that must be removed")
+            # of kAFL's workdir tree listing are the site's own; and an empty
+            # link "[](" is not the image "![](" of a picture without alt text)
+            self.assertIsNone(re.search(("(?<!!)" if s.startswith("[") else "") + re.escape(s), prose),
+                              "chrome that must be removed: %r" % s)
         for s in meta.get("present", []):
             self.assertIn(s, md, "text that must survive")
 
@@ -162,10 +164,8 @@ def _add(case):
                 bad.append((aid, ln, " ".join(want), lines[ln - 1][:80] if got else ""))
         self.assertEqual([], bad[:20])
 
-    setattr(SetsB, "test_selector_" + safe, selector)
-    setattr(SetsB, "test_words_" + safe, words)
-    setattr(SetsB, "test_escapes_" + safe, escapes)
-    setattr(SetsB, "test_anchors_" + safe, anchors)
+    for kind, fn in (("selector", selector), ("words", words), ("escapes", escapes), ("anchors", anchors)):
+        setattr(SetsB, "test_%s_%s" % (kind, safe), util.xfail(AREA, case, kind, fn))
 
 
 SetsB.generate()

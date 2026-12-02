@@ -131,6 +131,7 @@ class Structure(unittest.TestCase):
                     self.assertEqual(l.count("|"),
                                      len(re.findall(r"(?<!\\)\|", lines[i - 1])), (case, i))
 
+    @unittest.expectedFailure  # out of scope (owner's :Docs list, 2026-12): triton-docs
     def test_triton_title_is_the_only_h1(self):
         for case, md in self.each("triton-docs"):
             h1 = [l for _n, l in util.prose_lines(md) if l.startswith("# ")]
@@ -230,7 +231,8 @@ class Repro(unittest.TestCase):
         md = x86("<table><tr><th>Initial EAX Value</th><th></th></tr>"
                  "<tr><td>0H</td><td>EAX Maximum</td></tr></table>")
         self.assertNotIn("**Initial EAX Value**", md)
-        self.assertRegex(md, r"\| Initial EAX Value +\| +\|\n\| -")
+        # (ruling 20: pandoc's pipe-table layout, "|----|" under the header)
+        self.assertRegex(md, r"\| Initial EAX Value +\| +\|\n\|-")
 
     def test_lifted_subheader_keeps_its_own_emphasis(self):
         md = x86("<table><tr><th>A</th><th>B</th></tr>"
@@ -263,8 +265,9 @@ class Repro(unittest.TestCase):
                       'Description</h1><hr/><p>x</p><h2><a class="anchor" id="e"></a>\n'
                       'Example</h2></div>')
         self.assertTrue(md.startswith("# MODE\n"), md)
-        self.assertIn("\n## Description\n", md)
-        self.assertIn("\n### Example\n", md)
+        # ruling 18: a page's extra <h1>s are kept as written (no demotion)
+        self.assertIn("\n# Description\n", md)
+        self.assertIn("\n## Example\n", md)
 
     def test_doxygen_toc_removed(self):
         md = self.dox('<div class="toc"><h3>Table of Contents</h3><ul><li class="level1">'

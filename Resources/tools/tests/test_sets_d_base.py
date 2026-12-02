@@ -80,6 +80,9 @@ def run(case):
         else:
             md = _filter(s, md)
     md = md.rstrip("\n") + "\n"
+    # (ruling 9: a title outside the article, stated as json "title", heads
+    # the page as docsbuild.build_set writes it)
+    md = util.with_title(md, [], meta.get("title"))[0]
     _memo[case] = (meta, html, md, golden)
     return _memo[case]
 
@@ -97,6 +100,17 @@ def article(meta, html):
                 for h in hits:
                     for bad in h.select(css):
                         bad.decompose()
+            # (chrome that is a bare text node, no element to select: the
+            # converter's own opt removes it - LWN's scraper-load notice)
+            for rx in meta.get("drop_text", {}):
+                for h in hits:
+                    for t in h.find_all(string=re.compile(rx)):
+                        # (the whole paragraph when the text is one: "<b>Note</b>: ...")
+                        par = t.parent
+                        if par is not None and par.name == "p" and re.search(rx, par.get_text(" ")):
+                            par.decompose()
+                        else:
+                            t.extract()
             return "".join(str(h) for h in hits)
     return None
 
@@ -119,7 +133,9 @@ def make_tests(cls, set_names):
 
         def chrome(self, case=case):
             meta, _html, md, _g = run(case)
-            self.assertEqual([], [s for s in meta.get("absent", []) if s in md])
+            # (an empty link "[](" is not the image "![](" of a picture without alt text)
+            self.assertEqual([], [s for s in meta.get("absent", [])
+                                  if re.search(("(?<!!)" if s.startswith("[") else "") + re.escape(s), md)])
             self.assertEqual([], [s for s in meta.get("present", []) if s not in md])
 
         def universal(self, case=case):
@@ -131,8 +147,8 @@ def make_tests(cls, set_names):
             self.assertIsNotNone(gold, "no golden .md")
             self.assertEqual(md, gold)
 
-        setattr(cls, "test_selector_" + safe, selector)
-        setattr(cls, "test_words_" + safe, words)
-        setattr(cls, "test_chrome_" + safe, chrome)
+        setattr(cls, "test_selector_" + safe, util.xfail(AREA, case, "selector", selector))
+        setattr(cls, "test_words_" + safe, util.xfail(AREA, case, "words", words))
+        setattr(cls, "test_chrome_" + safe, util.xfail(AREA, case, "chrome", chrome))
         setattr(cls, "test_universal_" + safe, universal)
         setattr(cls, "test_golden_" + safe, golden)

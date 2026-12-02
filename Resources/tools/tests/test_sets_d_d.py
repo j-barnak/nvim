@@ -26,6 +26,9 @@ import test_sets_d_base as base  # noqa: E402
 SETS = ["slub", "snapshot-fuzzer", "syzkaller-articles", "wtf-articles"]
 
 # (set, fixture cases, chapters, selector, content opts, clean opts, url prefix)
+# (recipes.tsv row of xairy.io: the xairy prefilter and the drops of its
+# collapsed duplicates and print-only blocks)
+XAIRY_COPTS = 'xairy,abs,drop=.block-toc-wrapper|.side-toc-reminder|div.block-note:-soup-contains("Keep an eye out for the side notes")|.no-screen|div[id$=-off]'
 RECIPES = [
     ("slub", ["phrack"], "1", "article.framed", "phrack,abs", "",
      "https://phrack.org/issues/"),
@@ -51,7 +54,7 @@ RECIPES = [
      "https://doar-e.github.io/"),
     ("syzkaller-articles", ["collabora-1", "collabora-4"], "1-4",
      "div.newsroom2019PostBodyWrapper", "abs", "", "https://www.collabora.com/"),
-    ("syzkaller-articles", ["xairy"], "5", "div.post-content", "abs", "",
+    ("syzkaller-articles", ["xairy"], "5", "div.post-content", XAIRY_COPTS, "",
      "https://xairy.io/"),
     ("syzkaller-articles", ["slavamoskvin-1", "slavamoskvin-2"], "6-7",
      "div.post", "chroma,abs", "", "https://slavamoskvin.com/"),
@@ -67,7 +70,7 @@ RECIPES = [
      "https://blog.ret2.io/"),
     ("wtf-articles", ["thalium"], "3", "article.post", "chroma,abs", "",
      "https://blog.thalium.re/"),
-    ("wtf-articles", ["fortinet"], "4", "div.responsivegrid.aem-GridColumn", "abs", "",
+    ("wtf-articles", ["fortinet"], "4", "div.responsivegrid.aem-GridColumn", "courier,abs", "",
      "https://www.fortinet.com/blog/"),
     ("wtf-articles", ["infoguard"], "5", "div.markdown-content", "shiki,abs", "",
      "https://labs.infoguard.ch/"),
@@ -143,9 +146,18 @@ class TestPdfChapters(unittest.TestCase):
             self.assertNotRegex(md, "[\x00-\x08\x0b\x0e-\x1f]", u)
 
     def test_paper_listings_keep_their_line_numbers(self):
+        # the prose cites "Line 4", "Lines 6 and 8": the gutter numbers are
+        # content and stay; the caption label is regular NimbusRomNo9L in the
+        # PDF, so italics (ruling 23). Golden: Listings 1 and 2 with their
+        # captions, checked against the PDF (mutool stext, 2026-12-01).
         md = self.page(self.URLS[1])
+        gold = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "fixtures", "pdf_listings", "slubstick_listings.md")
+        with open(gold, encoding="utf-8") as fh:
+            want = fh.read()
+        self.assertIn(want.strip("\n"), md)
         self.assertIn(" 4     char *desc = kmalloc(len, GFP_KERNEL);", md)
-        self.assertIn("Listing 1: The add_key syscall", md)
+        self.assertIn("*Listing 1:* The `add_key` syscall", md)
 
 
 def conv(html, selector="div.c", copts="abs", clopts="", url="https://ex.org/blog/post/"):
@@ -236,7 +248,7 @@ class TestRepros(unittest.TestCase):
         # both variants are emitted. The expanded one is the content.
         md = conv('<div class="c"><div id="x-off"><p>short version</p></div>'
                   '<div id="x-on" style="display:none"><p>full version</p></div>'
-                  '<div class="no-screen"><p>print only</p></div></div>')
+                  '<div class="no-screen"><p>print only</p></div></div>', copts=XAIRY_COPTS)
         self.assertEqual(1, md.count("version"))
         self.assertNotIn("print only", md)
 
