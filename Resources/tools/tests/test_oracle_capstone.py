@@ -17,7 +17,7 @@ MIN_COUNTS = [
     ('enum', 108, 93),
     ('enumerator', 13217, 760),
     ('function', 18, 18),
-    ('macro', 169, 17),
+    ('macro', 165, 17),  # include guards (CAPSTONE_*_H) are not API since 2026-12-01: 168 extracted
     ('struct', 58, 49),
     ('typedef', 9, 2),
 ]

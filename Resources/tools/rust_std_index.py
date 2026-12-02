@@ -84,6 +84,16 @@ def crate_rows(root, crate):
     return rows
 
 
+def qualify(title, url):
+    """A primitive, keyword or attribute page outside std has std's bare
+    title ("Keyword as"): it names its crate ("Keyword as (core)"), as the
+    page's heading does (rustdoc_prefilter.rewrite_title)."""
+    m = re.match(re.escape(BASE) + r"(alloc|core|proc_macro|test)/(?:primitive|keyword|attribute)\.", url)
+    if m and not title.endswith(")"):
+        return "%s (%s)" % (title, m.group(1))
+    return title
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--html", default=default_html())
@@ -110,7 +120,7 @@ def main():
     gone = [(t, u) for t, u in old if u.startswith(BASE) and not os.path.exists(
         os.path.join(a.html, u[len(BASE):].split("#")[0]))]
     keep = [r for r in old if r not in gone]
-    rows = keep + new + arch
+    rows = [(qualify(t, u), u) for t, u in keep + new + arch]
     kinds = {}
     for t, _u in rows:
         k = t.rsplit(" ", 1)[0]

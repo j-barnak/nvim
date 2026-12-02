@@ -1076,6 +1076,14 @@ def plan_row(rows, url):
              and url.startswith(r["prefix"])
              and (not set_matched or len(r["prefix"]) >= len(recipe["prefix"]))]
     if exact or re.search(r"\.pdf($|[?#])", page, re.I):
+        # a PDF (a "-" row whose note says so, or an address ending .pdf):
+        # converted from its text (pdf_page); anything else ("browser-only":
+        # a video, a slide viewer) has no stage at all
+        r0 = max(exact, key=lambda r: len(r["prefix"])) if exact else None
+        if r0 is None or re.match(r"\s*PDF\b", r0["source"].split(" ", 1)[1] if " " in r0["source"] else ""):
+            base = r0 or recipe or {"name": "", "prefix": ""}
+            return dict(name=base["name"], kind="pdf", mode="pdf", selector="", copts="abs", clopts="-",
+                        source=(r0 or {}).get("source", ""), prefix=base.get("prefix", "")), None
         return None, "SKIPPED: no HTML stage (PDF or browser-only)"
     if recipe is None:
         return None, "no recipe row matches this URL"
@@ -1085,6 +1093,11 @@ def plan_row(rows, url):
 def fetch_source(recipe, url):
     """The address actually fetched for an index URL (fetch=, fetchsuffix=)."""
     mine, _ = split_opts(recipe["copts"])
+    if recipe.get("mode") == "pdf":
+        # a PDF in a GitHub repository: the file, not its viewer page
+        u = url.partition("#")[0]
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/blob/(.+)$", u)
+        return "https://raw.githubusercontent.com/%s/%s" % (m.group(1), m.group(2)) if m else u
     if mine.get("gitfile"):
         return "git+" + mine["gitfile"]
     if mine.get("texi2html"):
@@ -1104,6 +1117,42 @@ def fetch_source(recipe, url):
             spec = m.group(1) + spec[1:]
         return "rdoc+%s!%s%s" % (spec, (m.group(2) if m else "") or "index.html", (m.group(3) or "") if m else "")
     return mine.get("fetch") or (url.partition("#")[0] + mine.get("fetchsuffix", ""))
+
+
+def pdf_page(data, title, url):
+    """A PDF's text: pdftotext (reading order) through pdf2md's plain-text
+    repair (ligatures, running heads, hyphenation, paragraphs)."""
+    import tempfile
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import pdf2md
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as fh:
+        fh.write(data)
+        fh.flush()
+        p = subprocess.run(["pdftotext", "-enc", "UTF-8", fh.name, "-"], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=600)
+    if p.returncode != 0:
+        raise ConvertError("pdftotext: %s" % p.stderr.decode("utf-8", "replace")[-200:])
+    text = p.stdout.decode("utf-8", "replace")
+    if len(text.split()) < 20:
+        raise ConvertError("the PDF has no text layer (a scan or slides drawn as pictures)")
+    return pdf2md.repair_text(text, None, url)
+
+
+def convert_fetched(title, url, data, status, recipe, page_fragments, want_anchors=True, info=None):
+    """convert_row on the fetched bytes, or pdf_page when they are a PDF:
+    routed by the first bytes, not the address (jstage .../_pdf, iopscience
+    .../pdf and conference attachments serve PDFs under any name)."""
+    if data is not None and data.lstrip()[:5] == b"%PDF-":
+        if status != 200:
+            raise RuntimeError("HTTP %d" % status)
+        # its text then takes the markdown path: the clean pass, mdnorm,
+        # and the index title as its heading
+        return convert_row(title, url, pdf_page(data, title, url), status,
+                           dict(recipe, mode="markdown", clopts="-"), page_fragments, want_anchors, info)
+    if recipe.get("mode") == "pdf":
+        raise ConvertError("not a PDF (the address serves %r)" % (data or b"")[:40])
+    return convert_row(title, url, decode(data), status, recipe, page_fragments, want_anchors, info)
 
 
 def convert_row(title, url, html, status, recipe, page_fragments, want_anchors=True,
@@ -1247,7 +1296,7 @@ def build_set(name, rows, args):
                                 delay=args.delay, keep_stale=not mine.get("reject"))
             except HTTPStatus as e:
                 status, data = e.code, e.body
-            md, anchors = convert_row(title, url, decode(data), status, recipe,
+            md, anchors = convert_fetched(title, url, data, status, recipe,
                                       page_fragments)
         except SkipPage as e:
             return url, None, "SKIPPED: %s" % e, []
@@ -2111,6 +2160,7 @@ def build_site(name, version, base, args):
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
     syms += ["%s\t%s\t%s\t%d\n" % r for r in site_extra_symbols(built, known, landed)]
     syms += site_hook_symbols(name, built, syms, version)
+    syms = clean_symbol_lines(syms)
     if not dry:
         write_atomic(os.path.join(out, "index.tsv"), "".join(rows))
         write_atomic(os.path.join(out, "symbols.tsv"), "".join(syms))
@@ -2465,6 +2515,10 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
                 upstream.add((item, url.split("#")[0]))
             if url.split("#")[0] not in have:
                 continue
+            if title.strip().startswith("List of all items"):
+                # all.html names its crate ("List of all items in libafl"):
+                # the crate's row is its own page's, never this list's
+                continue
             ikind = (m.group(1).lower() if m else "item")
             out.append((item, "rust:" + ikind.replace(" ", "-"), url, 1))
             if "::" in item and ikind not in ("macro", "module", "crate", "list of all"):
@@ -2552,6 +2606,7 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
     # a set's own indexer decides what is one row (nasm lists a section flag
     # under each format that has it: same name and page, another line)
     whole = kind.startswith("module:")
+    out = [(clean_symbol_name(r[0]),) + tuple(r[1:]) for r in out]
     for r in out:
         k = tuple(r) if whole else (r[0], r[2])
         if k not in seen:
@@ -2563,6 +2618,41 @@ def compute_symbols(name, kind, index, exists, anc, recipe_rows, refresh, delay,
         return compute_symbols(name, BOOK_SYMBOLS, index, exists, anc, recipe_rows, refresh, delay,
                                upstream, text)
     return uniq
+
+
+_EMPH = re.compile(r"(?<![\w*\\/])(\*\*|\*|__)(?=[^\s/])([^*]+?)(?<=[^\s/])\1(?![\w*/])")
+
+
+def clean_symbol_name(name):
+    """A symbol name as it is typed: inline markup that a heading or label
+    carried into its name goes (`DUMP_FILE` -> DUMP_FILE, ``klogd`` ->
+    klogd, **--append**, **-a** -> --append, -a, *prdbg* -> prdbg). A
+    backtick is never part of a name; asterisks stay when they are the
+    name's own (operator*, void**, SIG*, MSG_*)."""
+    if "`" not in name and "*" not in name and "__" not in name:
+        return name
+    n = name.replace("`", "")
+    prev = None
+    while prev != n:
+        prev = n
+        n = _EMPH.sub(lambda m: m.group(2) if m.group(1) != "__" or not re.match(r"\w", m.group(2)) or " " in m.group(2) else m.group(0), n)
+    return " ".join(n.split()) or name
+
+
+def clean_symbol_lines(lines):
+    """clean_symbol_name over symbols.tsv lines (name<TAB>...); a row that
+    becomes a duplicate of an earlier one (same name, page and line) goes."""
+    out, seen = [], set()
+    for ln in lines:
+        f = ln.rstrip("\n").split("\t")
+        if f and f[0]:
+            f[0] = clean_symbol_name(f[0])
+        key = (f[0],) + tuple(f[2:4])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append("\t".join(f) + "\n")
+    return out
 
 
 def symbols_text(rows):
@@ -3288,6 +3378,10 @@ def _link_or_copy(src, dst):
     try:
         os.link(src, dst)
     except OSError:
+        # (the same page listed twice - a script set's index row and its
+        # page list - is linked already: nothing to copy)
+        if os.path.exists(dst) and os.path.samefile(src, dst):
+            return
         shutil.copy2(src, dst)
 
 
@@ -3593,7 +3687,7 @@ class FrozenView(object):
         return read_anc(p) if p else {}
 
 
-def frozen_anchor_breaks(urls, view, new=True):
+def frozen_anchor_breaks(urls, view, new=True, local_html=None):
     """#fragment links inside a frozen set that lead nowhere: (count, examples).
     A fragment the fetched page itself does not define is the site's own
     broken link and is not counted (upstream_lacks)."""
@@ -3630,7 +3724,12 @@ def frozen_anchor_breaks(urls, view, new=True):
             # another page still links to it is a break this update makes,
             # not a link the site always shipped broken
             got = []
-            for suffix in ("", ".prev"):
+            # (a set read from local files, localhtml= / rustdoclocal=: the
+            # file itself; it is not in the HTML cache)
+            loc = local_html(u.split("#")[0]) if local_html else None
+            if loc is not None:
+                got.append(set(re.findall(r'\b(?:id|name)\s*=\s*["\']([^"\']+)["\']', decode(loc))))
+            for suffix in ("", ".prev") if loc is None else ():
                 data = read_bytes(os.path.join(HTMLCACHE, k[:2], k) + suffix)
                 if data is not None:
                     got.append(set(re.findall(r'\b(?:id|name)\s*=\s*["\']([^"\']+)["\']', decode(data))))
@@ -3818,6 +3917,12 @@ def _set_pages(name, rows, stage, bi, nbi, ctx, res):
         if mine.get("reject") and f.status in (401, 402, 403, 451):
             status, data = f.status, f.ebody or b""
         elif not f.ok:
+            if f.status in (401, 403, 451) and not have_live:
+                # a site that refuses automated readers (Medium, Oracle's
+                # blogs): listed in the set's notes as unfetchable, not a
+                # conversion failure; a page it already has is kept
+                info.update(kind="skipped", reason="unfetchable: HTTP %d (read it in a browser)" % f.status)
+                return info
             if data is None or not f.network:
                 # a server error is a failed page (it keeps its live copy);
                 # a network error is not the page's fault
@@ -3858,11 +3963,15 @@ def _set_pages(name, rows, stage, bi, nbi, ctx, res):
         if md is None:
             try:
                 cinfo = {}
-                md, anchors = convert_row(title, url, decode(data), status, recipe,
+                md, anchors = convert_fetched(title, url, data, status, recipe,
                                           page_fragments, True, cinfo)
                 aw = cinfo.get("article_words")
                 if aw == 0:
-                    raise ConvertError("the article element is empty (0 words)")
+                    # the article is filled in by script (a JS-only page):
+                    # unfetchable, listed in the set's notes
+                    if have_live:
+                        raise ConvertError("the article element is empty (0 words)")
+                    raise SkipPage("unfetchable: the article is empty without JavaScript")
             except SkipPage as e:
                 info.update(kind="skipped", reason=str(e))
                 return info
@@ -4277,8 +4386,16 @@ def _finish_frozen(name, rows, stage, bi, nbi, pages, ctx, res):
     oks.append(ok)
     # anchors
     all_urls = [u for _t, u in new_index] + extras
-    nb, ex = frozen_anchor_breaks(all_urls, view, True)
-    ob, _ = frozen_anchor_breaks([u for _t, u in index] + [u for u in pages if u not in indexed], view, False)
+    def local_html(u):
+        r, _w = plan_row(rows, u)
+        src = fetch_source(r, u) if r else u
+        if not src.startswith(("file+", "rdoc+")):
+            return None
+        f = fetch_ex(src, refresh=False)
+        return f.data if f.ok else None
+    nb, ex = frozen_anchor_breaks(all_urls, view, True, local_html)
+    ob, _ = frozen_anchor_breaks([u for _t, u in index] + [u for u in pages if u not in indexed], view, False,
+                                 local_html)
     ok = nb <= ob
     res["gates"]["anchors"] = dict(ok=ok, detail="%d broken #fragment links (live copy: %d)%s" % (
         nb, ob, ("; " + "; ".join(ex[:5])) if nb and not ok else ""))
@@ -5104,6 +5221,7 @@ def _build_site_staged(name, version, base, archive, site, new, ctx, res):
     landed = {(r.split("\t")[2], int(r.split("\t")[3])) for r in syms}
     syms += ["%s\t%s\t%s\t%d\n" % r for r in site_extra_symbols(built, known, landed)]
     syms += site_hook_symbols(name, built, syms, version)
+    syms = clean_symbol_lines(syms)
     write_atomic(os.path.join(new, "symbols.tsv"), "".join(syms))
     src_old = (read_text(os.path.join(site, "source.txt"), "") or "").split("\n")
     if len(src_old) >= 3 and src_old[0] == base and src_old[2] == (archive or ""):
@@ -5297,8 +5415,10 @@ def update_book(slug, spec, ctx):
         return res
     stage_root = os.path.join(STAGE, "book", slug)
     shutil.rmtree(stage_root, ignore_errors=True)
-    out = os.path.join(stage_root, os.path.basename(dest))
-    os.makedirs(stage_root)
+    # (the staged tree mirrors the library's layout, docs/<dest>: a builder
+    # may check where it writes, mdbook_src_build.py wants docs/rust/<name>)
+    out = os.path.join(stage_root, "docs", spec["dest"])
+    os.makedirs(os.path.dirname(out))
     cmd = [(os.path.join(HERE, c) if i == 0 else
             c.replace("{repo}", os.path.join(REPOS, spec.get("clone") or "")).replace("{out}", out))
            for i, c in enumerate(spec.get("cmd") or ["mdrepo_build.py", slug, "{repo}", "{out}"])]
@@ -6688,6 +6808,7 @@ def cmd_resymbol(args):
         text = "".join(syms) + "".join("%s\t%s\t%s\t%d\n" % x for x in extra)
         hook = site_hook_symbols(name, built, syms + ["%s\t%s\t%s\t%d\n" % x for x in extra], ver)
         text += "".join(hook)
+        text = "".join(clean_symbol_lines(text.splitlines(True)))
         old = read_text(os.path.join(site, "symbols.tsv"), "") or ""
         r["symbols_before"], r["symbols_after"] = old.count("\n"), text.count("\n")
         kinds = collections.Counter(x[1] for x in extra)

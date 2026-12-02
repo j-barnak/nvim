@@ -58,9 +58,16 @@ function G.setup(M, E)
 		F.MENU = { browse_row, "API index (every documented name)", "Search this version" }
 		F.menu = function(ver)
 			local set = prefix .. "-" .. ver
+			local rows = vim.deepcopy(F.MENU)
+			-- the manual's version: the commands its source registers that it
+			-- does not document (gdb-commands-<v>, Resources/tools/gdbcmds_build.py)
+			local extra = prefix == "gdb-manual" and ("gdb-commands-" .. ver) or nil
+			if extra and vim.fn.filereadable(frozen_root .. "/" .. extra .. "/index.tsv") == 1 then
+				rows[#rows + 1] = "Commands not in the manual (from the source)"
+			end
 			local function run()
 				E.set_last_picker(run)
-				E.docs_fzf_exec(F.MENU, {
+				E.docs_fzf_exec(rows, {
 					prompt = "GDB " .. ver .. " " .. label .. "> ",
 					fzf_opts = { ["--no-multi"] = true },
 					actions = {
@@ -68,6 +75,9 @@ function G.setup(M, E)
 							local s = sel and sel[1]
 							if not s then
 								return
+							end
+							if s:match("^Commands not in the manual") then
+								return E.frozen_web(extra, "GDB " .. ver .. " commands not in the manual> ")()
 							end
 							if s:match("^Browse") then
 								return E.frozen_nested(set, "GDB " .. ver .. " " .. label .. "> ")()

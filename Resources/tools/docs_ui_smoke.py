@@ -194,7 +194,39 @@ class PrivPane(tn.Pane):
         a = self._t() + ["capture-pane", "-p", "-t", self.name]
         if esc:
             a.insert(4, "-e")
-        return subprocess.run(a, capture_output=True, text=True).stdout
+        return blank_left_of_box(subprocess.run(a, capture_output=True, text=True).stdout)
+
+
+_ESC = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def blank_left_of_box(text):
+    """Blank what the window under a floating picker shows left of the box
+    (a source file's indent guides "│" broke the picker parser): every
+    visible cell before the box's left border becomes a space."""
+    lines = text.split("\n")
+    col = None
+    for ln in lines:
+        plain = _ESC.sub("", ln)
+        if "╭" in plain:
+            col = plain.index("╭")
+            break
+    if not col:
+        return text
+    out = []
+    for ln in lines:
+        res, vis, i = [], 0, 0
+        while i < len(ln):
+            m = _ESC.match(ln, i)
+            if m:
+                res.append(m.group(0))
+                i = m.end()
+                continue
+            res.append(" " if vis < col else ln[i])
+            vis += 1
+            i += 1
+        out.append("".join(res))
+    return "\n".join(out)
 
 
 def preview_text(screen):
@@ -742,8 +774,9 @@ def main(argv=None):
         if a.dest == "entry":
             a.required = False
     ap.add_argument("--entries", help="comma list: the error SWEEP (docs_ui_sweep.py) of these entries, one at a time")
-    ap.add_argument("--venv", nargs="?", const=os.path.join(DV.SCRATCH, "plainvenv"), default=None,
-                    help="sweep with this venv first on PATH and VIRTUAL_ENV set (default <scratch>/plainvenv)")
+    ap.add_argument("--venv", nargs="?", const=os.path.expanduser("~/Scratch/docs/sweep/plainvenv"), default=None,
+                    help="sweep with this venv first on PATH and VIRTUAL_ENV set (default ~/Scratch/docs/sweep/plainvenv, "
+                         "a venv without bs4: python3 -m venv DIR)")
     ap.add_argument("--allow-clone", action="store_true", help="sweep: Explore source may clone a tree not on disk")
     args = ap.parse_args(argv)
     if args.entries:
@@ -754,6 +787,8 @@ def main(argv=None):
         args.jobs = 1  # one at a time
         if args.venv:
             args.venv = os.path.abspath(args.venv)
+            if not os.access(os.path.join(args.venv, "bin", "python"), os.X_OK):
+                ap.error("--venv %s is not a venv (no bin/python): python3 -m venv %s" % (args.venv, args.venv))
             args.out = os.path.join(args.out, "venv")
         if not shutil.which("tmux"):
             return 2

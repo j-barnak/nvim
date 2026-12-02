@@ -155,7 +155,8 @@ NAME = re.compile(r"^(?:"
                   r"|[A-Za-z_][\w.]*\.[A-Za-z_]\w*"                 # dotted names
                   r"|[qQvXmMgGpPzZ][A-Za-z][\w:.-]*"                # packets: qSupported, vFile:open
                   r")$")
-ENTRY = re.compile(r"^\s*-\s+\[(?P<e>[^\]]+)\]\((?P<u>[^)\s]+)\)")
+# (an entry's text may hold brackets inside its code span: "`quit [expression]`")
+ENTRY = re.compile(r"^\s*-\s+\[(?P<e>(?:`[^`]*`|[^\]`])+)\]\((?P<u>[^)\s]+)\)")
 
 
 def _clean_entry(e):
@@ -174,6 +175,8 @@ def entry_name(e):
         n = n.split(", ", 1)[0]
     n = re.sub(r"\s+\([^()]*\)$", "", n)
     n = n.split(" …", 1)[0].split(" ...", 1)[0]
+    # "quit [expression]", "commands [list…]": the command, not its arguments
+    n = re.split(r" [\[<{]", n, 1)[0]
     # "‘qSupported’ packet", "‘vFile:open’ packet": the packet
     pm = re.fullmatch(r"[‘']?(\S+?)[’']? packet", n.strip())
     if pm:
@@ -255,9 +258,20 @@ def rows(index, text, anc, log=None):
     pages = {u.split("#")[0] for _t, u in index}
     skip = python_pages(index)
     out, seen = [], set()
+    known = set()
+    for n, _k, _t, _w in source_names(index):
+        known.add(n)
+        if n.startswith("maintenance "):
+            known.add("maint " + n[12:])
+        elif n.startswith("maint "):
+            known.add("maintenance " + n[6:])
 
     def add(name, kind, page, line):
-        if page in skip or not name or (name, page, line) in seen:
+        # (the Python nodes' API names are gdb-python's rows; their CLI
+        # commands - python, pi, set python print-stack - are this set's)
+        if page in skip and (kind == "gdb:name" or ("." in name and not name.startswith(("-", "$")))):
+            return
+        if not name or (name, page, line) in seen:
             return
         seen.add((name, page, line))
         out.append((name, kind, page, line))
@@ -281,6 +295,7 @@ def rows(index, text, anc, log=None):
                 if node.startswith("Concept") and not packet and (" " in name or re.fullmatch(r"[a-z][a-z0-9]*", name)):
                     continue       # a concept ("conditional breakpoints", "traceback"), not a name
                 am = re.fullmatch(r"(\S+) annotation", name)
+                annotation = am is not None
                 if am:
                     name = am.group(1)   # "post-query annotation": the annotation post-query
                 a = anc(tpage) or {}
@@ -298,9 +313,19 @@ def rows(index, text, anc, log=None):
                 # the index anchor sits on the paragraph or heading that
                 # indexes it: the nearest line that writes the name
                 line = _near(tt, name, line, entry_kind(name, node) == "gdb:command")
-                add(name, "gdb:packet" if packet else entry_kind(name, node), tpage, line)
+                add(name, "gdb:packet" if packet else "gdb:annotation" if annotation else entry_kind(name, node),
+                    tpage, line)
             continue
         for name, line in item_commands(t):
+            # (named after the command the source registers: "maint set
+            # symbol-cache-size size" is the command maint set
+            # symbol-cache-size and its argument)
+            if known:
+                words = name.split()
+                name = next((" ".join(words[:k]) for k in range(len(words), 0, -1)
+                             if " ".join(words[:k]) in known), None)
+                if not name or " " not in name:
+                    continue
             add(name, "gdb:command", page, line)
         # definition headings (Guile's "Scheme Procedure: (value-cast value
         # type)", @deffn of the manual): "<category>: `<signature>`"
@@ -313,7 +338,115 @@ def rows(index, text, anc, log=None):
             if nm:
                 cat = re.sub(r"[^a-z]+", "-", m.group("cat").lower()).strip("-")
                 add(nm.group(1), "gdb:" + cat, page, i)
+    _source_rows(index, text, out, add)
     return out
+
+
+def _source_rows(index, text, out, add):
+    """Rows the index cannot give, from the source's own names
+    (source-commands.txt):
+      a command the index writes with its arguments ("load filename") -> a
+            row of the command itself on that line
+      the other spelling of "maint ..." / "maintenance ..."
+      an alias (br, bre, tp, pi, inf, info s ...) -> a row on its command's
+            entry line
+      a help class (running, data, files) -> the line of `help`'s class list
+            that names it"""
+    src = source_names(index)
+    if not src:
+        return
+    at = {}
+    for name, kind, page, line in out:
+        if kind in ("gdb:command", "gdb:mi-command", "gdb:option") and name not in at:
+            at[name] = (page, line)
+    for name, kind, page, line in out:
+        if kind.startswith("gdb:") and name not in at:
+            at[name] = (page, line)
+
+    def spellings(n):
+        yield n
+        if n.startswith("maint "):
+            yield "maintenance " + n[6:]
+        elif n.startswith("maintenance "):
+            yield "maint " + n[12:]
+
+    def place(n):
+        for sp in spellings(n):
+            if sp in at:
+                return at[sp]
+        # an index entry with arguments: "load filename", "frame address addr"
+        best = None
+        for sp in spellings(n):
+            for k, v in at.items():
+                if k.startswith(sp + " ") and (best is None or len(k) < len(best[0])):
+                    best = (k, v)
+        return best[1] if best else None
+    names = {r[0]: r for r in src}
+    for name, kind, _tgt, _w in src:
+        if kind in ("command", "set", "show", "info", "class") and name not in at:
+            p = place(name)
+            if p:
+                add(name, "gdb:command", p[0], p[1])
+                at.setdefault(name, p)
+        if kind in ("command", "set", "show", "info") and name.startswith(("maint ", "maintenance ")):
+            p = place(name)
+            if p:
+                for sp in spellings(name):
+                    if sp not in at:
+                        add(sp, "gdb:command", p[0], p[1])
+                        at[sp] = p
+    help_page = next((u.split("#")[0] for _t, u in index if u.split("#")[0].endswith("/Help.html")), None)
+    hl = (text(help_page) or "").split("\n") if help_page else []
+    for name, kind, _tgt, _w in src:
+        if kind == "class" and name not in at:
+            for i, ln in enumerate(hl, 1):
+                if re.match(r"^\s*%s -- " % re.escape(name), ln):
+                    add(name, "gdb:class", help_page, i)
+                    at[name] = (help_page, i)
+                    break
+    # a name the manual only writes in its text ("show remote
+    # memory-read-packet-size", COLORTERM, "N stop reply"): a row on the first
+    # line that writes it - as code first, else as a whole token
+    pages = []
+    for _t, u in index:
+        pg = u.split("#")[0]
+        t = text(pg)
+        if t:
+            pages.append((pg, t))
+    kinds = {"command": "gdb:command", "set": "gdb:command", "show": "gdb:command", "info": "gdb:command",
+             "mi": "gdb:mi-command", "env": "gdb:env", "packet": "gdb:packet", "variable": "gdb:variable",
+             "function": "gdb:variable", "option": "gdb:option"}
+    for name, kind, _tgt, _w in src:
+        if name in at or kind not in kinds or len(name) < (2 if kind == "option" else 3):
+            continue
+        hit = None
+        for pg, t in pages:
+            i = t.find("`%s`" % name)
+            if i < 0:
+                i = t.find("`%s " % name)
+            if i >= 0:
+                hit = (pg, t.count("\n", 0, i) + 1)
+                break
+        if hit is None:
+            rx = re.compile(r"(?<![\w$-])%s(?![\w-])" % re.escape(name))
+            for pg, t in pages:
+                m = rx.search(t)
+                if m:
+                    hit = (pg, t.count("\n", 0, m.start()) + 1)
+                    break
+        if hit:
+            add(name, kinds[kind], hit[0], hit[1])
+            at[name] = hit
+    for name, kind, tgt, _w in src:
+        if kind == "alias" and tgt and name not in at:
+            p = place(tgt)
+            if p:
+                # on the line that writes the alias, when the page does
+                # ("set var x = 4" near "set variable"), else the command's
+                lines = (text(p[0]) or "").split("\n")
+                p = (p[0], _near(lines, name, p[1], True) if " " in name else p[1])
+                add(name, "gdb:alias", p[0], p[1])
+                at[name] = p
 
 
 def _near(lines, name, line, command=False):
@@ -352,12 +485,64 @@ def _near(lines, name, line, command=False):
     return line
 
 
+def source_cmd(ver):
+    """Resources/docs/gdb-manual-VER/source-commands.txt: every name the
+    release's source registers (oracle_gdb.py: CLI commands with their full
+    spelling, settings, help classes, MI commands, convenience variables and
+    functions, packets, options) and every alias with the command it stands
+    for - name<TAB>kind<TAB>alias target<TAB>file:line - so the symbol rows
+    can give an alias, a "maint" spelling or a command the index writes with
+    its arguments a row of its own (rows())."""
+    sys.path.insert(0, os.path.join(HERE, "oracle"))
+    import oracle_gdb as O
+    tree = O._tree(ver)
+    names = O.extract(tree)
+    al = O.aliases(tree)
+    out = []
+    seen = set()
+    for r in names:
+        tgt = al.get(r["name"], ("", ""))[0]
+        out.append((r["name"], "alias" if tgt else r["kind"], tgt, r["where"]))
+        seen.add(r["name"])
+    for a, (t, w) in sorted(al.items()):
+        if a not in seen:
+            out.append((a, "alias", t, w))
+    d.write_atomic(os.path.join(d.DOCS, set_name(ver), "source-commands.txt"),
+                   "".join("%s\t%s\t%s\t%s\n" % r for r in out))
+    print("%s: %d source names (%d aliases)" % (set_name(ver), len(out), sum(1 for r in out if r[1] == "alias")))
+
+
+def source_names(index):
+    """The set's source-commands.txt rows, [(name, kind, target, where)]."""
+    for _t, u in index:
+        for v in G.versions() + [m for m in re.findall(r"gdb-(\d+(?:\.\d+)*)-release", u)]:
+            pass
+        break
+    path = None
+    for n in os.listdir(d.DOCS):
+        if n.startswith("gdb-manual-") and index:
+            idx = os.path.join(d.DOCS, n, "index.tsv")
+            try:
+                with open(idx, encoding="utf-8") as fh:
+                    first = fh.readline().rstrip("\n").split("\t")[-1]
+            except OSError:
+                continue
+            if first == index[0][1]:
+                path = os.path.join(d.DOCS, n, "source-commands.txt")
+    if not path or not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [tuple(l.rstrip("\n").split("\t")) for l in fh if l.count("\t") == 3]
+
+
 def main(argv):
     if len(argv) < 3:
         raise SystemExit(__doc__)
     cmd, ver = argv[1], argv[2]
     if cmd == "index":
         index_cmd(ver)
+    elif cmd == "source":
+        source_cmd(ver)
     elif cmd == "seed":
         seed_cmd(ver, argv[3])
     elif cmd == "nodes":

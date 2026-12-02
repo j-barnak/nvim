@@ -54,6 +54,16 @@ def _plain(heading):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_DEST = re.compile(r"\]\([^)\s]*(?:\s+\"[^\"]*\")?\)|<[a-z][\w+.-]*:[^>\s]*>|\b(?:https?|ftp|file)://\S+")
+
+
+def _no_dest(line):
+    """The line without link destinations and URLs ("[`reload`](fuzzer_
+    configuration.md#reload)" -> "[`reload`]"): a path or URL is where a
+    link goes, not a name the page shows or defines."""
+    return _DEST.sub("]", line) if ("](" in line or "://" in line or "<" in line) else line
+
+
 def _wanted(name):
     if name in SKIP or name.lower() in SKIP:
         return False
@@ -84,7 +94,7 @@ def rows(index, text, anc=None):
                 if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                     fence = None
                     continue
-                for name in IDENT.findall(line):
+                for name in IDENT.findall(_no_dest(line)):
                     if _wanted(name) and name not in seen:
                         seen.add(name)
                         out.append((name, "code", url, no))
@@ -98,7 +108,7 @@ def rows(index, text, anc=None):
                 if t and ("heading", t) not in seen:
                     seen.add(("heading", t))
                     out.append((t, "heading", url, no))
-            for span in SPAN.findall(line):
+            for span in SPAN.findall(_no_dest(line)):
                 for name in IDENT.findall(span):
                     if _wanted(name) and name not in seen:
                         seen.add(name)

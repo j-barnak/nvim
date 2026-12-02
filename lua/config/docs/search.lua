@@ -958,7 +958,8 @@ function S.setup(M, E)
 		-- before a closing punctuation mark: "qbdi_terminateVM([VMInstanceRef](#x)
 		-- instance)", "see [foo](x).". The text between stays literal.
 		M._lp_open = function(c)
-			return (c == "(" or c == "[" or c == "{") and "\\[?" or ""
+			-- (and markup opening right after it: "(`-device nyx,...`)")
+			return (c == "(" or c == "[" or c == "{") and "\\[?[*_`]*" or ""
 		end
 		M._lp_close = function(c)
 			-- (and an emphasis / code span: "`arm_max`. See")
@@ -1001,7 +1002,8 @@ function S.setup(M, E)
 				elseif c == "-" and i > 1 and chars[i - 1]:match("^[%w_]$") and chars[i + 1] and chars[i + 1]:match("^[%w_]$") then
 					-- between two word characters a hyphen also matches a space
 					-- or a line break: "local-dynamic" finds "local dynamic"
-					out[#out + 1] = "(?:\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]|[ \\t\\x{a0}]+|\\r?\\n[ \\t>]*)"
+					-- (markup on either side: "Trap-`VM-Exit`")
+					out[#out + 1] = "[*_`]*(?:\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]|[ \\t\\x{a0}]+|\\r?\\n[ \\t>]*)[*_`]*"
 					multiline = true
 				elseif c == "-" then
 					out[#out + 1] = "\\\\?[-\\x{2010}-\\x{2015}\\x{2212}]"
@@ -1966,6 +1968,13 @@ function S.setup(M, E)
 				-- per format, 49 of 126 pages): keep both, telling them apart by
 				-- where they come from, instead of dropping every later one.
 				local key = info.path or info.url or info.key or disp
+				-- one page file once, though two sets of the scope list it (the
+				-- GDB manual and its Python API share the Python nodes' pages)
+				-- (but a man alias - FD_SET(3) -> select(2), clone3(2) -> clone(2) -
+				-- is a row of its own that opens the page it shares)
+				if info.path and by_path[info.path] and not info.man then
+					return
+				end
 				if seen[disp] then
 					if seen[disp] == key then return end
 					disp = disp .. "  (" .. ((info.url or info.path or ""):gsub("^https?://[^/]+", ""):gsub("^.*/docs/", "")) .. ")"
@@ -2046,7 +2055,10 @@ function S.setup(M, E)
 						-- a Markdown page by its title (front matter `title:` or its
 						-- first heading): `fentry` finds docs/program-type/fentry.md
 						-- titled "Program type BPF_PROG_TYPE_TRACING"... and its name
-						local title = rel:match("%.md$") and M._md_title(root .. "/" .. rel)
+						-- (an extensionless README / NEWS written in Markdown too:
+						-- custom_mutators/autotokens/README is "# Autotokens")
+						local title = (rel:match("%.md$") or (base and base:match("^[%u][%u_]+$")))
+							and M._md_title(root .. "/" .. rel)
 						-- an mdBook page: its SUMMARY.md title and the book's name
 						local mbook, mtitle = nil, nil
 						if M._mdbook_label then
@@ -2451,7 +2463,7 @@ function S.setup(M, E)
 			end
 			st(data_root .. "/.webcache/rendered.tsv")
 			st(data_root .. "/.webcache/local/rendered.tsv")
-			return vim.fn.sha256("rows-v29;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v30;" .. table.concat(parts, ";"))
 		end
 		local function file_cache_paths()
 			return FILE_CACHE_DIR .. "/all-docs.tsv", FILE_CACHE_DIR .. "/all-source.tsv", FILE_CACHE_DIR .. "/stamp"
@@ -2586,7 +2598,7 @@ function S.setup(M, E)
 		-- -> (cache file) when cached, else (nil, rows, label)
 		M._scope_file_cache = function(scope, source, build_only)
 			local scopes = type(scope) == "table" and scope or { scope }
-			local parts = { "scope-v22", tostring(source) }
+			local parts = { "scope-v24", tostring(source) }
 			for _, sc in ipairs(scopes) do
 				parts[#parts + 1] = sc
 				if sc:match("^fly:") then
@@ -2658,7 +2670,7 @@ function S.setup(M, E)
 				local st = vim.uv.fs_stat(f)
 				parts[#parts + 1] = f .. (st and (st.mtime.sec .. "." .. st.size) or "-")
 			end
-			return vim.fn.sha256("rows-v29;" .. table.concat(parts, ";"))
+			return vim.fn.sha256("rows-v30;" .. table.concat(parts, ";"))
 		end
 		M._symbol_cache_build = function()
 			vim.fn.mkdir(FILE_CACHE_DIR, "p")
@@ -3196,7 +3208,7 @@ function S.setup(M, E)
 	M._SCOPE_ALIAS = {
 		kernel = { "linux" }, linux = { "linux" },
 		dwarf = { "std/dwarf5" }, dwarf5 = { "std/dwarf5" }, abi = { "std/x86-64-abi" }, ["x86-64-abi"] = { "std/x86-64-abi" },
-		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "gdb-manual", "gdb-python" }, ["gdb-manual"] = { "gdb-manual" },
+		psabi = { "std/x86-64-abi" }, tls = { "std/tls" }, gdb = { "gdb-manual", "gdb-python", "gdb-commands" }, ["gdb-manual"] = { "gdb-manual" },
 		cstd = { "std/c-draft" }, ["c-draft"] = { "std/c-draft" }, cppstd = { "std/cpp-draft" }, ["cpp-draft"] = { "std/cpp-draft" },
 		spdm = { "std/spdm" }, ["elf-tis"] = { "books/books-compilers/elf-specification" },
 		libafl = { "libafl", "libafl-api" }, ["u-boot"] = { "uboot" },

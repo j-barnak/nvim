@@ -315,7 +315,8 @@ local function audit_frozen(set, symf)
 			-- word of it is on the page
 			local all = true
 			for w in r.sym:lower():gmatch("%S+") do
-				if not page(r):find(w, 1, true) then
+				-- (GDB's "maintenance" is written "maint" as often as not)
+				if not page(r):find(w, 1, true) and not (w == "maintenance" and page(r):find("maint", 1, true)) then
 					all = false
 					break
 				end

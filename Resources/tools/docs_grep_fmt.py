@@ -45,6 +45,7 @@ import sys
 import time
 
 BUDGET = 1.2
+HARD_EXTRA = 15.0  # (seconds past the budget a search with no row yet keeps reading)
 SEP = "\x01"  # rg --field-match-separator: path SEP lnum SEP col SEP text
 MAX_ROWS = 3000
 MAX_LINES = 300_000
@@ -955,6 +956,10 @@ def parse(lib, q, raw, prev):
     base = os.path.basename(path)
     sha = None
     mm = path_webcache(path)
+    if not mm and lib.scope_shas is not None and "/.webcache/" in path:
+        # a side file of the page cache (<sha>.sym, .anc) found while a scoped
+        # search reads the whole .webcache: not a page of the set
+        return None
     if mm:
         sha = mm.group(2)
         if lib.scope_shas is not None and sha not in lib.scope_shas:
@@ -1013,9 +1018,11 @@ def parse(lib, q, raw, prev):
             tier, sub = 0, 0.8
         else:
             tier, sub = (0, 0) if q.name_eq(sym) else (2, min(q.grade(sym), 3))
-            if tier == 2 and sub == 1 and C_NAME_RE.fullmatch(q.norm or "") and \
+            if tier == 2 and sub == 1 and re.fullmatch(r"[A-Za-z_]\w*", q.norm or "") and \
                     re.match(re.escape(q.norm) + r"\w", sym.split("::")[-1].split(".")[-1], 0 if q.sensitive else re.I):
-                tier, sub = 4, -0.5  # (platform_driver_unregister for platform_driver: a related name)
+                # (platform_driver_unregister for platform_driver, address_space_unmap
+                # for addr, Appendix for append: a longer name)
+                tier, sub = 4, -0.5
             if tier == 0 and kindname.endswith(":envvar"):
                 sub += 0.1  # (CMAKE_BUILD_TYPE: the CMake variable before the environment variable)
             if tier == 0 and not q.full(sym):
@@ -1046,6 +1053,11 @@ def parse(lib, q, raw, prev):
             # page named exactly so, still above any heading that contains it
             # (but after the headings that start with it: QMP Index for qmp)
             tier, sub = 1, 1
+            if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", q.norm) and re.fullmatch(r"[A-Z][A-Z0-9_]+", sym.split(".")[-1]):
+                # (a lowercase C name and a capitalised constant or environment
+                # variable of that spelling - afl_dump_pc_map / AFL_DUMP_PC_MAP:
+                # another thing; after the definitions named as typed)
+                tier, sub = 3.5, 0.9
         last = re.split(r"::|\.", sym)[-1]
         if tier <= 1 and not q.sensitive and re.fullmatch(r"[a-z_][a-z0-9_]*", q.norm or "") and last != q.norm \
                 and last.lower() == q.norm and MEMBER_KIND_RE.search(kindname or ""):
@@ -1097,6 +1109,12 @@ def parse(lib, q, raw, prev):
                        tier=tier, sub=sub, aux=len(sym), group=None, prov=setname,
                        name="%s  %s(%s, API index)%s" % (sym, C_API, kindname, C_OFF),
                        sym=sym, kindname=kindname, casefit=0 if q.raw in sym else 1)
+        if not re.match(r"https?://", where) and where.startswith("../") and not lib.ctx.get("source") \
+                and "/src/" in os.path.normpath(os.path.join(dirp, where)) \
+                and not os.path.normpath(os.path.join(dirp, where)).startswith(os.path.dirname(dirp.rstrip("/")) + "/"):
+            # an index row pointing into the source checkout (afl-cmin -A in
+            # src/aflpp/.../afl-cmin.bash): source, shown with ctrl-s only
+            return None
         if not re.match(r"https?://", where):  # rows naming pages beside the index
             lab, rest, title, prov, ver = lib.label(os.path.join(dirp, where))
             # (a generated API page's index row after the hand-written docs' own
@@ -1115,8 +1133,9 @@ def parse(lib, q, raw, prev):
                     # a struct member listed bare, found by its last component
                     # (TypeInfo.class_init for class_init): one of many things
                     # of that name - after the sentences of the hand-written
-                    # docs that explain it
-                    tier, sub = 4, 0.5
+                    # docs that explain it (their headings and definitions),
+                    # before the pages that only mention the word
+                    tier, sub = 3.95, 0.5
                 elif bare_decl:
                     # an enumerator in its enum, a macro's one-line expansion:
                     # still its definition - before pages that only mention it
@@ -1165,7 +1184,7 @@ def parse(lib, q, raw, prev):
     # A hit only inside a link destination (`](...#command-QMP-...)`) or a
     # markup attribute is not text the reader sees: dropped. (82% of the raw
     # lines for `qmp` in QEMU's docs were such URLs.)
-    if " " not in q.norm and ("](" in text or "<" in text or "\\" in text or "`" in text) \
+    if " " not in q.norm and "](" not in q.norm and "://" not in q.norm and ("](" in text or "<" in text or "\\" in text or "`" in text) \
             and not q.contains(clean(text)):
         return None
     if sha:
@@ -1295,8 +1314,10 @@ def parse(lib, q, raw, prev):
         trans = 0.5
         if tier in (1, 2, 3):
             # an api/ page's own headings come after the hand-written docs (its
-            # API-index row still leads for the exact name)
-            tier = 4
+            # API-index row still leads for the exact name), though before
+            # that page's own lines that only use the name (struct queue_entry's
+            # heading before a prototype taking a struct queue_entry *)
+            tier, sub = 4, sub - (3 - min(tier, 3)) - 1
     return Hit(kind="f", path=path, lnum=lnum, col=col, title=title or "", text=text,
                label=("%s %s" % (lab, title or rest)).strip(), tier=tier, sub=sub, aux=aux, group=path,
                prov=prov, ver=ver, trans=trans)
@@ -1490,6 +1511,20 @@ def rank(lib, hits, q=None):
     # (a rustdoc member's heading - "#### pub fn push(&mut self, value: T)" -
     # where its index row also matched is that row: one place, ordered with
     # the other types' rows by the type's API, not a heading of its own)
+    # (a bare struct member found by its last component leads the mentions
+    # when it is one or two structs' - nyx's patch_info_t.addr for addr; a
+    # name many structs have - realize, class_init - is generic: after the
+    # pages that mention it)
+    nmem = collections.Counter(h.sym.split(".")[-1] for h in hits if h.sym and h.tier == 3.95)
+    if nmem:
+        # (or when a hand-written page is about it: QOM's page shows
+        # class_init a dozen times)
+        per_page = collections.Counter(h.group for h in hits if h.group is not None and not h.sym
+                                       and not h.trans and "/api/" not in h.path)
+        about = bool(per_page) and max(per_page.values()) >= 5
+        for h in hits:
+            if h.sym and h.tier == 3.95 and (about or nmem[h.sym.split(".")[-1]] >= 3):
+                h.tier = 4
     rust_places = {(h.path, h.lnum) for h in hits if h.sym and (h.kindname or "").startswith("rust:")}
     if rust_places:
         hits = [h for h in hits if h.sym or (h.path, h.lnum) not in rust_places]
@@ -1633,6 +1668,10 @@ def rank(lib, hits, q=None):
         elif h.sym and h.kindname == "code" and qwords and \
                 qwords & {w for w in re.split(r"[_\W]+", (h.title or "").lower()) if len(w) >= 4}:
             h.sub = min(h.sub, -0.25)
+        elif h.sym and h.kindname == "code" and h.tier == 0:
+            # (a mere mention in code: after an index row for the heading that
+            # documents the name - the Hypercall API's GET_PAYLOAD)
+            h.sub = max(h.sub, 0.1)
     code_count = collections.Counter((h.prov, h.sym) for h in singles if h.sym and h.kindname == "code")
     for h in singles:
         if h.sym and h.kindname == "code":
@@ -1800,7 +1839,8 @@ def is_word(c):
 
 
 def lp_open(c):
-    return r"\[?" if c in "([{" else ""
+    # (and markup opening right after it: "(`-device nyx,...`)", "[`libafl_frida`](...)")
+    return r"\[?[*_`]*" if c in "([{" else ""
 
 
 def lp_close(c):
@@ -1839,7 +1879,8 @@ def literal_pattern(q):
             out.append(r"(?:\\?-\\?-|[\x{2013}\x{2014}])")
             i += 1
         elif c == "-" and i > 0 and is_word(chars[i - 1]) and is_word(nxt):
-            out.append(r"(?:\\?[-\x{2010}-\x{2015}\x{2212}]|[ \t\x{a0}]+|\r?\n[ \t>]*)")
+            # (markup on either side: "Trap-`VM-Exit`")
+            out.append(r"[*_`]*(?:\\?[-\x{2010}-\x{2015}\x{2212}]|[ \t\x{a0}]+|\r?\n[ \t>]*)[*_`]*")
             multiline = True
         elif c == "-":
             out.append(r"\\?[-\x{2010}-\x{2015}\x{2212}]")
@@ -1971,6 +2012,12 @@ class Collector:
                 parts = line.split(SEP, 2)
                 self.prev = (parts[0], int(parts[1])) if len(parts) == 3 and parts[1].isdigit() else None
             if self.n % 1000 == 0 and (self.n >= self.max_lines or time.monotonic() > self.deadline):
+                # (past the budget with nothing kept yet - a busy machine, a
+                # scope read through the whole page cache - keep reading: a
+                # search must not come back empty only because it was slow;
+                # a hard limit still ends it, and says so)
+                if self.n < self.max_lines and not self.hits and time.monotonic() < self.deadline + HARD_EXTRA:
+                    continue
                 self.truncated = True
                 return False
         return True
@@ -2622,6 +2669,11 @@ def main(argv):
         # configparser.InterpolationError for configparser.Interpolation)
         if h.trans >= 0.6 or CHANGELOG_RE.search(os.path.basename(h.path)) or "/whatsnew/" in h.path:
             return False  # (release notes name things; they do not document them)
+        if h.tier == 0 and h.sub <= 0.5:
+            return True  # (an index row of exactly that name: pydoc's numpy.dtypes module)
+        if h.name and q.rx is not None and q.rx.match(re.sub(r"\x1b\[[0-9;]*m", "", h.name).strip()) \
+                and not re.match(r"\w", re.sub(r"\x1b\[[0-9;]*m", "", h.name).strip()[len(q.norm):len(q.norm) + 1]):
+            return True
         t = h.sym or clean(h.text) or h.text or ""
         for m in (q.rx.finditer(t) if q.rx is not None else []):
             if not re.match(r"\w", t[m.end():m.end() + 1]):
@@ -2673,7 +2725,12 @@ def main(argv):
         rows.append(message("x", "%sRanked the first %d matching lines only (too many to rank in time): add words to narrow.%s"
                             % (C_DIM, coll.n, C_OFF)))
     head = case_note  # (said in fzf's header line, never as a row)
-    if not coll.hits and not coll.msgs:
+    if not coll.hits and coll.truncated:
+        # (never an empty "No match" for a search that was cut off)
+        head = "The search timed out before finding a match for \u201c%s\u201d (%d lines read): try again, " \
+               "or add words to narrow." % (query, coll.n)
+        rows.append(message("n", head))
+    elif not coll.hits and not coll.msgs:
         # said in fzf's header (the first output line, --header-lines=1),
         # so the counter stays an honest 0/0
         elsewhere = find_elsewhere(lib, ctx, query, deadline + 1.0) if mode == "run" and ctx.get("global_paths") else ""

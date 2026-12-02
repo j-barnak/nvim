@@ -361,8 +361,13 @@ def module_line(t, mod):
     """Where a module is introduced on its page: a heading that names it
     ("The `gdb.unwinder` Module"), else the page's first line (the page is
     the module: Disassembly In Python for gdb.disassembler)."""
-    for i, ln in enumerate(t.split("\n"), 1):
+    lines = t.split("\n")
+    for i, ln in enumerate(lines, 1):
         if re.match(r"^\s*#{1,6} ", ln) and re.search(r"`%s`|\b%s\b" % (re.escape(mod), re.escape(mod)), ln):
+            return i
+    # else the first line that writes it ("python help (gdb)" for gdb)
+    for i, ln in enumerate(lines, 1):
+        if re.search(r"(?<![\w.])%s(?![\w])" % re.escape(mod), ln):
             return i
     return 1
 

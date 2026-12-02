@@ -297,6 +297,13 @@ def rewrite_title(soup, main, url):
         crumbs.pop()
     crumbs = [NavigableString(str(c).strip()) if isinstance(c, NavigableString) else c
               for c in crumbs]
+    m = re.match(r"https?://doc\.rust-lang\.org/(alloc|core|proc_macro|test)/"
+                 r"(?:primitive|keyword|attribute)\.[^/]+\.html", url or "")
+    if m:
+        # a primitive, keyword or attribute page of core (alloc ...) has the
+        # bare name std's own page has ("Keyword as"): its title names the
+        # crate, so each page is found by its own title (rust_std_index.py)
+        title += " (%s)" % m.group(1)
     nh = new(soup, "h1", title)
     out = [nh]
     m = meta_line(soup, [crumbs, since, source])

@@ -343,7 +343,11 @@ class Symbols(unittest.TestCase):
     def test_rows_land_on_a_line_showing_them(self):
         bad = []
         for ver in VERSIONS:
+            # (an alias lands on its command's entry, wherever that is)
+            cmd_at = {(u, l) for n, k, u, l in symbols(ver) if k.endswith(":command")}
             for name, kind, url, line in symbols(ver):
+                if kind.endswith(":alias") and (url, line) in cmd_at:
+                    continue
                 lines = (page(url) or "").split("\n")
                 if not (1 <= line <= len(lines)) or not lines[line - 1].strip():
                     bad.append((ver, name, line, "blank"))

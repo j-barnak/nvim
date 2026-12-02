@@ -374,12 +374,23 @@ def top_contents(soup):
         h.decompose()
 
 
+def name_ids(soup):
+    """makeinfo 5/6.0 names its anchors <a name="..."> (no id); the
+    converter records ids, and an <a name> standing before a <dl compact>
+    (the readline variables table) was dropped: every empty <a name> gets
+    its name as its id too."""
+    for a in soup.find_all("a", attrs={"name": True}):
+        if not a.get("id") and not a.get("href"):
+            a["id"] = a["name"]
+
+
 def main():
     url = sys.argv[1] if len(sys.argv) > 1 else ""
     version = sys.argv[2] if len(sys.argv) > 2 else ""
     soup = BeautifulSoup(sys.stdin.read(), "lxml")
     mark_definitions(soup)
     footnotes5(soup)
+    name_ids(soup)
     index5(soup)
     no_bullet_marks(soup)
     top_contents(soup)

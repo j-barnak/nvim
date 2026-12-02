@@ -1213,6 +1213,26 @@ class InvariantHooks(unittest.TestCase):
         lib = fmt.Lib({"paths": []})
         self.assertTrue(q.grade("Appendix") >= 1)
 
+    def test_no_as_written_note_when_an_exact_row_exists(self):
+        """:DocsGrep pydoc numpy.dtypes: row 1 is the module's own index
+        entry, so the header must not say "No match ... as written"."""
+        out = nvim_lua("io.stdout:write((d._grep_pipeline([==[numpy.dtypes]==], d._set_scope('pydoc'), nil)))", timeout=300)
+        c = out.strip().splitlines()[-1]
+        m = re.search(r"run '([^']+)'", c)
+        if not m:
+            self.skipTest("no pydoc scope")
+        ctx = json.load(open(m.group(1)))
+        ctx["no_header"] = False
+        nf = os.path.join(os.environ.get("TMPDIR") or tempfile.gettempdir(), "ctx-asw-%d.json" % os.getpid())
+        json.dump(ctx, open(nf, "w"))
+        r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "docs_grep_fmt.py"), "run", nf, "numpy.dtypes"],
+                           capture_output=True, text=True, timeout=120)
+        os.unlink(nf)
+        lines = r.stdout.splitlines()
+        if len(lines) < 2 or "numpy.dtypes" not in strip_ansi(lines[1]):
+            self.skipTest("numpy not in the pydoc index")
+        self.assertNotIn("as written", strip_ansi(lines[0]))
+
     def test_is_translation_matches_the_formatter(self):
         paths = ["/x/docs/tutorial_one_liners_chinese.md", "/x/a/zh_CN/b.md", "/x/doc/intro.md",
                  "/x/translations/a.rst", "https://docs.x.org/ja/latest/a", "/x/docs/japanese_food.md"]

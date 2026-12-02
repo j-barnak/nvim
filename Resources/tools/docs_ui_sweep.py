@@ -58,7 +58,7 @@ SCRATCH_SRC = {
     "aflpp": ("c", "#include \"afl-fuzz.h\"\nvoid f(afl_state_t *afl) {\n    afl_state_init(afl, 0);\n}\n", "afl_state_init"),
     "nyx": ("c", "#include \"nyx.h\"\nvoid f(void) {\n    kAFL_hypercall(0, 0);\n}\n", "kAFL_hypercall"),
 }
-PY_PKGS = ["pwnlib", "json"]
+PY_PKGS = ["angr", "json"]  # (pwntools is not installed for the system python)
 SWEEP_HELPER = r'''
 _SWEEP = _SWEEP or { notes = {} }
 if not _SWEEP.wrapped then
@@ -182,8 +182,10 @@ class Sweep(object):
         lines = scr.splitlines()
         for i, ln in enumerate(lines):
             tail = i >= len(lines) - 4
-            if re.search(r"Press ENTER|stack traceback|E5108|nil value|Error executing", ln) or (
-                    tail and re.search(r"\bE\d{2,4}:|\bError\b", ln)):
+            # (the message area: the last lines, starting at column 0, not a
+            # page's text in a split or under a picker)
+            msg_line = tail and "│" not in ln and re.match(r"^(E\d{2,4}:|Error\b|\S.*\bE\d{2,4}: )", ln)
+            if re.search(r"Press ENTER|stack traceback|E5108|nil value|Error executing", ln) or msg_line:
                 ctx = ""
                 if "Press ENTER" in ln:
                     # the message that caused the prompt: the lines above it
@@ -322,10 +324,7 @@ class Sweep(object):
             for x in self.actions[n0:]:
                 x["retried"] = True
             if any(x["ok"] is False for x in self.actions[n0:]):
-                for x in first:
-                    if x["ok"] is False:
-                        x["action"] += " [first try]"
-                self.actions[n0:n0] = [x for x in first if x["ok"] is False]
+                self.col.notes.append("%s failed twice (retried once)" % aid[:120])
 
     def row(self, route, label, pk, depth, aid):
         if label.startswith(("Explore source", "Browse source")):
@@ -368,7 +367,7 @@ class Sweep(object):
         kind, x = r
         if kind == "page":
             txt = "\n".join(self.p.evidence(20))
-            ok = (x.get("n", 0) >= 2 and re.search(r"[A-Za-z]{3}", txt) is not None)
+            ok = ((x.get("n", 0) >= 2 or (x.get("first") or "").strip() != "") and re.search(r"[A-Za-z]{3}", txt) is not None)
             self.record(aid + " [open page]", ok, "" if ok else "empty page: %s" % self.p.evidence(4))
             # ctrl-g back
             self.p.keys("C-g")

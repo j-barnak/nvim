@@ -157,6 +157,32 @@ SIG_BREAK_RE = re.compile(
 # arguments, then a hard break: javascript.info's `str.slice(start [, end])`.
 # A Sphinx signature never puts its arguments inside the name's code span.
 DL_TERM_RE = re.compile(r"`[^`]*\([^`)]*[^`)\s][^`]*\)[^`]*`  ")
+# A frozen page's picture (webextract clean opt media=SET) is written as
+# "media/<content hash>.<ext>": the viewer resolves it against the set's own
+# directory (Resources/docs/<set>/media/), not the page's (.webcache/). During
+# an update the pictures wait in the staging pool (DOCS_MEDIA_ROOT, set by
+# docsbuild) until the set is promoted. Names are content hashes, so a name
+# found under any set's media/ is the picture.
+_MEDIA_NAMES = None
+
+
+def media_file_exists(local):
+    global _MEDIA_NAMES
+    if not local.startswith("media/") or "/" in local[6:]:
+        return False
+    if _MEDIA_NAMES is None or local[6:] not in _MEDIA_NAMES:
+        # (rescanned on a miss: an update adds pictures while it runs)
+        names = set()
+        for root in (ROOT, os.environ.get("DOCS_MEDIA_ROOT")):
+            if root and os.path.isdir(root):
+                for d in os.listdir(root):
+                    m = os.path.join(root, d, "media")
+                    if os.path.isdir(m):
+                        names.update(os.listdir(m))
+        _MEDIA_NAMES = names
+    return local[6:] in _MEDIA_NAMES
+
+
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)")
 DATA_IMAGE_RE = re.compile(r"\]\(\s*<?data:")
 HEADING_SPACE_RE = re.compile(r"#{1,6}(?:[ \t]{2,}|\t)\S")
@@ -312,7 +338,8 @@ def lint_text(text, path):
                 if re.match(r"(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)", src):
                     continue
                 local = urllib.parse.unquote(src.split("#", 1)[0].split("?", 1)[0])
-                if local and not os.path.exists(os.path.join(os.path.dirname(path), local)):
+                if local and not os.path.exists(os.path.join(os.path.dirname(path), local)) and \
+                        not media_file_exists(local):
                     hit("missing_image", no)
         if "&" in prose:
             k = len(ENTITY_RE.findall(prose))

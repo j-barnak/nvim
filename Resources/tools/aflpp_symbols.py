@@ -46,7 +46,8 @@ def read(path):
 def doc_files(vdir):
     out = []
     for root, dirs, files in os.walk(vdir):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                         and not (root == vdir and d == "api"))   # the Source API pages
         for fn in sorted(files):
             if fn.endswith(".md"):
                 out.append(os.path.relpath(os.path.join(root, fn), vdir))
@@ -91,6 +92,9 @@ def src_dir(vdir):
 
 def main(vdir):
     vdir = os.path.abspath(vdir)
+    if not os.path.isdir(os.path.join(vdir, "docs")):
+        sys.stderr.write("aflpp_symbols: %s has no docs clone (api/ only?): nothing written\n" % vdir)
+        return 1
     rows, have = [], set()
     src = src_dir(vdir)
     # paths into the source clone, relative to VDIR (the symbol file's dir)
@@ -115,7 +119,46 @@ def main(vdir):
                 best = (len(hits), rel, head)
         return best and (best[1], best[2])
 
+    # Names only the source has land in the version's Source API pages
+    # (api/envs.md, api/tool-usage.md: source_api_extra.py), which are part
+    # of the set; a :DocsSymbol row never points into the :Src clone. A name
+    # the API pages do not show has no row (:Docs > Source API / Explore
+    # source finds it).
+    api_text = {p: read(os.path.join(vdir, "api", p)) for p in ("envs.md", "tool-usage.md")}
+
+    def api_at(page, rx, section=None):
+        lines = api_text.get(page) or []
+        start, end = 0, len(lines)
+        if section is not None:
+            hs = [i for i, l in enumerate(lines) if l.startswith("## ")]
+            at = next((i for i in hs if section in lines[i]), None)
+            if at is None:
+                return None
+            start = at
+            end = next((i for i in hs if i > at), len(lines))
+        for i in range(start, end):
+            if rx.search(lines[i]):
+                return ("api/" + page, i + 1)
+        return None
+
     def add(name, kind, rel, line):
+        if rel is None:
+            return
+        if rel.startswith(".."):
+            # into the source clone: the API page's line instead, else none
+            if kind.startswith("env"):
+                hit = api_at("envs.md", re.compile(r"`%s`" % re.escape(name)))
+            elif kind == "tool":
+                hit = api_at("tool-usage.md", re.compile(r"^## `%s usage\(\)`" % re.escape(name)))
+            elif kind == "option":
+                tool, _, opt = name.partition(" ")
+                hit = api_at("tool-usage.md", re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(opt)),
+                             section="`%s usage()`" % tool)
+            else:
+                hit = None
+            if hit is None:
+                return
+            rel, line = hit
         if (name, rel) not in have:
             have.add((name, rel))
             rows.append((name, kind, rel, line))
