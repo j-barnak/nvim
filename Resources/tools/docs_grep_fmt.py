@@ -1803,6 +1803,20 @@ def rank(lib, hits, q=None):
                 -h.count, _natural_label(h.label), h.lnum, size)
 
     out.sort(key=key)
+    # The same heading text on several pages ("## License" in nyx's, libnyx's
+    # and the packer's READMEs): among them the entry's own set first, then the
+    # shortest path (its main page) - in the slots they hold
+    main = ((lib.ctx.get("label") or "").split() or [""])[0]
+    same = collections.defaultdict(list)
+    for i, (h, e) in enumerate(out):
+        if h.group is not None and h.tier <= 1 and HEADING_RE.match(h.text or ""):
+            same[clean(HEADING_RE.match(h.text).group(2)).lower()].append(i)
+    for idx in same.values():
+        if len(idx) >= 2:
+            items = sorted((out[i] for i in idx), key=lambda x: (
+                (x[0].prov or "") != main, x[0].path.count("/"), len(x[0].path)))
+            for i, it in zip(idx, items):
+                out[i] = it
     # The same section heading on many pages ("## Run" in eight fuzzers'
     # READMEs): the first two lead, the rest follow the other answers
     seen_heads = collections.Counter()

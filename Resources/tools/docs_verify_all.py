@@ -1513,9 +1513,56 @@ def write_signoff(entries, out_dir, vdir, res=None):
              "unfinished": nodata + (["invariants %s tier" % (inv.get("tier") or "not run")] if inv.get("tier") != "full" else [])}
         js[e.key] = r
         rows.append(r)
+    # "do not regress" (owner, 2026-12-01): every entry is compared with its
+    # last sign-off (signoff_store.json keeps the latest row of every entry
+    # across runs; each run's rows also go to signoff_history/)
+    store_f = os.path.join(out_dir, "signoff_store.json")
+    try:
+        store = json.load(open(store_f, encoding="utf-8"))
+    except (OSError, ValueError):
+        store = {}
+
+    def num(v):
+        m = re.match(r"\s*(\d+)", str(v if v is not None else ""))
+        return int(m.group(1)) if m else None
+    worse_if_up = ["oracle_missed", "documented_missed", "source_only_nowhere", "sym_not_first", "upstream_missing",
+                   "file_failures", "grep_failures", "symbol_failures", "escapes"]
+    worse_if_down = ["local_pages", "headings_checked", "oracle_names"]
+    regressions = []
+    for k, r in js.items():
+        p = (store.get(k) or {}).get("row")
+        if not p:
+            continue
+        for m in worse_if_up + worse_if_down:
+            a, b = num(p.get(m)), num(r.get(m))
+            if a is None or b is None:
+                continue
+            if (m in worse_if_up and b > a) or (m in worse_if_down and b < a):
+                regressions.append({"entry": k, "metric": m, "before": a, "after": b,
+                                    "since": (store.get(k) or {}).get("at")})
+    js_out = {"generated": datetime.datetime.now().isoformat(timespec="seconds"), "regressions": regressions,
+              "entries": js}
     with open(os.path.join(out_dir, "signoff.json"), "w", encoding="utf-8") as fh:
-        json.dump(js, fh, indent=1)
-    L = ["# :Docs sign-off (zero misses required)", "",
+        json.dump(js_out, fh, indent=1)
+    hist = os.path.join(out_dir, "signoff_history")
+    os.makedirs(hist, exist_ok=True)
+    with open(os.path.join(hist, time.strftime("%Y%m%d-%H%M%S") + ".json"), "w", encoding="utf-8") as fh:
+        json.dump(js_out, fh, indent=1)
+    if not REPORT_ONLY or not os.path.exists(store_f):
+        for k, r in js.items():
+            store[k] = {"at": js_out["generated"], "row": {m: r.get(m) for m in worse_if_up + worse_if_down}}
+        with open(store_f, "w", encoding="utf-8") as fh:
+            json.dump(store, fh, indent=1)
+    L = ["# :Docs sign-off (zero misses required)", ""]
+    if regressions:
+        L += ["## REGRESSIONS (worse than the entry's previous sign-off)", ""]
+        for g in regressions:
+            L.append("- **REGRESSION** `%s` %s: %s -> %s (previous sign-off %s)" % (
+                g["entry"], g["metric"], g["before"], g["after"], g["since"]))
+        L.append("")
+    else:
+        L += ["No regression against the previous sign-off of these entries.", ""]
+    L += [
          "Generated %s from the last docs_verify_all.py run. Oracle: names = every name the oracle extracted "
          "from the source / upstream; missed = documented-upstream names the oracle did not find (grep / symbol / "
          "file as it requires) + source-only names in neither the docs nor the Source API; :DocsSymbol checked / "

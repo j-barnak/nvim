@@ -119,6 +119,69 @@ def norm_code(text):
     return "\n".join(lines)
 
 
+def squash(text, gutter=True):
+    """Code text with its layout and markup accidents taken out, for the
+    fallback comparison: the line structure of a generator that writes lines
+    as <div>/<span> blocks (Expressive Code, Shiki, VS Code, Docusaurus), or
+    code the converter takes from a non-<pre> source (gists, Google Docs,
+    doxygen fragments, Courier paragraphs), is then compared by its
+    characters. Whitespace (and U+00A0) and line-number digits at line starts
+    are dropped; entities are decoded. Byte exactness of the layout is the
+    golden's job (ruling 7); this property guards against lost or invented
+    code."""
+    import html as _h
+    t = _h.unescape(text)
+    if gutter:
+        t = re.sub(r"(?m)^\s*\d+", "", t)
+    return re.sub(r"\s+", "", t.replace("\u00a0", " "))
+
+
+def decode_cfemail(soup):
+    """Cloudflare-protected addresses decoded, as the converter does (the page
+    text shows "[email protected]"; data-cfemail holds the address)."""
+    for a in soup.select("[data-cfemail]"):
+        h = a["data-cfemail"]
+        try:
+            k = int(h[:2], 16)
+            a.replace_with("".join(chr(int(h[i:i + 2], 16) ^ k) for i in range(2, len(h), 2)))
+        except ValueError:
+            pass
+
+
+def article_text(html, meta):
+    """The selected article's text, with Cloudflare-protected addresses
+    decoded (the converter decodes data-cfemail; the page shows "[email
+    protected]")."""
+    from bs4 import BeautifulSoup
+    try:
+        # (after the opts' prefilters, as convert() sees it: gitbooksite
+        # brings a code block into <main> from the page's data)
+        html = docsbuild._prefilter(html, meta.get("copts") or "", meta.get("url") or "")
+    except Exception:
+        pass
+    soup = BeautifulSoup(html, "lxml")
+    decode_cfemail(soup)
+    el = None
+    for one in (meta.get("selector") or "").split(" || "):
+        if one:
+            el = soup.select_one(one)
+            if el is not None:
+                break
+    el = el or soup  # (no selector - "main" mode: the whole page)
+    text = el.get_text("\n")
+    # (the `gist=FILE` opt: the gists the page embeds, fetched beside it)
+    for o in (meta.get("copts") or "").split(","):
+        if o.startswith("gist="):
+            g = os.path.join(util.TOOLS, "..", "..", o[5:])
+            if not os.path.exists(g):
+                continue
+            for f in ([os.path.join(g, x) for x in sorted(os.listdir(g))] if os.path.isdir(g) else [g]):
+                if os.path.isfile(f):
+                    with open(f, encoding="utf-8", errors="replace") as fh:
+                        text += "\n" + fh.read()
+    return text
+
+
 def same_code(src, block):
     """`block` is the <pre> text `src` without what ruling 14 removes and the
     site's markup put into the text: a line-number gutter printed into each
@@ -151,6 +214,7 @@ def source_pres(html, meta):
         html = pf.prefilter(html, meta["page"], tc.known())[0]   # tables in place
         meta = dict(meta, selector=cb.SELECTOR)
     soup = BeautifulSoup(html, "lxml")
+    decode_cfemail(soup)
     sel = meta.get("selector", "")
     el = None
     if meta.get("mode") == "mediawiki":
@@ -209,13 +273,23 @@ def problems(area, case, prop):
         blocks = [(n, norm_code(t)) for n, _i, t in fenced_blocks(md)[0]]
         if prop == "code_exact":
             have = set(pres)
+            at = article_text(html, meta)
+            art, art_g = squash(at, gutter=False), squash(at)
+            # (with or without the line-number gutters a page prints between lines)
             return [(n, t[:120]) for n, t in blocks
-                    if t and t not in have and not any(same_code(p, t) for p in pres)]
+                    if t and t not in have and not any(same_code(p, t) for p in pres)
+                    and squash(t, gutter=False) not in art and squash(t) not in art_g]
         have = set(t for _n, t in blocks)
+        sq = [squash(b) for _n, b in blocks]
+        alln = re.sub(r"\d", "", "".join(squash(b, gutter=False) for _n, b in blocks))
         # a one-line <pre> inside a table cell can only survive as a code span
         return [t[:120] for t in pres if t not in have
                 and not ("\n" not in t and "`" + t + "`" in md)
-                and not any(same_code(t, b) for _n, b in blocks)]
+                and not any(same_code(t, b) for _n, b in blocks)
+                and not any(b and b in squash(t) and len(b) >= 0.8 * len(squash(t)) for b in sq)
+                # (a gutter welded into the lines - "Docker)   5 brew" - leaves
+                # digits anywhere: compare the rest)
+                and re.sub(r"\d", "", squash(t, gutter=False)) not in alln]
     prose = list(util.prose_lines(md))
     if prop == "long_lines":
         return [(n, len(l)) for n, l in prose if len(l) > 4000]

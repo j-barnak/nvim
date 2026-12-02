@@ -28,7 +28,7 @@ Not quite as good, but it does use `3*2^k` elements and `0.2*n` fewer comparison
 
 Report bugs to \<xen-devel@lists.xenproject.org\>.
 
-\*really bad\* is prose with literal stars, and so is `Sec-*`, `Proxy-*` headers.
+*really bad* is prose with literal stars, and so is `Sec-*`, `Proxy-*` headers.
 
 (1) You can interpolate between smooth & flat shading. (II) stays.
 

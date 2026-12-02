@@ -1383,15 +1383,37 @@ class Judge(object):
             if len(name) < 2 or not name.strip():
                 C.info["api_too_short"] += 1
                 continue
+            if re.fullmatch(r"[a-z]+", name):
+                # (ruling 2026-12-01) a plain English word (state, data, load)
+                # is not an identifier: no api-first requirement
+                C.info["api_plain_word_skipped"] = C.info.get("api_plain_word_skipped", 0) + 1
+                continue
+
+            def api_ok(rows, name=name):
+                if not rows:
+                    return False
+                if rows[0]["path"] in defs[name]:
+                    return True
+                # (ruling 2026-12-01) a hand-written heading / definition of
+                # exactly the name first (## UC_HOOK_BLOCK, #### IJON_INC(x),
+                # #define __AFL_FUZZ_TESTCASE_BUF) is right; the API row must
+                # then be in the top 3 after it
+                t = re.sub(r"^\s{0,3}#{1,6}\s+", "", rows[0].get("text") or "").replace("`", "")
+                t = re.sub(r"^#\s*define\s+", "", t.strip()).strip()
+                if t == name or re.match(re.escape(name) + r"\s*\(", t) or t.startswith(name + " "):
+                    if any(r["path"] in defs[name] for r in rows[1:4]):
+                        C.info["api_handwritten_first"] = C.info.get("api_handwritten_first", 0) + 1
+                        return True
+                return False
             out = emu.run(name)
             _, rows, msgs = grep_rows(out)
-            if not (rows and rows[0]["path"] in defs[name]):
+            if not api_ok(rows):
                 _rc, o_, _s = real(name)
                 _, rrows, rmsgs = grep_rows(o_)
-                if rrows and rrows[0]["path"] in defs[name]:
+                if api_ok(rrows):
                     C.info["emulator_false_miss"] = C.info.get("emulator_false_miss", 0) + 1
                 rows, msgs = rrows, rmsgs
-            if rows and rows[0]["path"] in defs[name]:
+            if api_ok(rows):
                 C.ok()
             else:
                 C.fail("grep:api-first", "grep:api-first %r" % name[:80], "%r: first row %s, want one of %s" % (

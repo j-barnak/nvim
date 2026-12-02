@@ -225,6 +225,10 @@ def _edit_text(seg, line_start, in_table, aggressive=False):
     # "#include", "#define": a preprocessor directive word is code
     seg = re.sub(r"(?<![\w`\\])\\#((?:include|define|undef|ifdef|ifndef|if|elif|else|endif|"
                  r"pragma|error|warning|line|import|!)\b)", lambda m: _code("#" + m.group(1)), seg)
+    # "<?>" after a generic type (Ghidra's Javadoc "Types.BPrim\<?>"): a
+    # processing instruction to markdown, so code
+    seg = re.sub(r"\\<\?((?:\s*(?:extends|super)\s+[\w.]+)?)\\?>",
+                 lambda m: _code("<?" + m.group(1) + ">"), seg)
     # "\*not emph\*" (literal asterisks around words) is no pointer
     phrases = [(m.start(), m.end()) for m in
                re.finditer(r"\\\*(?=[A-Za-z][^*\\\n]*\s)[^*\\\n]*?[A-Za-z]\\\*(?!\w)", seg)]
@@ -412,6 +416,44 @@ def _code_like(line):
 
 
 def unescape(text, budget=400):
+    new, k = _unescape(text, budget)
+    new, k2 = stress_marks(new)
+    return new, k + k2
+
+
+_STRESS = re.compile(r"(?<![\w*\\])\\\*([A-Za-z][A-Za-z' -]{0,60}[A-Za-z])\\\*(?![\w*])")
+
+
+def stress_marks(text):
+    """Words set off by literal asterisks, the plain-text way of stressing
+    them ("it \\*immediately\\* dominates", "\\*mostly correct\\*": Javadoc,
+    wiki prose, mailing lists), become the emphasis the author meant. This
+    changes the document on purpose (the owner: no visible escapes), so it
+    is not judged by the pandoc check: only letters, spaces, hyphens and
+    apostrophes between the marks and no word character touching them from
+    outside, so a pointer, a wildcard or a product never matches.
+    -> (new text, number of backslashes removed)."""
+    if "\\*" not in text:
+        return text, 0
+    lines = text.split("\n")
+    cls = _classify(lines)
+    n = 0
+    for i, (ln, c) in enumerate(zip(lines, cls)):
+        if c in "fci" or "\\*" not in ln:
+            continue
+        out = []
+        for part, ed in _segments(ln):
+            if ed:
+                new, k = _STRESS.subn(lambda m: "*" + m.group(1) + "*", part)
+                n += 2 * k
+                out.append(new)
+            else:
+                out.append(part)
+        lines[i] = "".join(out)
+    return "\n".join(lines), n
+
+
+def _unescape(text, budget=400):
     """-> (new text, number of backslashes removed).
 
     Verification is per chunk (a run of non-blank lines: a paragraph, a whole
