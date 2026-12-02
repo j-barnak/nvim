@@ -623,6 +623,19 @@ OUT.names_index = d._pydoc_names_index()
 OUT.live_cmd2 = d._symbols_live_cmd()
 OUT.scoped_paths = d._fly_symbol_paths({ "fly:pydoc" })
 OUT.scoped_cmd = d._symbols_live_cmd(OUT.scoped_paths, "pydoc")
+-- the REAL commands (:DocsSymbol pydoc, :DocsGrep pydoc): the live command
+-- each hands fzf, run by the test with fzf's quoting of the query
+do
+  local fzl = require("fzf-lua")
+  local saved_live = fzl.fzf_live
+  local cap = {}
+  fzl.fzf_live = function(cmd) cap[#cap + 1] = type(cmd) == "string" and cmd or false end
+  pcall(vim.cmd, "DocsSymbol pydoc")
+  OUT.real_sym_cmd = cap[#cap]
+  pcall(vim.cmd, "DocsGrep pydoc")
+  OUT.real_grep_cmd = cap[#cap]
+  fzl.fzf_live = saved_live
+end
 OUT.grep_names_cmd = d._grep_pipeline(V and "UC_ARCH_X86" or "skipkeys", d._set_scope("pydoc"), nil)
 -- the module index: one row per page
 local rows = d._fly_set_rows("pydoc")
@@ -824,6 +837,27 @@ class Viewer(unittest.TestCase):
 
     def test_interpreter_picker_is_fast(self):
         self.assertLess(self.d["picker_ms"], 300, self.d.get("summaries"))
+
+    def test_real_commands_find_unrendered_names(self):
+        """:DocsSymbol pydoc and :DocsGrep pydoc, as the owner runs them, find
+        a name of a module no one has opened (the name index), and a query
+        of a lone quote or backslash ends in a message, never a traceback."""
+        import shlex
+        names = ["calendar.monthrange", "json.decoder.JSONDecoder"] + (["unicorn.UC_ARCH_X86"] if VENV else [])
+        for which in ("real_sym_cmd", "real_grep_cmd"):
+            cmd = self.d.get(which)
+            self.assertTrue(cmd, which)
+            for n in names:
+                r = subprocess.run(["sh", "-c", cmd.replace("<query>", shlex.quote(n))], capture_output=True, text=True,
+                                   timeout=120, env=ENV)
+                rows = [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in r.stdout.splitlines()]
+                self.assertTrue(any(n in l and "\tz\t" in l or (n in l and "\tr\t" in l) for l in rows),
+                                "%s %s: %s" % (which, n, r.stdout[-600:]))
+            for q in ("\\", "'", '"', "a'b", "x\\y"):
+                r = subprocess.run(["sh", "-c", cmd.replace("<query>", shlex.quote(q))], capture_output=True, text=True,
+                                   timeout=120, env=ENV)
+                self.assertNotIn("Traceback", r.stdout + r.stderr, "%s %r" % (which, q))
+                self.assertEqual(r.returncode, 0, "%s %r: %s" % (which, q, r.stderr[-400:]))
 
     def test_live_symbols(self):
         q = "recvuntil" if VENV else "dumps"
