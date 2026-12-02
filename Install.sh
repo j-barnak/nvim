@@ -109,6 +109,9 @@ install_packages() {
         du-dust duf procs btop entr just direnv shellcheck shfmt \
         glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null \
         || warn "some shell-tool packages failed"
+      # SystemVerilog: simulators (Verilator, Icarus), GTKWave, Yosys synthesis
+      $SUDO apt-get install -y verilator iverilog gtkwave yosys 2>/dev/null \
+        || warn "some HDL packages failed (verilator iverilog gtkwave yosys)"
       ;;
     dnf)
       $SUDO dnf install -y neovim git curl ripgrep fd-find fzf pandoc \
@@ -118,6 +121,7 @@ install_packages() {
       $SUDO dnf install -y clang-tools-extra ormolu ocamlformat racket nodejs npm ruff 2>/dev/null || true
       $SUDO dnf install -y zoxide atuin bat eza git-delta tealdeer ripgrep-all sd dust duf procs btop entr just direnv \
         ShellCheck shfmt glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null || true
+      $SUDO dnf install -y verilator iverilog gtkwave yosys 2>/dev/null || true
       ;;
     pacman)
       $SUDO pacman -Sy --needed --noconfirm neovim git curl ripgrep fd fzf pandoc \
@@ -128,6 +132,7 @@ install_packages() {
       $SUDO pacman -S --needed --noconfirm clang ormolu ocamlformat racket nodejs npm ruff prettier 2>/dev/null || true
       $SUDO pacman -S --needed --noconfirm zoxide atuin bat eza git-delta tealdeer ripgrep-all sd dust duf procs btop entr just direnv \
         shellcheck shfmt glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null || true
+      $SUDO pacman -S --needed --noconfirm verilator iverilog gtkwave yosys 2>/dev/null || true
       ;;
     zypper)
       $SUDO zypper install -y neovim git curl ripgrep fd fzf pandoc \
@@ -152,6 +157,7 @@ install_packages() {
       brew install clang-format ormolu ocamlformat minimal-racket node ruff prettier 2>/dev/null || true
       brew install zoxide atuin bat eza git-delta tealdeer ripgrep-all sd dust duf procs btop entr just direnv \
         shellcheck shfmt glow yq miller mosh socat pv progress moreutils git-absorb ncdu 2>/dev/null || true
+      brew install verilator icarus-verilog yosys 2>/dev/null || true
       ;;
   esac
 }
@@ -369,6 +375,53 @@ install_language_servers() {
     rm -rf "$tmp"
   fi
 
+  # SystemVerilog: Verible (language server + formatter + linter) as the
+  # static release build; only the four tools the config uses are installed.
+  if have verible-verilog-ls; then
+    log "verible already installed"
+  elif [ "$(uname -s)" = Linux ] && [ -n "$arch" ] && tag="$(gh_latest chipsalliance/verible)" && [ -n "$tag" ]; then
+    local vb_arch="x86_64"; [ "$arch" = arm64 ] && vb_arch="arm64"
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/v.tgz" "https://github.com/chipsalliance/verible/releases/download/$tag/verible-$tag-linux-static-$vb_arch.tar.gz" \
+      && tar -xzf "$tmp/v.tgz" -C "$tmp"; then
+      for t in verible-verilog-ls verible-verilog-format verible-verilog-lint verible-verilog-syntax; do
+        install -m755 "$tmp"/verible-*/bin/"$t" "$bin/$t"
+      done
+    else
+      warn "could not download verible $tag"
+    fi
+    rm -rf "$tmp"
+  fi
+  # sv2v (SystemVerilog -> Verilog, so Yosys can read SV) and Surfer (a fast
+  # waveform viewer beside GTKWave): release binaries, Linux x86_64 only.
+  if [ "$(uname -s)" = Linux ] && [ "$arch" = amd64 ] && have unzip; then
+    if have sv2v; then
+      log "sv2v already installed"
+    elif tag="$(gh_latest zachjs/sv2v)" && [ -n "$tag" ]; then
+      tmp="$(mktemp -d)"
+      if curl -fsSL -o "$tmp/s.zip" "https://github.com/zachjs/sv2v/releases/download/$tag/sv2v-Linux.zip" \
+        && unzip -oq "$tmp/s.zip" -d "$tmp"; then
+        install -m755 "$tmp/sv2v-Linux/sv2v" "$bin/sv2v"
+      else
+        warn "could not download sv2v $tag"
+      fi
+      rm -rf "$tmp"
+    fi
+    if have surfer; then
+      log "surfer already installed"
+    elif tag="$(curl -fsS 'https://gitlab.com/api/v4/projects/42073614/releases?per_page=1' 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tag_name"])' 2>/dev/null)" && [ -n "$tag" ]; then
+      tmp="$(mktemp -d)"
+      if curl -fsSL -o "$tmp/s.zip" "https://gitlab.com/api/v4/projects/42073614/packages/generic/surfer/$tag/surfer_linux_$tag.zip" \
+        && unzip -oq "$tmp/s.zip" -d "$tmp"; then
+        install -m755 "$tmp/surfer" "$bin/surfer"
+      else
+        warn "could not download surfer $tag"
+      fi
+      rm -rf "$tmp"
+    fi
+  fi
+
   # Makefiles have no language server worth running; checkmake lints them
   # (nvim-lint) and mbake above formats them.
   if have checkmake; then
@@ -527,7 +580,9 @@ fi
 log "language servers, formatters and linters (per language):"
 for t in rust-analyzer vtsls vscode-eslint-language-server ty jdtls haskell-language-server-wrapper \
          neocmakelsp ocamllsp nixd vsrocqtop \
-         fourmolu cabal-gild google-java-format mbake checkmake nixfmt; do
+         fourmolu cabal-gild google-java-format mbake checkmake nixfmt \
+         verible-verilog-ls verible-verilog-format \
+         verilator iverilog gtkwave yosys sv2v surfer; do
   if [ "$t" = rust-analyzer ]; then
     # A rustup proxy of that name exists even without the component.
     if rust-analyzer --version >/dev/null 2>&1; then printf '  \033[1;32m✓\033[0m %s\n' "$t"; else printf '  \033[1;31m✗\033[0m %s (missing)\n' "$t"; fi

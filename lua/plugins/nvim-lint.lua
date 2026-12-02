@@ -11,6 +11,10 @@ return {
 		local lint = require("lint")
 		lint.linters_by_ft = {
 			make = { "checkmake" },
+			-- verilator --lint-only: stricter, simulator-grade warnings beside the
+			-- verible server's style lint (lua/config/lsp.lua).
+			systemverilog = { "verilator" },
+			verilog = { "verilator" },
 		}
 		local function run()
 			-- Nothing is linted in the :Docs source trees (lua/config/src_lsp.lua).

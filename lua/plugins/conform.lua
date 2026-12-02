@@ -14,8 +14,8 @@
 -- Tools (this machine, Ubuntu 26.04): clang-format, ormolu, ocamlformat,
 -- racket (+ `raco pkg install fmt`) from apt; ruff is the static release binary and
 -- prettier + prettierd come from npm, both in ~/.local/bin; rustfmt from rustup.
--- fourmolu from cabal, mbake from pipx, google-java-format from its GitHub
--- release; nixfmt needs Nix. Install.sh records all of them.
+-- fourmolu from cabal, mbake from pipx, google-java-format and Verible
+-- (verible-verilog-format/-ls) from their GitHub releases; nixfmt needs Nix. Install.sh records all of them.
 -- :ConformInfo shows what is found.
 
 -- biome-check only runs where the project has a biome.json (require_cwd
@@ -80,6 +80,10 @@ return {
 			sml = { "smlfmt" },
 			nix = { "nixfmt" },
 			make = { "bake" }, -- mbake; conform's name for it is "bake"
+			-- verible-verilog-format; a .rules.verible_format / --flagfile in the
+			-- project is honoured. (.v stays Rocq: lua/config/options.lua.)
+			systemverilog = { "verible" },
+			verilog = { "verible" },
 			sh = { "shfmt" },
 			bash = { "shfmt" },
 			zsh = { "shfmt" }, -- close enough for zsh; shfmt has no zsh dialect

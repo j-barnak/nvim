@@ -14,6 +14,7 @@ local ensure = {
 	"python",
 	"query",
 	"rust",
+	"systemverilog",
 	"toml",
 	"vim",
 	"vimdoc",

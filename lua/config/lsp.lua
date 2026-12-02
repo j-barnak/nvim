@@ -201,6 +201,8 @@ local SERVERS = {
 	millet = util.have("millet") and "millet" or "millet-ls", -- Standard ML
 	ocamllsp = "ocamllsp",
 	nixd = "nixd",
+	-- SystemVerilog (.sv/.svh): lint diagnostics, symbols, go-to-definition.
+	verible = "verible-verilog-ls",
 }
 
 local enable = {}
