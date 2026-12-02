@@ -622,6 +622,18 @@ class Tables(unittest.TestCase):
         self.assertEqual("| F   | Apple Clang |\n| --- | ----------- |\n| x   | 16.0.0* |\n\n"
                          "- `16.0.0*` – Xcode 16.0 (16A242d)", md)
 
+    def test_record_with_a_row_anchor_keeps_its_label_on_the_bullet(self):
+        # the row's anchor (an empty <span id>) used to be the bullet's only
+        # inline content: "- " alone, the record a paragraph below it
+        # (feature_test's macros, acronyms, member tables)
+        a, b = "published " * 14, "corrected " * 14
+        body = table([["<th>Macro name</th>", "<th>Feature</th>", "<th>Value</th>", "<th>Notes</th>"],
+                      ['<td id="__cpp_x"><code>__cpp_x</code></td>', a, "201603L", b]], "dsctable")
+        md = page(body)
+        self.assertTrue(md.startswith("- **Macro name:** `__cpp_x`\n  - **Feature:** "), md)
+        lines, anc = anchors_of(body)
+        self.assertIn("__cpp_x", lines[anc["__cpp_x"] - 1])
+
     def test_row_anchor_is_the_row(self):
         lines, anc = anchors_of("<p>p</p>" + table([
             ["<th>Macro</th>", "<th>Value</th>"],

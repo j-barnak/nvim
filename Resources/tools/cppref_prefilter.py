@@ -1769,7 +1769,25 @@ def data_table(soup, table, keep_wide=False):
             else:
                 nodes = lead_and_blocks(soup, it[2], lead)
             if n == 0:
-                fill_li(li, nodes) if not li.contents else [li.append(x) for x in nodes]
+                # the row's anchors (empty <span id>) go INTO the first
+                # paragraph: as the item's only inline content they left a
+                # blank bullet with the record below it (feature_test's 317
+                # macros, acronyms, transform_view's per-version members)
+                marks = [x for x in li.contents if isinstance(x, Tag) and x.name == "span"
+                         and x.get("id") and not x.get_text(strip=True)]
+                if marks and len(marks) == len(li.contents):
+                    for x in marks:
+                        x.extract()
+                    fill_li(li, nodes)
+                    first = li.contents[0] if li.contents else None
+                    target = first if isinstance(first, Tag) and first.name == "p" else li
+                    for x in reversed(marks):
+                        target.insert(0, x)
+                elif not li.contents:
+                    fill_li(li, nodes)
+                else:
+                    for x in nodes:
+                        li.append(x)
             elif len(body) == 1 and all(len(x.find_all("br")) >= 3 for _a, _b, x in cells):
                 # a single row of stacked lists: its cells are parallel
                 # columns (the keywords A-C, D-P, ...), not attributes of the
