@@ -84,7 +84,7 @@ function G.setup(M, E)
 		F.pick = function()
 			local vers = F.versions()
 			if #vers == 0 then
-				return vim.notify("GDB " .. label .. ": no " .. prefix .. "-<version> set in " .. frozen_root, vim.log.levels.WARN)
+				return require("config.docs.msg").notify("GDB " .. label .. ": no " .. prefix .. "-<version> set in " .. frozen_root, vim.log.levels.WARN)
 			end
 			local inst = F.installed()
 			local rows = {}

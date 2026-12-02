@@ -6195,9 +6195,12 @@ M._frozen_api_at = function(set, version, label)
 		return M.notify(set .. ": frozen index missing", vim.log.levels.WARN)
 	end
 	if have ~= version then
-		return M.notify(string.format(
-			"%s: the frozen API reference is %s, not %s.\nOnline: https://docs.rs/%s/%s/%s/\nRebuild: Resources/tools/docsrs_set_idx.py %s %s <crates>, then docsbuild.py set/symbols %s",
-			label, have, version, crate, version, crate, set, version, set), vim.log.levels.WARN)
+		-- one line: a multi-line notice is a hit-enter prompt
+		-- (rebuild: Resources/tools/docsrs_set_idx.py <set> <version> <crates>, then docsbuild.py set/symbols <set>)
+		-- Say so, then show the frozen reference anyway (opening nothing left
+		-- the row dead at every other version).
+		M.notify(string.format("%s: showing the API reference of %s (not %s); %s online: https://docs.rs/%s/%s/%s/",
+			label, have, version, version, crate, version, crate), vim.log.levels.WARN)
 	end
 	return frozen_nested_provider(set, label .. " API " .. have .. "> ")()
 end
