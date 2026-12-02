@@ -1710,6 +1710,7 @@ function S.setup(M, E)
 			state.header = nil
 			return with_state(state, function()
 				local paths, label = grep_search_paths(scope)
+			label = (type(scope) == "table" and M._scope_label[scope]) or label
 				local code_docs = grep_code_docs
 				local ctxfile = grep_ctx(label or "the whole library", scope ~= nil, paths, code_docs, header)
 				return (grep_live_cmd(ctxfile):gsub("<query>", function() return shq(query) end)), paths, ctxfile
@@ -1741,6 +1742,7 @@ function S.setup(M, E)
 				scope = nil
 			end
 			local paths, label = grep_search_paths(scope)
+			label = (type(scope) == "table" and M._scope_label[scope]) or label
 			local code_docs = grep_code_docs -- this picker's, whatever runs meanwhile
 			if #paths == 0 then
 				return M.notify("Docs: no library to grep (is Resources/docs present?)", vim.log.levels.WARN)
@@ -1950,6 +1952,7 @@ function S.setup(M, E)
 		-- then (with ctrl-s) source files. fzf breaks score ties by this order.
 		local function file_rows(scope, with_source)
 			local paths, label = grep_search_paths(scope)
+			label = (type(scope) == "table" and M._scope_label[scope]) or label
 			local tiers = { {}, {}, {}, {} }
 			local seen, by_path = {}, {}
 			local code_ok = with_source
@@ -2564,7 +2567,8 @@ function S.setup(M, E)
 			end
 			local scopes = type(scope) == "table" and scope or { scope }
 			local lab = vim.fs.basename(scopes[1]:gsub("/site$", ""))
-			opts.prompt = "Docs files (" .. (#scopes > 1 and table.concat(vim.tbl_map(vim.fs.basename, scopes), " + ") or lab)
+			local glab = type(scope) == "table" and M._scope_label[scope]
+			opts.prompt = "Docs files (" .. (glab or (#scopes > 1 and table.concat(vim.tbl_map(vim.fs.basename, scopes), " + ") or lab))
 				.. (file_state.source and ", +source" or "") .. ")> "
 			local cachef, rows, label = M._scope_file_cache(scope, file_state.source)
 			if cachef then
@@ -2573,7 +2577,7 @@ function S.setup(M, E)
 			if #rows == 0 then
 				return M.notify("Docs: nothing to list here", vim.log.levels.WARN)
 			end
-			opts.prompt = "Docs files (" .. (label or "all") .. (file_state.source and ", +source" or "") .. ")> "
+			opts.prompt = "Docs files (" .. (glab or label or "all") .. (file_state.source and ", +source" or "") .. ")> "
 			M._list_live(rows, "file", opts)
 		end
 		-- A big set (the kernel: 26,000 rows, 0.7 s to build) is cached on disk
@@ -3389,9 +3393,28 @@ function S.setup(M, E)
 		end
 		return out
 	end
+	M._scope_label = setmetatable({}, { __mode = "k" }) -- scope list -> the group name it came from
 	M._set_scopes = function(name)
 		if not name or name == "" then
 			return nil
+		end
+		-- a root menu group (manpages, aflpp-repos): the scopes of its members
+		-- that have pages (it said "not downloaded yet" right after :Docs <group>)
+		for _, g in ipairs(M._root_groups or {}) do
+			if g.key == name then
+				local out = {}
+				for _, k in ipairs(g.members) do
+					for _, d in ipairs(M._set_scopes(k) or {}) do
+						if not vim.tbl_contains(out, d) then
+							out[#out + 1] = d
+						end
+					end
+				end
+				if #out > 0 then
+					M._scope_label[out] = name -- (the pickers' prompt names the group)
+				end
+				return #out > 0 and out or nil
+			end
 		end
 		if name == "manposix" then
 			local pages = M._posix_man_pages()
@@ -3528,6 +3551,13 @@ function S.setup(M, E)
 		return vim.fn.uniq(names)
 	end
 	M._unknown_set = function(name)
+		for _, g in ipairs(M._root_groups or {}) do
+			if g.key == name then
+				M._last_ambiguous = nil
+				return M.notify("Docs: none of " .. name .. " (" .. table.concat(g.members, ", ")
+					.. ") has pages to search yet: open one with :Docs " .. name, vim.log.levels.WARN)
+			end
+		end
 		for _, list in ipairs({ E.providers() }) do
 			for _, e in ipairs(list or {}) do
 				if e.key == name then

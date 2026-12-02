@@ -2244,6 +2244,10 @@ M._shown = function(path, lines, ft)
 	-- lines here would shift every anchor.
 	-- (Decided by which converter made the lines, not by whether its anchor
 	-- file is there yet, so the page and its preview always agree.)
+	if ft == "markdown" then
+		-- (the Rust Reference's pages its mdBook preprocessor generates)
+		lines = require("config.docs.rustref").expand(path, lines)
+	end
 	if ft == "markdown" and vim.fn.filereadable((path:gsub("%.[%w]+$", ".anc"))) ~= 1
 		and not (converted and M._conv_from(path) == "rst" and select(4, M._rst_tools())) then
 		lines = clean_markdown(strip_frontmatter(lines), vim.fs.dirname(path))
@@ -6502,9 +6506,10 @@ local function pick_lkl()
 				if not (sel and sel[1]) then return end
 				local title, url = sel[1]:match("^([^\t]+)\t(.+)$")
 				if not url then return end
-				local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
-					or (frozen_root .. "/.webcache/" .. vim.fn.sha256(url) .. ".txt")
+				local cf, frag = M._web_cf(url)
+				cf = cf or (frozen_root .. "/.webcache/" .. vim.fn.sha256(url) .. ".txt")
 				if vim.fn.filereadable(cf) == 1 then
+					M._pending_anchor = frag
 					M._page(cf, ddir, title)
 				else
 					M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
@@ -7738,6 +7743,7 @@ local function pick_rust_std()
 		if not cf then
 			return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 		end
+		M._pending_anchor = url:match("#(.+)$") -- (opened at the place the row names)
 		M._page(cf, root, title or url)
 	end
 	local function list_tsv(rel, prompt)
@@ -9026,10 +9032,14 @@ local providers = {
 	{ name = "drgn", key = "drgn", run = register_versioned("drgn", vspec(simple.drgn, "v[0-9]+\\.[0-9]+\\.[0-9]+", { label = "drgn", docs_mode = "latest", docs_fn = (function()
 		local narrative, api_picker
 		local function open_url(root, url, title)
-			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
+			-- (a row naming a place in a page, "developing.html#reporting-bugs":
+			-- the page, cached without its #fragment, opened at that place; the
+			-- whole URL was looked up and the row opened nothing)
+			local cf, frag = M._web_cf(url)
 			if not cf then
 				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
+			M._pending_anchor = frag
 			M._page(cf, root, title or url)
 		end
 		local function open_row(root, sel)
@@ -9240,10 +9250,11 @@ local providers = {
 		M._set_extras["sel4-docs"] = { { title = "seL4 Whitepaper", url = WP }, { title = "seL4 Publications", url = PUB } }
 		local function open_frozen(url, title)
 			last_picker = menu
-			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
-				or (frozen_root .. "/.webcache/" .. vim.fn.sha256(url) .. ".txt")
+			local cf, frag = M._web_cf(url)
+			cf = cf or (frozen_root .. "/.webcache/" .. vim.fn.sha256(url) .. ".txt")
 			local ddir = resolve_docs("sel4-docs") or (frozen_root .. "/sel4-docs")
 			if vim.fn.filereadable(cf) == 1 then
+				M._pending_anchor = frag
 				M._page(cf, ddir, title)
 			else
 				M.notify(title .. ": not in the frozen cache", vim.log.levels.WARN)
@@ -9331,10 +9342,14 @@ local providers = {
 	{ name = "Frida", key = "frida", run = register_versioned("frida", { src_url = "https://github.com/frida/frida", tagre = "[0-9]+\\.[0-9]+\\.[0-9]+", diskpat = "^%d", label = "Frida", docs_mode = "latest", docs_fn = (function()
 		local narrative, api_picker
 		local function open_url(root, url, title)
-			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
+			-- (a row naming a place in a page, "developing.html#reporting-bugs":
+			-- the page, cached without its #fragment, opened at that place; the
+			-- whole URL was looked up and the row opened nothing)
+			local cf, frag = M._web_cf(url)
 			if not cf then
 				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
+			M._pending_anchor = frag
 			M._page(cf, root, title or url)
 		end
 		local function open_row(root, sel)
@@ -9455,10 +9470,14 @@ local providers = {
 		-- adding a module-chunk local (200-local cap).
 		local narrative, api_picker
 		local function open_url(root, url, title)
-			local cf = resolve_docs(".webcache/" .. vim.fn.sha256(url) .. ".txt")
+			-- (a row naming a place in a page, "developing.html#reporting-bugs":
+			-- the page, cached without its #fragment, opened at that place; the
+			-- whole URL was looked up and the row opened nothing)
+			local cf, frag = M._web_cf(url)
 			if not cf then
 				return M.notify((title or url) .. ": not in the frozen cache", vim.log.levels.WARN)
 			end
+			M._pending_anchor = frag
 			M._page(cf, root, title or url)
 		end
 		local function open_row(root, sel)
