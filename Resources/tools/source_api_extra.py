@@ -1170,6 +1170,9 @@ def cmin_py_section(pg, root, blob):
 
 
 def aflpp_pages(root, tag):
+    # the scripts whose help text tool-usage.md shows (the clone is sparse:
+    # /include and /src)
+    ensure_sparse(root, ["/afl-addseeds", "/afl-whatsup", "/afl-wine-trace"])
     blob = gh("AFLplusplus/AFLplusplus", tag)
     out = []
     # the environment list

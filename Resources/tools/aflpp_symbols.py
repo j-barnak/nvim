@@ -6,8 +6,9 @@
 VDIR is <data>/aflpp/<tag>: the sparse docs clone (docs/, the mode
 directories). include/envs.h, src/afl-*.c and the afl-* scripts are read from
 the full source clone of the same tag (<data>/../src/aflpp/<tag>, what :Src
-opens; NVIM_DOCS_SRC moves it), so the docs clone stays documentation only;
-without that clone only the documented names are indexed. Rows are
+opens; NVIM_DOCS_SRC moves it), so the docs clone stays documentation only.
+A missing source clone is made the way :Src makes it (a shallow clone of the
+tag); without one (offline) only the documented names are indexed. Rows are
 name<TAB>kind<TAB>path (relative to VDIR; source rows reach into the source
 clone with ../)<TAB>line, the layout :DocsSymbol reads for a version.
 
@@ -87,6 +88,26 @@ def src_dir(vdir):
     data = os.path.dirname(os.path.dirname(vdir))
     root = os.environ.get("NVIM_DOCS_SRC") or os.path.join(os.path.dirname(data), "src")
     d = os.path.join(root, "aflpp", os.path.basename(vdir))
+    if not os.path.isdir(os.path.join(d, "include")) and not os.environ.get("AFLPP_SYMBOLS_NO_CLONE"):
+        # the tag's source, checked out as :Src does (a shallow clone of that
+        # tag only), so every version gets its tool and option rows
+        import subprocess
+        tag = os.path.basename(vdir)
+        tmp = d + ".partial"
+        subprocess.run(["rm", "-rf", tmp])
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-tags", "--branch", tag,
+                            "https://github.com/AFLplusplus/AFLplusplus", tmp],
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if r.returncode == 0 and os.path.isdir(os.path.join(tmp, "include")):
+            subprocess.run(["git", "-C", tmp, "config", "remote.origin.fetch",
+                            "+refs/tags/%s:refs/tags/%s" % (tag, tag)])
+            os.replace(tmp, d)
+        else:
+            subprocess.run(["rm", "-rf", tmp])
+            sys.stderr.write("aflpp_symbols: no source checkout of %s: %s\n"
+                             % (tag, r.stderr.decode("utf-8", "replace")[-200:]))
     return d if os.path.isdir(os.path.join(d, "include")) else None
 
 
