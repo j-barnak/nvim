@@ -25,6 +25,8 @@ local EXCLUDE = {
 	-- databases), and JSON that is data rather than declarations
 	".build", ".cdb", ".cache", "compile_commands.json", "rust-project.json", ".src_prepare.json",
 	"package-lock.json", "*.min.js",
+	-- test programs, not the project's API (Styx: 285k tags)
+	"test-binaries",
 }
 -- Universal Ctags languages. Make/Kconfig/Asm/DTS cover the kernel's and
 -- QEMU's build files, entry code and device trees. *.json goes to QAPI, a
@@ -38,7 +40,7 @@ local QAPI = {
 	"--langdef=QAPI", "--map-QAPI=+.json",
 	"--regex-QAPI=/^\\{ *'(struct|union|enum|command|event|alternate)': *'([A-Za-z0-9_-]+)'/\\2/d,definition/",
 }
-local TAGS_VERSION = "3 " .. LANGS
+local TAGS_VERSION = "4 " .. LANGS
 
 -- cwd = repo root, so ctags writes "." -relative paths; the tag file lives at
 -- the root and Neovim resolves those against it ('tagrelative'). `excl` adds
@@ -52,6 +54,12 @@ local function ctags_argv(tagfile, excl)
 		vim.list_extend(argv, QAPI)
 	end
 	vim.list_extend(argv, { "--languages=" .. langs, "--sort=yes" })
+	-- A symlink in a tree points at a file the walk reaches anyway, so
+	-- following it only doubles that file's tags (BCC's per-arch
+	-- vmlinux.h -> vmlinux_614.h: 1M duplicate rows in <leader>ft).
+	if uni then
+		argv[#argv + 1] = "--links=no"
+	end
 	for _, p in ipairs(EXCLUDE) do
 		argv[#argv + 1] = "--exclude=" .. p
 	end
