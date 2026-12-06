@@ -79,6 +79,14 @@ return {
 			["h"] = { "actions.parent", mode = "n" },
 			["l"] = { "actions.select", mode = "n" },
 			["<CR>"] = { "actions.select", mode = "n" },
+			-- <C-h/j/k/l> move between splits everywhere (smart-splits.lua); oil's
+			-- defaults took <C-h> (open in a horizontal split) and <C-l> (refresh)
+			-- in its buffers. Those two move to <C-x> (fzf's key for a
+			-- horizontal split) and gR.
+			["<C-h>"] = false,
+			["<C-l>"] = false,
+			["<C-x>"] = { "actions.select", opts = { horizontal = true }, mode = "n" },
+			["gR"] = { "actions.refresh", mode = "n" },
 		},
 		use_default_keymaps = true,
 	},
