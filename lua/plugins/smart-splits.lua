@@ -9,12 +9,13 @@
 --   <C-\>                  move to the previous split
 --   <leader><leader>h/j/k/l  swap the current buffer with the one in that direction
 -- These <C-h/j/k/l> maps replace the plain <C-w> hops that used to live in
--- lua/config/remap.lua. multiplexer_integration = false: at the edge of Neovim
--- the cursor stays in Neovim instead of jumping into the next tmux pane.
+-- lua/config/remap.lua. No mux backend is configured (smart-splits v2 only
+-- talks to tmux/zellij/... through a separate backend plugin), so at the edge
+-- of Neovim the cursor wraps inside Neovim, never into a tmux pane.
 return {
 	"smart-splits-nvim/smart-splits.nvim",
 	lazy = false,
-	opts = { multiplexer_integration = false },
+	opts = {},
 	keys = {
 		-- resizing splits
 		{ "<A-h>", function() require("smart-splits").resize_left() end, desc = "Resize split left" },
