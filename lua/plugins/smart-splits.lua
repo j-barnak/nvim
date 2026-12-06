@@ -1,17 +1,20 @@
--- smart-splits.nvim: split resizing and cursor movement that is seamless across
--- Neovim windows AND terminal-multiplexer panes (tmux/wezterm/kitty). Recommended
--- mappings from the README:
+-- smart-splits.nvim: split resizing and cursor movement, Neovim windows only.
+-- Each layer has its own keys, so nothing has to guess which one a key is for:
+--   Neovim  <C-h/j/k/l>         (this file)
+--   tmux    prefix (C-s) h/j/k/l (~/.config/tmux/tmux.conf)
+--   sway    Super+h/j/k/l        (~/.config/sway/config)
+-- Mappings:
 --   <A-h/j/k/l>            resize the current split (prefix a count to scale it)
---   <C-h/j/k/l>            move to the split/pane in that direction (into tmux too)
---   <C-\>                  move to the previous split/pane
+--   <C-h/j/k/l>            move to the split in that direction
+--   <C-\>                  move to the previous split
 --   <leader><leader>h/j/k/l  swap the current buffer with the one in that direction
 -- These <C-h/j/k/l> maps replace the plain <C-w> hops that used to live in
--- lua/config/remap.lua. Not lazy-loaded (the README recommends against it when
--- using multiplexer integration, which is auto-detected on tmux).
+-- lua/config/remap.lua. multiplexer_integration = false: at the edge of Neovim
+-- the cursor stays in Neovim instead of jumping into the next tmux pane.
 return {
 	"smart-splits-nvim/smart-splits.nvim",
 	lazy = false,
-	opts = {},
+	opts = { multiplexer_integration = false },
 	keys = {
 		-- resizing splits
 		{ "<A-h>", function() require("smart-splits").resize_left() end, desc = "Resize split left" },
